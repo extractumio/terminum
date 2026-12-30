@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Transaction;
 
-use super::engine::{how_ended, place, window, worktree, Place, Window};
+use super::engine::{how_ended, place, window, Place, Window};
 use super::git;
 use super::{red_recheck, red_target};
 use super::retry_notes;
 use super::runner::Runner;
+use super::trees::worktree;
 use super::store::{self as bs, Left};
 use crate::supervisor::verify_review;
 use crate::tasks::integration;
@@ -179,6 +180,11 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
         }
         Ok(())
     })?;
+    // another commit took its place while its window ended: what this one came to is not its (AC-187)
+    if !store.snapshot(SCHEMA_VERSION, |tx| stands(tx, run))? {
+        finish(store, home, run)?;
+        return Ok(false);
+    }
     // its failed steps named: judged by their run on the target
     if let Some(steps) = &failed {
         if red_target::start(store, runner, home, run, steps, &run.attempt, now)? {
@@ -188,6 +194,9 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
         return Ok(false);
     }
     store.with(|tx| {
+        if !stands(tx, run)? {
+            return Ok(());
+        }
         match code {
             0 => {
                 ready(tx, &run.task)?;
@@ -210,6 +219,11 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
 pub(super) fn vars(id: &str, sha: &str, p: &Place, tree: &Path) -> Vec<(&'static str, String)> {
     vec![("TM_INTEGRATION_TASK", id.to_string()), ("TM_INTEGRATION_SHA", sha.to_string()), ("TM_INTEGRATION_TARGET", p.s.target.clone()),
          ("TM_INTEGRATION_TREE", tree.display().to_string()), ("TM_INTEGRATION_PROJECT_DIR", p.repo.display().to_string())]
+}
+
+/// Whether `run`'s commit is the one its task has in the queue, waiting for what its stages come to.
+pub(super) fn stands(tx: &Transaction, run: &Run) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM integration_entries WHERE task = ?1 AND commit_sha = ?2 AND stage = 'verifying')", (&run.task, &run.commit), |r| r.get(0)).map_err(sql)
 }
 
 /// The queued task ready for a batch.

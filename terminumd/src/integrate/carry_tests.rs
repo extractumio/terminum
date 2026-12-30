@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! terminum-integration.md AC-317: the trees are made where settings.json says, and the candidate's tree follows.
 
-use super::tests::{go, queued, queued_with, sh, status, world, Sh};
+use crate::integrate::engine::tests::{go, queued, queued_with, sh, status, world, Sh};
 use super::*;
+use crate::integrate::engine::place;
+use crate::tasks::integration;
 use crate::tasks::integration::Settings;
 
 fn trees(repo: &Path) -> String {

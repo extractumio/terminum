@@ -8,6 +8,9 @@ use std::path::Path;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
+use crate::boss::led::Place;
+use crate::integrate::held;
+
 use super::closeout;
 use super::integration::{self, Settings};
 use super::ops::{self, sql, Task, INTEGRATION};
@@ -30,6 +33,7 @@ pub(crate) fn stays_queued(tx: &Transaction, t: &Task) -> Result<(), String> {
     if t.status != INTEGRATION || entry_of(tx, &t.key)?.is_none() {
         return Ok(());
     }
+    held::keeps(tx, t)?;
     Err(format!("{0} is queued for integration: the queue holds it and goes on with it by itself, also while it waits behind a red target, finishes it with its result when it lands, and tells you how it ends; nothing here needs a human. End your turn. To take it out on purpose, call execute_tool(\"withdraw_integration\", {{\"id\": \"{0}\"}}).", t.id))
 }
 
@@ -107,7 +111,7 @@ fn ready(tx: &Transaction, who: &Who, id: &str, result: &str) -> Result<(Task, S
         return Err(format!("Integration is off for {name}: publish your work as its rules say."));
     }
     if let Some(e) = entry_of(tx, &t.key)? && let Some(b) = e.batch {
-        return Err(format!("{id} is in batch {b}, under check: take it out first (withdraw_integration), which checks the batch again without it."));
+        return Err(in_batch(id, b));
     }
     // a result is there only in its sections, and not one whose Outcome says the work is not done (AC-123)
     let form = closeout::form_of(tx, &t.key)?;
@@ -117,14 +121,24 @@ fn ready(tx: &Transaction, who: &Who, id: &str, result: &str) -> Result<(Task, S
     Ok((t, s, dir))
 }
 
+fn in_batch(id: &str, batch: i64) -> String {
+    format!("{id} is in batch {batch}, under check: take it out first (withdraw_integration), which checks the batch again without it.")
+}
+
 /// Task `t`'s `commit` in its project's queue with `result`, by `me`: its entry kept or replaced in its place, the task
-/// in INTEGRATION, its history saying so.
-fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, me: &str, at: i64) -> Result<(), String> {
+/// in INTEGRATION, its history saying so. `caller`: the session it is queued from, by which the Boss's work is told and
+/// held (terminum-boss.md AC-327).
+fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, me: &str, caller: Place, at: i64) -> Result<(), String> {
+    let before = entry_of(tx, &t.key)?;
+    if let Some(batch) = before.as_ref().and_then(|e| e.batch) {
+        return Err(in_batch(&t.id, batch));
+    }
+    held::queued(tx, t, commit, before.map(|e| e.commit).as_deref(), caller, at)?;
     // with a Prepare or Verify, a commit waits for them before any batch takes it (AC-198); queued again in its
     // place, what its commit before waited for is no longer said: the new one is judged anew (AC-189)
     let stage = (!s.prepare.is_empty() || !s.verify.is_empty() || crate::supervisor::experiments::measured(tx,&t.key)?).then_some("verifying");
     tx.execute("INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at, stage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                ON CONFLICT (task) DO UPDATE SET commit_sha = ?3, result = ?4, author = ?5, stage = ?7, waits_for = NULL", rusqlite::params![t.key, t.project, commit, result, me, at, stage]).map_err(sql)?;
+                ON CONFLICT (task) DO UPDATE SET commit_sha = ?3, result = ?4, author = ?5, stage = ?7, waits_for = NULL, carries = NULL", rusqlite::params![t.key, t.project, commit, result, me, at, stage]).map_err(sql)?;
     // queued again: a red target's end that it left has nothing to tell it (AC-198)
     tx.execute("DELETE FROM integration_held_left WHERE task = ?1", [&t.key]).map_err(sql)?;
     if crate::supervisor::experiment_review::source(tx,&t.key)?.is_some() {
@@ -162,7 +176,7 @@ pub(crate) fn restore_entry(tx: &Transaction, t: &Task, event: String, entry: He
     if !s.on || s.target != entry.target || t.status != "IN PROGRESS" || latest.as_deref() != Some(&event) {
         return Err("The task or integration target changed. Use the board to queue its current commit.".into());
     }
-    enter(tx, t, &s, &entry.commit, &entry.result, &entry.author, at)
+    enter(tx, t, &s, &entry.commit, &entry.result, &entry.author, Place { conversation: None, pane: t.session.as_deref() }, at)
 }
 
 /// A human's Integrate on a card (AC-193): its session's folder's HEAD queued as integrate would, with no result
@@ -194,7 +208,7 @@ pub fn integrate_by_human(store: &Store, id: &str, folder: Option<&str>) -> Resu
         }
         let human = ops::user_name(tx, super::store::HUMAN)?;
         let result = format!("Queued by {human}: no result from its agent.");
-        enter(tx, &current, &settings, &commit, &result, super::store::HUMAN, at)?;
+        enter(tx, &current, &settings, &commit, &result, super::store::HUMAN, Place { conversation: None, pane: current.session.as_deref() }, at)?;
         use crate::supervisor::holds::{Kind, board_release};
         board_release(tx, &t.project, Kind::TakeOut, &t.key, super::store::HUMAN, at)?;
         queued_words(tx, &ops::get(tx, id)?, &s)
@@ -218,7 +232,7 @@ pub fn integrate(store: &Store, who: &Who, args: &Value) -> Result<(String, Vec<
             return Err(format!("{} was returned for a red check: commit a fix first, or ask a human to queue it.", short(&commit)));
         }
         let me = author(tx, who)?;
-        enter(tx, &t, &s, &commit, &result, &me, at)?;
+        enter(tx, &t, &s, &commit, &result, &me, Place { conversation: who.conversation.as_deref(), pane: Some(&who.key) }, at)?;
         if !changed.iter().any(|moved| moved == id) {
             changed.push(id.to_string());
         }
@@ -230,6 +244,9 @@ pub fn integrate(store: &Store, who: &Who, args: &Value) -> Result<(String, Vec<
 fn queued_words(tx: &Transaction, t: &Task, s: &Settings) -> Result<String, String> {
     let queue = queue_of(tx, &t.project)?;
     let place = queue.iter().position(|e| e.task == t.key).map_or(queue.len(), |i| i + 1);
+    if held::of(tx, &t.key)?.is_some() {
+        return Ok(format!("{} is queued {} for integration into {}. {}.", t.id, ordinal(place), s.target, held::HELD));
+    }
     let with: Vec<&str> = queue.iter().filter(|e| e.batch.is_none() && e.task != t.key).take(s.size().saturating_sub(1)).map(|e| e.id.as_str()).collect();
     let batch = if with.is_empty() { "alone".to_string() } else { format!("with {}", and_list(&with)) };
     Ok(format!("{} is queued {} for integration into {}. Expected batch: {batch}.", t.id, ordinal(place), s.target))
@@ -253,6 +270,7 @@ pub fn withdraw(store: &Store, who: &Who, args: &Value) -> Result<(String, Vec<S
         if t.status != INTEGRATION {
             return Err(format!("{id} is not queued for integration."));
         }
+        held::keeps(tx, &t)?;
         ops::place(tx, &author(tx, who)?, &t, "IN PROGRESS", at)?;
         Ok((format!("{id} was taken out of the queue: IN PROGRESS, its budget runs on."), vec![id.to_string()]))
     })

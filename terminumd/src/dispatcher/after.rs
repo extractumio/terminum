@@ -165,7 +165,7 @@ pub(crate) fn keep(tx: &Transaction, run: &Run, author: &str, id: &str, blockers
     super::runs::change(tx, &run.id, |r| r.asked = true)?;
     let (how, by) = super::runs::started(tx, &run.id)?;
     let ids: Vec<String> = blockers.iter().map(|b| b.id.clone()).collect();
-    let body = serde_json::to_value(Press::after(how, &by, &ids)).map_err(|e| e.to_string())?;
+    let body = serde_json::to_value(Press::after(how, &by, crate::boss::led::is_run(tx, &run.id)?, &ids)).map_err(|e| e.to_string())?;
     // store keys, which stay when a task moves to another project and its ID changes
     let keys: Vec<String> = blockers.iter().map(|b| b.key.clone()).collect();
     let t = ops::get(tx, id)?;

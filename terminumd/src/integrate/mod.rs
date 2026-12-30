@@ -9,6 +9,7 @@ pub mod column;
 mod early;
 pub mod engine;
 pub mod git;
+pub(crate) mod held;
 pub mod keys;
 pub mod notices;
 mod retry_notes;
@@ -18,6 +19,7 @@ pub(crate) mod red_target;
 pub mod stages;
 pub mod store;
 pub mod tail;
+mod trees;
 
 #[cfg(test)]
 mod retry_live_tests;

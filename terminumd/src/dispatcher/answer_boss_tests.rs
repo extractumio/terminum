@@ -218,7 +218,7 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
     for how in [How::Integration, How::Supervisor] {
         let id = b.stage.app.tasks.with(|tx| {
             let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
-            let id = runs::add(tx, &like, &[], runs::Started { by: HUMAN, how }, 2)?;
+            let id = runs::add(tx, &like, &[], runs::Started { by: HUMAN, how, led: false }, 2)?;
             runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); })?;
             Ok(id)
         }).unwrap();
@@ -230,7 +230,7 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
         let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Integrate batch 7".into(), project: Some("billing".into()), ..Default::default() }, 1)?;
         tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('billing', 7, ?1, '[]', 'c0', 'red', 1)", [&task.key]).map_err(sql)?;
         let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
-        let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default() }, 2)?;
+        let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default(), led: false }, 2)?;
         runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); })?;
         Ok(id)
     }).unwrap();

@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
+use super::led;
 use crate::app::Shared;
 use crate::http::off;
 use crate::tasks::ops::{rows, sql};
 use crate::tasks::projects::Saved;
+use crate::tasks::store::HUMAN;
 use crate::inputs::now_ms;
 use crate::transcript::place::named_in;
 use crate::transcript::turns::Source;
@@ -166,6 +168,8 @@ pub enum End {
 pub enum Said {
     Heard(Heard),
     Over(Over),
+    /// a human's prompt went into this conversation, in this pane, then (unix ms)
+    Prompted(String, String, i64),
 }
 
 /// A main agent's hook that names its conversation and its transcript: kept in the order the hooks came. `sender`: whose
@@ -174,6 +178,12 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let of = |k: &str| ev[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     if ev["event"] == "SessionEnd" {
         return over(app, of("agent"), of("session"), End::Agent);
+    }
+    // whose a prompt is, terminumd knows once it has heard its own again: until then none is said to be a human's
+    let humans = sender == HUMAN && ev["event"] == "UserPromptSubmit" && ev["own"] != true && app.dispatcher.later.settled()
+        && !ev["prompt"].as_str().unwrap_or_default().starts_with(super::typing::FIRST_LINE);
+    if humans && let Some(session) = of("session") {
+        push(app, Said::Prompted(session, key.into(), now_ms()));
     }
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
@@ -217,6 +227,7 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
             let kept = |tx: &Transaction| said.iter().try_for_each(|s| match s {
                 Said::Heard(h) => heard(tx, h),
                 Said::Over(o) => ended(tx, o),
+                Said::Prompted(session, key, at) => led::prompted(tx, led::Place { conversation: Some(session), pane: Some(key) }, *at),
             });
             app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
             app.boss.talks.lock().drain(..said.len());

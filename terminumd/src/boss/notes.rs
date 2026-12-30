@@ -13,11 +13,11 @@ use crate::tasks::cron::{stamp, unix};
 use crate::tasks::ops::{self, sql};
 
 const WORDS_MOST: usize = 2000;
-const DUE_IS: &str = "due is a time to come, \"18:00\" or \"2026-12-30 09:00\", by terminum's clock";
+const DUE_IS: &str = "is a time to come, \"18:00\" or \"2026-12-30 09:00\", by terminum's clock";
 
-/// `due` as unix seconds: a day and a time, or a time alone, the next one there is.
-fn due_at(due: &str, now: i64) -> Result<i64, String> {
-    let refused = || format!("{DUE_IS}, now {}.", stamp(now));
+/// `due`, the argument `field`, as unix seconds: a day and a time, or a time alone, the next one there is.
+pub(super) fn due_at(field: &str, due: &str, now: i64) -> Result<i64, String> {
+    let refused = || format!("{field} {DUE_IS}, now {}.", stamp(now));
     let due = due.trim();
     // a day or a time this clock does not have ("2026-02-31", the hour summer time skips) reads as another
     let read = |day: &str, time: &str| unix(&format!("{day} {time}")).filter(|at| stamp(*at) == format!("{day} {time:0>5}") && *at > now);
@@ -65,7 +65,7 @@ fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64
     if words(&text) > WORDS_MOST {
         return Err(format!("A note of {} words: your working state holds {WORDS_MOST} in all.", words(&text)));
     }
-    let due = due.map(|d| due_at(d, now)).transpose()?;
+    let due = due.map(|d| due_at("due", d, now)).transpose()?;
     tx.execute("INSERT INTO boss_notes (project, text, due, at) VALUES (?1, ?2, ?3, ?4)", (project, &text, due, now)).map_err(sql)?;
     let id = tx.last_insert_rowid();
     let (mut stands, mut gone) = (0, Vec::new());

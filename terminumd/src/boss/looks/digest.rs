@@ -8,7 +8,7 @@ use super::sessions::{self, Off};
 use super::Shown;
 use crate::app::Shared;
 use crate::boss::seat::Seat;
-use crate::boss::{journal, notes, wakes::named};
+use crate::boss::{cards, journal, notes, wakes::named};
 use crate::cli::commands::plural;
 use crate::dispatcher::usage;
 use crate::integrate::{column, red_target, store as batches};
@@ -107,9 +107,11 @@ fn kept(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> 
     Ok(lines)
 }
 
-/// The notes past their `due`, the longest first.
+/// The notes past their `due`, the longest first, and the questions to the owner past the time the Boss set itself (AC-326).
 fn notes(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> {
-    Ok(notes::due(tx, project, now)?.iter().map(|(id, text, due)| Line::of(List::Notes, format!("Your note {id} was due {}: {}", stamp(*due), journal::line(text, SHORT)))).collect())
+    let due = notes::due(tx, project, now)?.into_iter().map(|(id, text, due)| format!("Your note {id} was due {}: {}", stamp(due), journal::line(&text, SHORT)));
+    let past = cards::past(tx, project, now)?.into_iter().map(|(id, about, at)| format!("Your card {id} has no answer, and you said you would go on with what you recommended at {}: {}", stamp(at), journal::line(&about, SHORT)));
+    Ok(due.chain(past).map(|line| Line::of(List::Notes, line)).collect())
 }
 
 /// The integration queue and its target.
@@ -121,8 +123,15 @@ fn queue(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
     let queued = integration_queue::queue_of(tx, project)?;
     let mut said = vec![match queued.len() {
         0 => "empty".to_string(),
-        n => format!("{} ({})", plural(n as u64, "task"), named(queued.into_iter().map(|e| e.id).collect())),
+        n => format!("{} ({})", plural(n as u64, "task"), named(queued.iter().map(|e| e.id.clone()).collect())),
     }];
+    let mut held = Vec::new();
+    for e in &queued {
+        if crate::integrate::held::of(tx, &ops::key_of(tx, &e.id)?)?.is_some() { held.push(e.id.clone()); }
+    }
+    if !held.is_empty() {
+        said.push(format!("{} held until the owner releases it", named(held)));
+    }
     let mut off = false;
     // as many as the board's cards look at: one may build while the After of another waits for its turn
     for batch in batches::of_project(tx, project, i64::MAX, 5)?.into_iter().filter(|b| !b.over()) {

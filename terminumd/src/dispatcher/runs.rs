@@ -7,6 +7,10 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 
 use crate::tasks::ops::{self, rows, sql};
 
+#[path = "runs_cards.rs"]
+mod cards;
+pub use cards::{card_agents, card_marks};
+
 /// Where a run stands (terminum-dispatcher.md §9), kept as its label: a label the store holds that is none of these is an
 /// error, not a run in some state of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,6 +135,8 @@ impl<'de> serde::Deserialize<'de> for How {
 pub struct Started<'a> {
     pub by: &'a str,
     pub how: How,
+    /// a session that took a Boss's words asked for it, or it goes on from a run that is the Boss's work (terminum-boss.md AC-327)
+    pub led: bool,
 }
 
 impl Default for Started<'static> {
@@ -143,7 +149,7 @@ impl Default for Started<'static> {
 impl Started<'static> {
     /// By `how` alone: the human's way is the human's, an automatic one Dispatcher's.
     pub fn of(how: How) -> Self {
-        Started { by: if how.automatic() { crate::tasks::store::DISPATCHER } else { crate::tasks::store::HUMAN }, how }
+        Started { by: if how.automatic() { crate::tasks::store::DISPATCHER } else { crate::tasks::store::HUMAN }, how, led: false }
     }
 }
 
@@ -365,9 +371,9 @@ pub fn change(tx: &Transaction, id: &str, f: impl FnOnce(&mut Run)) -> Result<Ru
 /// but its id and clocks; `started`: who asked for it and how, kept with it (AC-183). Its id.
 pub fn add(tx: &Transaction, like: &Run, tasks: &[String], started: Started, at: i64) -> Result<String, String> {
     let id = crate::auth::crypto::random_hex::<8>();
-    tx.execute("INSERT INTO runs (id, task, project, agent_id, agent_name, agent_color, kind, command, host, folder, agent_session, state, prompt, last_walk, started_by, started_how, asked)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'starting', ?12, ?13, ?14, ?15, ?16)",
-               rusqlite::params![id, tasks.first(), like.project, like.agent_id, like.agent_name, like.agent_color, like.kind, like.command, like.host, like.folder, like.agent_session, like.prompt, at, started.by, started.how, like.asked]).map_err(sql)?;
+    tx.execute("INSERT INTO runs (id, task, project, agent_id, agent_name, agent_color, kind, command, host, folder, agent_session, state, prompt, last_walk, started_by, started_how, asked, led)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'starting', ?12, ?13, ?14, ?15, ?16, ?17)",
+               rusqlite::params![id, tasks.first(), like.project, like.agent_id, like.agent_name, like.agent_color, like.kind, like.command, like.host, like.folder, like.agent_session, like.prompt, at, started.by, started.how, like.asked, started.led]).map_err(sql)?;
     for task in tasks {
         tx.execute("INSERT INTO run_tasks (run, task) VALUES (?1, ?2)", (&id, task)).map_err(sql)?;
     }
@@ -417,20 +423,6 @@ pub fn last_agents(tx: &Transaction) -> Result<HashMap<String, String>, String> 
 /// `keys` as one SQL argument: a page's tasks, however many.
 pub(crate) fn listed_keys(keys: &[&str]) -> String {
     serde_json::to_string(keys).unwrap_or_else(|_| "[]".to_string())
-}
-
-/// What a card says of its task's run: starting, asking, or `no_result`: DONE by a move, with no result from the agent (AC-123).
-pub fn card_marks(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, String>, String> {
-    Ok(rows(tx, &format!("SELECT m.task, CASE WHEN {STARTING} THEN r.state ELSE 'no_result' END FROM run_tasks m JOIN runs r ON r.id = m.run JOIN tasks t ON t.id = m.task
-              WHERE m.task IN (SELECT value FROM json_each(?1)) AND m.rowid = (SELECT MAX(rowid) FROM run_tasks WHERE task = m.task)
-                AND ({STARTING} OR (t.status = 'DONE' AND m.result = 0 AND t.archived_at IS NULL))"), [listed_keys(keys)], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect())
-}
-
-/// The agent each of `keys` stays on, and its conversation: its newest run's, as that run knew it (AC-138, AC-157).
-pub fn card_agents(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, serde_json::Value>, String> {
-    Ok(rows(tx, "SELECT m.task, r.agent_id, r.agent_name, r.agent_color, r.agent_session FROM run_tasks m JOIN runs r ON r.id = m.run
-              WHERE m.task IN (SELECT value FROM json_each(?1)) AND m.rowid = (SELECT MAX(rowid) FROM run_tasks WHERE task = m.task)", [listed_keys(keys)],
-            |r| Ok((r.get(0)?, serde_json::json!({"id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "color": r.get::<_, i64>(3)?, "conversation": r.get::<_, Option<String>>(4)?}))))?.into_iter().collect())
 }
 
 /// What a task says when the human gave up on its run: no failure of its agent (tasks/auto.rs).

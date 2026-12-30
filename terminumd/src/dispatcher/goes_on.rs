@@ -104,13 +104,15 @@ pub(super) async fn could_not_continue(app: &Shared, r: &Run, why: &str) -> Resu
 
 /// RUN goes on in its live session: every clock starts anew; each finished task of the press reopens (a main task's
 /// subtasks with it, AC-185), an open one with the others waiting with it.
-pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], by: Voice, through: Vec<(String, String)>) -> Result<Value, String> {
-    let (id, all, words) = (r.id.clone(), tasks.to_vec(), format!("{} ran it again.", by.starts()));
+pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], kept: Press, through: Vec<(String, String)>) -> Result<Value, String> {
+    let (id, all, words) = (r.id.clone(), tasks.to_vec(), format!("{} ran it again.", Voice::of(kept.by()).starts()));
     let done = store(app, move |tx| {
         if runs::by_id(tx, &id)?.is_over() {
             return Err(CLOSED_MEANWHILE.to_string());
         }
         let now = runs::change(tx, &id, |now| { now.state = Phase::Working; now.new_work(); })?;
+        kept.went_into(tx, &now)?;
+        kept.gave(tx, &now.id)?;
         recent::record(tx, &through)?;
         let mut open = false;
         for t in &all {
@@ -164,6 +166,10 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
         if agent.is_none() {
             say(tx, &old, &format!("{} is no longer in the pool: this goes on with the settings it started with.", old.agent_name))?;
         }
+        kept.goes_into(tx, &old)?;
+        kept.went_into(tx, &old)?;
+        // a run that goes on is the run it was, whoever has it go on (terminum-boss.md AC-327)
+        let led = crate::boss::led::is_run(tx, &old.id)?;
         let preserve = kept.hold_release.is_some();
         runs::change(tx, &old.id, |was| {
             // Given up or closed, the old pane can still be open. Keep its worker identity (AC-174).
@@ -183,10 +189,12 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
         }
         let keys: Vec<String> = all.iter().map(|t| t.key.clone()).collect();
         let at = ops::now();
-        let (from, id) = (old.id.clone(), runs::add(tx, &Run { prompt: Some(again.words), ..old }, &keys,
-            kept.started_as(release_actor.as_deref()), at)?);
+        let mut started = kept.started_as(release_actor.as_deref());
+        started.led |= led;
+        let (from, id) = (old.id.clone(), runs::add(tx, &Run { prompt: Some(again.words), ..old }, &keys, started, at)?);
         super::api::hold::admitted(tx, &kept, &all, release_actor.as_deref(), &id)?;
         super::usage::carry(tx, &from, &id)?;
+        kept.gave(tx, &id)?;
         recent::stage(tx, &id, &again.through)?;
         Ok(Next::Run(id))
     }).await

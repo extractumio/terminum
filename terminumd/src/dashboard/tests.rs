@@ -297,7 +297,7 @@ fn ac176_who_does_the_work_on_tasks() {
         tx.execute("INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, budget_seconds, last_due, author, created_at, updated_at) VALUES ('s1', 1, 'default', 'Fired', '', 'P2', 'a', '* * * * *', 60, 1, ?1, 1, 1)", [HUMAN]).map_err(sql)?;
         tx.execute("INSERT INTO schedule_fires (schedule, due_at, at, task, state) VALUES ('s1', ?2, ?2, ?1, 'made')", (&fired.key, at)).map_err(sql)?;
         let like = Run { agent_id: "a".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv".into(), project: "default".into(), ..Default::default() };
-        for (k, started) in [Started::of(How::Schedule), Started::of(How::Run), Started { by: "agent:x", how: How::Run }].into_iter().enumerate() {
+        for (k, started) in [Started::of(How::Schedule), Started::of(How::Run), Started { by: "agent:x", how: How::Run, led: false }].into_iter().enumerate() {
             let run = runs::add(tx, &like, std::slice::from_ref(&fired.key), started, at + 100)?;
             launch(at + 100 + k as i64, &fired.id, &run)?;
         }

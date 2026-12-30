@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The project window's Boss tab and the seat's menu (`terminum-boss.md` AC-318): only a signed-in page turns a Boss
 //! on or off, answers whether a landing reaches production, or restarts the seat. No tool does. And the Boss panel's
-//! Decisions (AC-321): the journal read, a remark kept with a row; no route changes or deletes one. And the texts kept
-//! for sessions (AC-322), each with its Cancel.
+//! Decisions (AC-321): the journal read, a remark kept with a row, an answer marked Wrong (AC-326); no route changes or
+//! deletes one. And the texts kept for sessions (AC-322), each with its Cancel.
 
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
@@ -26,6 +26,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/task-projects/{id}/boss/texts/{text}", delete(cancel))
         .route("/api/task-projects/{id}/boss/journal", get(rows))
         .route("/api/task-projects/{id}/boss/journal/{row}/remarks", post(remark))
+        .route("/api/task-projects/{id}/boss/journal/{row}/wrong", post(wrong))
+        .merge(super::cards::routes())
         .merge(super::constitution::routes())
 }
 
@@ -99,6 +101,14 @@ async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(aske
         Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
     }).await;
     answer(with_row(&app, &project, read))
+}
+
+/// The owner marks the Boss's answer of a row Wrong (AC-326).
+async fn wrong(State(app): State<Shared>, Path((project, row)): Path<(String, i64)>) -> Response {
+    let done = store(&app, move |tx| super::answers::wrong(tx, &project, row, crate::tasks::ops::now())).await;
+    let _ = super::read(&app).await;
+    app.boss.soon();
+    answer(done.map(|()| json!({"reversed": row})))
 }
 
 #[derive(Deserialize)]

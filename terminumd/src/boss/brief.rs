@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::seat::{self, Seat, State};
-use super::{constitution, journal, notes, wakes};
+use super::{cards, constitution, journal, notes, wakes};
 use crate::app::Shared;
 use crate::dispatcher::SeatMiss as Miss;
 use crate::roles::bosspast;
@@ -145,6 +145,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
     let again = tx.query_row("SELECT brief IS 'read' FROM boss_chapters WHERE id = ?1", [chapter], |r| r.get(0)).map_err(sql)?;
     Ok(Kept { chapter, again, first, records: vec![
         ("Your working state, the notes you kept, the oldest first".into(), notes::list(tx, project)?),
+        ("Your questions to the owner that wait for their answer, the oldest first".into(), cards::open(tx, project)?),
         (format!("Your journal's last day, the oldest row first{older}"), rows),
     ] })
 }

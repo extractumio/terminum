@@ -42,14 +42,18 @@ pub(crate) enum Kind {
     Silent,
     /// the owner's remark on a row of the journal
     Remark,
+    /// the integration queue holds a commit as the Boss's work (AC-327)
+    Held,
+    /// the owner's answer to a card (AC-326)
+    Card,
 }
 
 impl Kind {
-    const ALL: [Kind; 4] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark];
+    const ALL: [Kind; 6] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card];
 
     /// As the store and `about` name it.
     fn word(self) -> &'static str {
-        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark" }
+        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card" }
     }
 
     /// As its row of the journal says it.
@@ -59,12 +63,14 @@ impl Kind {
             Kind::Asks => "Task waits for a human",
             Kind::Silent => "Subagent silent",
             Kind::Remark => "The owner's remark",
+            Kind::Held => "Landing held",
+            Kind::Card => "The owner's answer",
         }
     }
 
     /// Whether it is the owner's own word: never dropped, never left out.
     fn owners(self) -> bool {
-        self == Kind::Remark
+        matches!(self, Kind::Remark | Kind::Card)
     }
 }
 
@@ -130,6 +136,21 @@ pub(super) fn remarked(tx: &Transaction, project: &str, on: i64, remark: i64, te
     }
     let row: String = tx.query_row("SELECT what || coalesce(', ' || coalesce(task, session), '') FROM boss_journal WHERE id = ?1", [on], |r| r.get(0)).map_err(sql)?;
     raise(tx, project, &Event { kind: Kind::Remark, of: remark.to_string(), stay: None, session: None, task: None, data: json!({"row": on, "of": row, "text": text}), at }, at).map(drop)
+}
+
+/// The queue holds `commit` of the task `key`, its own checks over: the Boss is woken once by that commit, where the project
+/// has one.
+pub(crate) fn held(tx: &Transaction, project: &str, key: &str, commit: &str, now: i64) -> Result<(), String> {
+    if seat::of(tx, project)?.is_none() {
+        return Ok(());
+    }
+    let task = crate::integrate::store::slug(tx, key)?;
+    raise(tx, project, &Event { kind: Kind::Held, of: format!("{key}:{commit}"), stay: None, session: None, task: Some(task), data: json!({"task": key, "commit": commit}), at: now }, now).map(drop)
+}
+
+/// The owner answered card `card`, `about` it, with `answer`: their word, kept with the wake as a remark's is.
+pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, answer: &str, at: i64) -> Result<(), String> {
+    raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
 }
 
 /// `project`'s wakes that wait, the oldest first.
@@ -202,7 +223,11 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             (entered.map(|e| e.event).as_deref() != data["event"].as_str()).then_some("the task waits no more, or anew")
         }
         Kind::Silent => quiet::still(tx, data)?.is_empty().then_some("the subagent went on, or ended"),
-        Kind::Remark => None,
+        Kind::Held => {
+            let held = crate::integrate::held::of(tx, data["task"].as_str().unwrap_or_default())?;
+            (held.map(|h| h.commit).as_deref() != data["commit"].as_str()).then_some("the owner released it, or it left the queue")
+        }
+        Kind::Remark | Kind::Card => None,
     })
 }
 

@@ -9,11 +9,12 @@ use std::path::Path;
 
 use rusqlite::{OptionalExtension, Transaction};
 
-use super::engine::{how_ended, place, target_now, worktree, Place};
+use super::engine::{how_ended, place, target_now, Place};
 use super::git;
 use super::retry_notes;
 use super::runner::Runner;
 use super::stages::{line_of, vars, Run};
+use super::trees::worktree;
 use super::store::{self as bs, Left};
 use crate::tasks::integration;
 use crate::tasks::integration_queue::and_list;
@@ -64,6 +65,7 @@ pub(super) fn start(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, 
             ops::comment(tx, DISPATCHER, id, &format!("{id}'s Verify failed {failed}: they run on {} at {} to tell whether the target is red too. Its log: {}; the target's: {}",
                                                       name, git::short(target), own.display(), log.display()), now).map(drop)
         }
+        Err(_) if !super::stages::stands(tx, run)? => Ok(()),
         Err(why) => {
             bs::not_again(tx, &run.task, &run.commit, now)?;
             bs::give_back(tx, &run.task, &format!("{id} returned: red check: its Verify failed {failed}; its run on the target did not start: {why}, so whether the target is red too is not known. Its log: {}",
@@ -75,6 +77,9 @@ pub(super) fn start(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, 
 
 /// The target's run ended with `code`, naming `red` as its failed steps: the task held, or given back.
 pub(super) fn judge(tx: &Transaction, home: &Path, run: &Run, target: &str, code: i32, red: Option<Vec<String>>, now: i64) -> Result<(), String> {
+    if !super::stages::stands(tx, run)? {
+        return Ok(());                                 // another commit took its place meanwhile
+    }
     let s = integration::read(tx, &run.project)?;
     let own = integration::verify_log_in(home, &run.project, run.number, &run.red_attempt);
     let theirs = integration::verify_log_in(home, &run.project, run.number, &run.attempt);

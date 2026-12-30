@@ -10,7 +10,9 @@ use super::peer::{self, Peer};
 use super::{bossasked, bossfiles, bossfind, bossknows, bossread, bosssend, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
-use crate::boss::{brief, notes};
+use crate::boss::answers::{self, Answer};
+use crate::boss::led::Place;
+use crate::boss::{brief, cards, notes};
 use crate::boss::seat::{self, Seat, State};
 use crate::dispatcher::MAY_STAND;
 use crate::tasks::agents;
@@ -22,16 +24,20 @@ use crate::tasks::tools::Who;
 use crate::tasks::voice::BOSS;
 use crate::tmux::Server;
 
-/// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`).
+/// The tools a turn terminumd started runs, of those terminum has, beside its own (`ALONE`).
 const OWN: [&str; 11] = [SEND, "list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
-/// The Boss's alone: its brief and its notes (AC-320), what reads its project's sessions and files, and its card of a
-/// session (AC-330, AC-331).
-pub(crate) const READING: [&str; 8] = [BRIEF, "get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
+/// The Boss's alone: its brief and its notes (AC-320), what reads its project's sessions and files, its card of a
+/// session (AC-330, AC-331), and its question to its owner (AC-326).
+pub(crate) const ALONE: [&str; 9] = [BRIEF, "get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files", ASK];
 const NOTE: &str = "note";
 const BRIEF: &str = "get_brief";
 /// Of the tools that act, those whose act a person can take back, and the Boss's own memory; every other act's row
 /// says it cannot be undone.
-const UNDONE: [&str; 4] = ["create_task", "update_task", "add_comment", NOTE];
+const UNDONE: [&str; 5] = ["create_task", "update_task", "add_comment", NOTE, ASK];
+/// Its question to its owner (AC-326).
+const ASK: &str = "ask_owner";
+/// What names an answer in the owner's place, in the two tools that give one (AC-326).
+const ANSWERS: [&str; 2] = ["question", "rule"];
 /// The two tools whose act is no single transaction.
 const RUN: &str = "run_task";
 const SEND: &str = "send_to_session";
@@ -48,7 +54,7 @@ const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
 pub(crate) fn finds(tool: &str) -> bool {
-    OWN.contains(&tool) || READING.contains(&tool) || MANAGER_TOOLS.contains(&tool)
+    OWN.contains(&tool) || ALONE.contains(&tool) || MANAGER_TOOLS.contains(&tool)
 }
 
 /// Whether a call of `tool` acts: it is a row of the journal, done or refused (AC-321).
@@ -58,7 +64,7 @@ fn acts(tool: &str) -> bool {
 
 /// Whether a call of `tool` says why, for the owner to read.
 pub(crate) fn says_why(tool: &str) -> bool {
-    acts(tool) && tool != NOTE
+    acts(tool) && ![NOTE, ASK].contains(&tool)
 }
 
 /// Whether the call comes from the seat's own agent: a process under its pane whose program terminumd started, by
@@ -117,6 +123,8 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?, !call.other).await,
         NOTE if args["session"].is_string() => bossknows::note(app, &actor, &args, row).await,
         NOTE => notes::note(app, &call.project, &args, row).await,
+        ASK => cards::ask(app, &call.project, &args, row).await,
+        RUN => super::tasks::run_by(app, &actor, &args, Answer::of(&args, row.unwrap_or_default())).await,
         SEND => bosssend::send(app, &actor, &args, call.why.as_deref().unwrap_or_default(), row.ok_or("Not typed: its row of the journal was not opened.")?).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
         "read_file" => bossfiles::file(app, &actor, &args).await,
@@ -190,7 +198,7 @@ fn without_text(tx: &Transaction, call: &Call, words: &str) -> Result<String, St
     let (takes, mut given) = (takes(&call.tool), Vec::new());
     for (name, value) in call.args.as_object().into_iter().flatten().filter(|(name, _)| *name != WHY) {
         let listed = |text: &str| takes[name]["enum"].as_array().is_some_and(|all| all.iter().any(|v| v == text));
-        if takes[name].is_null() {
+        if takes[name].is_null() && !ANSWERS.contains(&name.as_str()) {
             given.push(name.clone());
         }
         texts(value, &mut |text| if !listed(text) { given.push(text.trim().to_string()) });
@@ -269,7 +277,11 @@ fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", agents::names(&agents::of_project(tx, &call.project)?)) } else { no }))?;
     // a brief's id is no task's
     for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
-        super::in_project(tx, &actor, id)?;
+        let task = super::in_project(tx, &actor, id)?;
+        // where the owner decided against it, nothing of it acts for a day (AC-326)
+        if acts(&call.tool) {
+            answers::acts(tx, &[task.key], Place::default())?;
+        }
     }
     Ok((actor, args))
 }
@@ -288,10 +300,22 @@ fn may_run(call: &Call) -> Result<Value, String> {
     }
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
-    if !(OWN.contains(&tool) || READING.contains(&tool)) || archives {
+    if !(OWN.contains(&tool) || ALONE.contains(&tool)) || archives {
         return Err(NOT_HIS_TURN.into());
     }
-    crate::cli::checked(tool, args)
+    let (mut rest, mut named) = (args.clone(), Vec::new());
+    if [RUN, SEND].contains(&tool) && let Some(given) = rest.as_object_mut() {
+        for name in ANSWERS {
+            match given.remove(name) {
+                None | Some(Value::Null) => {}
+                Some(text @ Value::String(_)) => named.push((name, text)),
+                Some(_) => return Err(format!("{name} must be a string")),
+            }
+        }
+    }
+    let mut taken = crate::cli::checked(tool, &rest)?;
+    named.into_iter().for_each(|(name, text)| taken[name] = text);
+    Ok(taken)
 }
 
 /// The Boss of `project` at its pane `key`, read anew: Turn off takes the role away at the press (AC-318).

@@ -64,7 +64,7 @@ use crate::tasks::store::DISPATCHER;
 pub use hooks::{good_id, heard, hearing};
 pub(crate) use hooks::{queue, taking};
 /// A red batch's integration task pressed on its agent (terminum-integration.md AC-194).
-pub(crate) use api::{manager::asks_the_owner, press_integration};
+pub(crate) use api::{manager::goes_with, press_integration};
 pub(crate) use design_reviews::no_review_room;
 pub(crate) use typed::{same_prompt, Typed};
 
@@ -402,6 +402,7 @@ fn fail(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) 
 /// ones are FAILED, one FAILED before fails anew, by this cause (terminum-kanban.md AC-296); none: `words` only said.
 fn fail_start(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) -> Result<(), String> {
     let (at, mut failed) = (ops::now(), !run.open.is_empty());
+    crate::boss::answers::missed(tx, &run.id)?;
     fail_task(tx, run, cause, words)?;
     for id in run.ids.iter().filter(|id| !run.open.contains(id)) {
         failed |= crate::tasks::failure::again(tx, DISPATCHER, id, cause, words, at)?;

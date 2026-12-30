@@ -427,7 +427,7 @@ pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
         super::mcp_tasks::checked(tool, args)
     } else if super::mcp_catalog::manager_only(tool) {
         super::mcp_manager::checked(tool, args)
-    } else if crate::roles::boss::READING.contains(&tool) {
+    } else if crate::roles::boss::ALONE.contains(&tool) {
         super::mcp_boss::checked(tool, args)
     } else {
         super::mcp_plan::checked(tool, args)

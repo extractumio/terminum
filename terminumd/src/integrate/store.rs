@@ -5,6 +5,7 @@
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::batch::{Choice, Conflict, Queued};
+use super::held::IS_HELD;
 use crate::tasks::integration::Settings;
 use crate::tasks::integration_queue::and_list;
 use crate::tasks::ops::{self, sql, NewTask, INTEGRATION};
@@ -174,17 +175,23 @@ pub fn by_id(tx: &Transaction, id: i64) -> Result<Batch, String> {
 /// The next project to take a batch from: integration on and not paused, on this Mac, a task queued and not in a
 /// batch, no red batch of its own; the one whose oldest entry waited longest first.
 pub fn next_project(tx: &Transaction) -> Result<Option<String>, String> {
-    tx.query_row("SELECT e.project FROM integration_entries e JOIN project_integration i ON i.project = e.project JOIN projects p ON p.id = e.project
-                  WHERE e.batch IS NULL AND e.stage IS NULL AND i.is_on = 1 AND i.paused = 0 AND p.host IS NULL
+    tx.query_row(&format!("SELECT e.project FROM integration_entries e JOIN project_integration i ON i.project = e.project JOIN projects p ON p.id = e.project
+                  WHERE e.batch IS NULL AND e.stage IS NULL AND NOT {IS_HELD} AND i.is_on = 1 AND i.paused = 0 AND p.host IS NULL
                     AND NOT EXISTS (SELECT 1 FROM integration_batches b WHERE b.project = e.project AND b.state IN ('red', 'not published', 'after failed'))
-                  GROUP BY e.project ORDER BY min(e.queued_at) LIMIT 1", [], |r| r.get(0)).optional().map_err(sql)
+                  GROUP BY e.project ORDER BY min(e.queued_at) LIMIT 1"), [], |r| r.get(0)).optional().map_err(sql)
 }
 
-/// A project's queued commits not in a batch, in the queue's order.
+/// A project's queued commits a batch may take, in the queue's order: one held as the Boss's work is not (terminum-boss.md AC-327).
 pub fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Queued>, String> {
-    ops::rows(tx, "SELECT e.task, t.slug, e.commit_sha FROM integration_entries e JOIN tasks t ON t.id = e.task
-                   WHERE e.project = ?1 AND e.batch IS NULL AND e.stage IS NULL AND t.archived_at IS NULL ORDER BY e.queued_at, t.number", [project],
+    ops::rows(tx, &format!("SELECT e.task, t.slug, e.commit_sha FROM integration_entries e JOIN tasks t ON t.id = e.task
+                   WHERE e.project = ?1 AND e.batch IS NULL AND e.stage IS NULL AND NOT {IS_HELD} AND t.archived_at IS NULL ORDER BY e.queued_at, t.number"), [project],
         |r| Ok(Queued { task: r.get(0)?, id: r.get(1)?, commit: r.get(2)? }))
+}
+
+/// Whether each entry of the choice waits as it was chosen: the same commit, ready, in no batch and not held since.
+fn as_chosen(tx: &Transaction, project: &str, c: &Choice) -> Result<bool, String> {
+    let now = waiting(tx, project)?;
+    Ok(c.chosen.iter().chain(c.returned.iter().map(|(q, _)| q)).chain(c.held.iter().map(|(q, _)| q)).all(|q| now.contains(q)))
 }
 
 /// Why a project's queue waits, for its column's head; none clears it.
@@ -254,8 +261,11 @@ pub fn conflict_words(q: &Queued, c: &Conflict, s: &Settings, base: &str) -> Str
 }
 
 /// The pass's batch in the store: its I_ task, its round 1, each task told; the returned given back, the held
-/// told what they wait for. None when nothing was chosen.
+/// told what they wait for. None when nothing was chosen, or the queue changed since: the next beat chooses anew.
 pub fn open(tx: &Transaction, project: &str, s: &Settings, base: &str, c: &Choice, at: i64) -> Result<Option<Batch>, String> {
+    if !as_chosen(tx, project, c)? {
+        return Ok(None);
+    }
     for (q, why) in &c.returned {
         give_back(tx, &q.task, &conflict_words(q, why, s, base), Left::Conflict, at)?;
     }

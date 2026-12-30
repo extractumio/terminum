@@ -34,6 +34,9 @@ pub(super) mod manager;
 pub(super) mod hold;
 #[path = "api_words.rs"]
 mod words;
+#[path = "api_boss.rs"]
+mod boss;
+pub(crate) use boss::Asked;
 pub(crate) use hold::resume as resume_hold;
 pub(crate) use supervisor::press_by_supervisor;
 
@@ -83,6 +86,15 @@ pub(super) struct Press {
     /// A manager deliberately reopens DONE (AC-179), kept with a queued press.
     #[serde(default)]
     manager_reopen: bool,
+    /// A session that took a Boss's words pressed (terminum-boss.md AC-327), kept with a wait; never taken from a page's request.
+    #[serde(default)]
+    led: bool,
+    /// The Boss's answer in the owner's place (terminum-boss.md AC-326), kept with a wait; never taken from a page's request.
+    #[serde(default)]
+    by_rule: Option<crate::boss::answers::Answer>,
+    /// The going on of a run whose server ended: no one's press; never read from a request or a kept wait.
+    #[serde(skip)]
+    resumes: bool,
     /// how it was pressed, kept with its run and with a wait (AC-183); a page's request says only a human's way
     #[serde(default)]
     how: How,
@@ -112,13 +124,13 @@ impl Press {
     /// its own (AC-183), a manager's start its manager's.
     pub(super) fn resumed(how: How, by: &str) -> Press {
         let manager = (by != HUMAN && by != crate::tasks::store::DISPATCHER).then(|| by.to_string());
-        Press { how, manager, auto: how == How::Auto, ..Default::default() }
+        Press { how, manager, auto: how == How::Auto, resumes: true, ..Default::default() }
     }
 
     /// The press a run that waits for the tasks `ids` goes on with once they are DONE (AC-210): who started the run
     /// and how stay its own (AC-183), and it waits for room in its agent's queue.
-    pub(super) fn after(how: How, by: &str, ids: &[String]) -> Press {
-        Press { after: ids.to_vec(), queue: true, ..Press::resumed(how, by) }
+    pub(super) fn after(how: How, by: &str, led: bool, ids: &[String]) -> Press {
+        Press { after: ids.to_vec(), queue: true, led, ..Press::resumed(how, by) }
     }
 
     /// A press from a wait goes only while the wait stands, read in the transaction that takes the slot: a newer run of
@@ -137,15 +149,15 @@ impl Press {
     }
 
     /// Who pressed: the manager's user, else the human.
-    fn by(&self) -> &str {
+    pub(super) fn by(&self) -> &str {
         self.manager.as_deref().unwrap_or(HUMAN)
     }
 
     /// Who asked for the run it starts, and how (AC-183): a manager's press is its own user's.
     pub(super) fn started(&self) -> Started<'_> {
         match self.supervisor.as_ref().map(|caller| &caller.user).or(self.manager.as_ref()) {
-            Some(user) => Started { by: user, how: self.how },
-            None => Started::of(self.how),
+            Some(user) => Started { by: user, how: self.how, led: self.led },
+            None => Started { led: self.led, ..Started::of(self.how) },
         }
     }
 
@@ -225,6 +237,7 @@ async fn press(State(app): State<Shared>, Path(id): Path<String>, Json(mut body)
     body.manager = None;
     body.kept_comments.clear();
     body.after.clear();
+    (body.led, body.by_rule) = (false, None);
     // a page presses for the human alone: it never starts a run as Dispatcher's own (AC-183)
     body.how = body.how.of_page();
     let answered = body.answer.take();
@@ -250,8 +263,8 @@ pub(crate) async fn press_reply(app: &Shared, id: &str, words: String) -> Result
 const REPLY_ALONE: &str = "This reply would start a new session or take other tasks with it: answer in the task's window, with RUN.";
 
 /// The manager's press, by its run_task (terminum-agents.md AC-179): as a human's, its words said to be the manager's.
-pub(crate) async fn press_by_manager(app: &Shared, id: &str, user: &str, agent: Option<String>, comment: Option<String>, (fresh, queue, reopen): (bool, bool, bool)) -> Result<Value, String> {
-    pressed(app, id, Press { agent, comment, fresh, queue, manager: Some(user.to_string()), manager_reopen: reopen, ..Default::default() }).await
+pub(crate) async fn press_by_manager(app: &Shared, id: &str, user: &str, agent: Option<String>, comment: Option<String>, asked: Asked) -> Result<Value, String> {
+    pressed(app, id, Press { agent, comment, fresh: asked.fresh, queue: asked.queue, manager: Some(user.to_string()), manager_reopen: asked.reopen, led: asked.led, by_rule: asked.by_rule, ..Default::default() }).await
 }
 
 pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
@@ -268,6 +281,7 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
         supervisor::check(tx, &kept, &tasks)?;
         // a reply goes on in its report's conversation alone, never a fresh or grouped start, and a refused one keeps
         // nothing (terminum-reports.md AC-270)
+        if !kept.reply && (w.is_ok() || said.is_some()) { kept.overrules(tx, &tasks, said.as_deref())?; }
         let w = if kept.reply && (tasks.len() > 1 || matches!(w, Ok(Way::First | Way::Anew(_)))) { Err(REPLY_ALONE.to_string()) } else { w };
         // A start from scratch keeps its draft where it starts. A continuation or a refusal keeps it here.
         if !matches!(w, Ok(Way::First)) && !(kept.reply && w.is_err()) && let Some(c) = &said && kept.kept_comments.is_empty() {
@@ -316,6 +330,7 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
                 }
                 now.turn_ended = false;
                 runs::save(tx, &now)?;
+                kept.goes_into(tx, &now)?;
                 Ok(kept)
             }).await?;
             let r = Run { turn_ended: true, ..r };
@@ -327,7 +342,7 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
                 }
                 return Err(miss.said());
             }
-            went_on(app, &r, &tasks, Voice::of(kept.by()), again.through).await.map_err(|e| format!("{e}{}", gate::MAY_STAND))
+            went_on(app, &r, &tasks, kept, again.through).await.map_err(|e| format!("{e}{}", gate::MAY_STAND))
         }
         Way::Shell(r) | Way::Anew(r) => {
             let (server, pane) = pane_of(app, &r)?;
@@ -418,6 +433,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         let at = ops::now();
         let run = runs::add(tx, &Run::of(&ag, host, f, project, Some(prompt)), &keys, kept.started_as(release_actor.as_deref()), at)?;
         if kept.auto && kept.how == How::Auto { experiments::started(tx, &keys[0], at)?; }
+        kept.gave(tx, &run)?;
         recent::stage(tx, &run, &recent::through(tx, &now)?)?;
         if let Some(pick) = &kept.prerequisite { pick.record(tx, at)?; }
         supervisor::record(tx, &kept, &now, &run)?;

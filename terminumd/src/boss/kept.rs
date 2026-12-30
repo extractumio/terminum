@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::journal::{self, New, Outcome, ACT};
-use super::lives;
+use super::answers::{self, Answer};
+use super::{led, lives};
 use super::seat::{self, State};
 use crate::app::Shared;
-use crate::dispatcher::{asks_the_owner, runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
+use crate::dispatcher::{runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::projects::has_member;
@@ -58,14 +59,17 @@ pub(crate) struct Kept {
     /// the journal's row of the try that types it
     pub typing: Option<i64>,
     pub at: i64,
+    /// the question of a task it answers in the owner's place (AC-326)
+    pub answer: Option<Answer>,
 }
 
-const COLUMNS: &str = "SELECT id, pane_key, project, title, text, reason, facts, why, typing, at FROM boss_texts";
+const COLUMNS: &str = "SELECT id, pane_key, project, title, text, reason, facts, why, typing, at, answer FROM boss_texts";
 
 fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Kept> {
     // facts nobody can read match no session: the text is dropped
     Ok(Kept { id: r.get(0)?, key: r.get(1)?, project: r.get(2)?, title: r.get(3)?, text: r.get(4)?, reason: r.get(5)?,
-        facts: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(), why: r.get(7)?, typing: r.get(8)?, at: r.get(9)? })
+        facts: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(), why: r.get(7)?, typing: r.get(8)?, at: r.get(9)?,
+        answer: r.get::<_, Option<String>>(10)?.and_then(|a| serde_json::from_str(&a).ok()) })
 }
 
 pub(crate) fn get(tx: &Transaction, id: i64) -> Result<Option<Kept>, String> {
@@ -96,8 +100,8 @@ pub(crate) fn keep(tx: &Transaction, text: &Kept) -> Result<(i64, bool), String>
         Some(before) => { remove(tx, before.id)?; }
         None => {}
     }
-    tx.execute("INSERT INTO boss_texts (pane_key, project, title, text, reason, facts, why, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        (&text.key, &text.project, &text.title, &text.text, &text.reason, json!(text.facts).to_string(), &text.why, text.at)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_texts (pane_key, project, title, text, reason, facts, why, at, answer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        (&text.key, &text.project, &text.title, &text.text, &text.reason, json!(text.facts).to_string(), &text.why, text.at, text.answer.as_ref().map(|a| json!(a).to_string()))).map_err(sql)?;
     Ok((tx.last_insert_rowid(), replaced))
 }
 
@@ -155,16 +159,22 @@ pub(crate) fn work(tx: &Transaction, key: &str) -> Result<(Vec<String>, Option<r
     Ok((crate::tasks::marks::of_session(tx, key)?, runs::in_pane(tx, key)?))
 }
 
-/// Whether a question of one of `tasks`, or one asked in `conversation` by a task it is linked to no more, waits for its
-/// owner alone (AC-326).
-pub(crate) fn owners(tx: &Transaction, tasks: &[String], conversation: &str) -> Result<bool, String> {
-    let there = ops::rows(tx, "SELECT DISTINCT t.slug FROM tasks t JOIN events e ON e.task = t.id WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND json_extract(e.data, '$.asked_in') = ?1", [conversation], |r| r.get::<_, String>(0))?;
-    for id in tasks.iter().chain(&there) {
-        if asks_the_owner(tx, id)? {
-            return Ok(true);
+/// Whether `text` may go to its session, whose open tasks are `tasks`: no question of the owner's stands there but the one it
+/// answers by a rule (AC-326).
+pub(crate) fn may(tx: &Transaction, text: &Kept, tasks: &[String]) -> Result<(), String> {
+    answers::may(tx, &text.project, tasks, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, text.answer.as_ref())
+}
+
+/// The owner decided otherwise on the tasks `keys` or in the session at `place`: `project`'s texts for them are dropped.
+pub(super) fn decided(tx: &Transaction, project: &str, keys: &[String], place: led::Place) -> Result<(), String> {
+    for text in ops::rows(tx, &format!("{COLUMNS} WHERE project = ?1"), [project], of_row)? {
+        let there = Some(text.key.as_str()) == place.pane || Some(text.facts.conversation.as_str()) == place.conversation;
+        let of = text.facts.tasks.iter().map(|id| ops::key_of(tx, id)).collect::<Result<Vec<_>, _>>()?;
+        if there || of.iter().any(|key| keys.contains(key)) {
+            drop_it(tx, &text, "the owner decided here")?;
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 /// How far the tasks' history goes now.
@@ -201,9 +211,14 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     let (tasks, run) = work(tx, &text.key)?;
     let why = if run.map(|r| r.id) != text.facts.run { Some("the session's run changed") }
         else if tasks != text.facts.tasks { Some(TASK_CHANGED) }
-        else if owners(tx, &tasks, &text.facts.conversation)? { Some("its task asks its owner a question, which is theirs to answer") }
         else { since(tx, &text.facts)? };
-    Ok(why.map(str::to_string))
+    if why.is_some() {
+        return Ok(why.map(str::to_string));
+    }
+    Ok(may(tx, text, &tasks).err().map(|no| match no.as_str() {
+        answers::OWNERS => "its task asks its owner a question, which is theirs to answer".into(),
+        no => format!("{}{}", no[..1].to_lowercase(), no[1..].trim_end_matches('.')),
+    }))
 }
 
 /// Whether the turn that is the session's last now holds `text` back: one a human began since, one whose beginning
@@ -278,8 +293,13 @@ pub(crate) fn mark(app: &Shared, groups: &mut [Value]) {
 
 /// The try whose journal's row is `row` ended: with the text's going, `Partly` where its Enter is not known to have gone.
 pub(super) fn went(tx: &Transaction, id: i64, row: i64, outcome: Outcome, words: &str) -> Result<(), String> {
+    let text = get(tx, id)?;
     remove(tx, id)?;
-    journal::end(tx, row, outcome, words, None, ops::now()).map(drop)
+    journal::end(tx, row, outcome, words, None, ops::now())?;
+    match text.as_ref().and_then(|text| Some((text, text.answer.as_ref()?))) {
+        Some((text, answer)) if outcome == Outcome::Done => answers::typed(tx, text, answer),
+        _ => Ok(()),
+    }
 }
 
 /// A try is about to type `id`, or to send what it pasted: the row of the journal that will say how it ended is `sent`'s own
@@ -294,5 +314,8 @@ pub(crate) fn claim(app: &Shared, tx: &Transaction, id: i64, sent: Option<i64>) 
         None => journal::open(tx, &text.project, &New { typed: Some(&text.text), lasting: true, ..told(&text, "Kept text typed") }, ops::now())?,
     };
     tx.execute("UPDATE boss_texts SET typing = ?2 WHERE id = ?1", (id, row)).map_err(sql)?;
+    if text.typing.is_none() {
+        led::told(tx, &text.project, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, Some(row), crate::inputs::now_ms())?;
+    }
     Ok(Ok(row))
 }

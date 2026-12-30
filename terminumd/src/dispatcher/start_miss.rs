@@ -39,6 +39,7 @@ fn codex_resume_missing(tx: &rusqlite::Transaction, run: &mut Run, words: &str) 
     }
     run.state = Phase::Closed;
     run.prompt = None;
+    crate::boss::answers::missed(tx, &run.id)?;
     runs::save(tx, run)?;
     say(tx, run, words)
 }

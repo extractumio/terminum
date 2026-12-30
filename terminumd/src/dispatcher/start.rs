@@ -249,7 +249,7 @@ async fn now_asking(app: &Shared, r: &Run) {
 async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt: &str) -> Result<(), gate::Miss> {
     let _held = super::Held::take(app, |d| &d.pressing, &format!("run:{}", r.id))
         .ok_or_else(|| gate::Miss::Other("A Run is already being prepared.".to_string()))?;
-    let (id, was) = (r.id.clone(), r.state);
+    let (id, was, words) = (r.id.clone(), r.state, prompt.to_string());
     let session = if r.kind == "codex" { None } else {
         app.hooks.session(&server.key(pane)).map(|(_, s)| s).filter(|s| hooks::good_id(s))
     };
@@ -257,17 +257,22 @@ async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt:
         // called off since it was read: what it was started for is over
         let now = runs::by_id(tx, &id)?;
         if !now.is_starting() || super::design_reviews::called_off(&now) { return Err("Its start was called off.".into()); }
+        // the run waits for the words as they go in, terminumd's own line among them (terminum-boss.md AC-327)
+        let words = crate::boss::led::with_line(tx, &now.project, &id, &words)?;
         runs::change(tx, &id, |now| {
             now.state = Phase::Typed;
+            now.prompt = Some(words.clone());
             if let Some(s) = session {
                 now.agent_session.get_or_insert(s);
             }
-        })
+        })?;
+        Ok(words)
     }).await;
-    if let Err(e) = wrote {
-        return Err(gate::Miss::Other(e));                  // what it could not write it does not do (AC-131)
-    }
-    let sent = gate::deliver(app, r, server, pane, prompt, true).await;
+    let prompt = match wrote {
+        Ok(words) => words,
+        Err(e) => return Err(gate::Miss::Other(e)),        // what it could not write it does not do (AC-131)
+    };
+    let sent = gate::deliver(app, r, server, pane, &prompt, true).await;
     if sent.is_err() {
         let id = r.id.clone();
         let _ = store(app, move |tx| runs::change(tx, &id, |now| if now.state == Phase::Typed { now.state = was; })).await;

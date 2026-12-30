@@ -33,6 +33,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/integration/project/{id}/batches", get(batches))
         .route("/api/integration/task/{id}/queue", post(queue_task))
         .route("/api/integration/task/{id}/out", post(take_out))
+        .route("/api/integration/task/{id}/release", post(super::held::pressed))
 }
 
 /// Whether the integration task of the batch `b` is being worked on.
@@ -113,7 +114,9 @@ pub fn marks(tx: &Transaction, tasks: &[Task], now: i64) -> Result<HashMap<Strin
                 (None, Some(_)) => "waits for Verify".to_string(),
                 (None, None) => ordinal(i + 1),
             };
-            out.insert(task, json!({"mark": mark}));
+            // the owner decides it, whatever else it waits for (terminum-boss.md AC-327)
+            let held = super::held::of(tx, &task)?;
+            out.insert(task, held.as_ref().map_or_else(|| json!({"mark": mark}), super::held::mark));
         }
     }
     // a task back in work from the queue says how, until queued again or out of IN PROGRESS
@@ -144,7 +147,8 @@ pub fn marks(tx: &Transaction, tasks: &[Task], now: i64) -> Result<HashMap<Strin
             _ => continue,
         };
         let mark = out.entry(t.key.clone()).or_insert_with(|| json!({}));
-        let mut keys = vec![json!(key)];
+        let mut keys = if mark["held"].is_object() { vec![json!("release")] } else { Vec::new() };
+        keys.push(json!(key));
         keys.extend(mark["keys"].as_array().cloned().unwrap_or_default());
         mark["keys"] = Value::Array(keys);
     }
@@ -202,7 +206,7 @@ pub(crate) fn set_paused(tx: &Transaction, project: &str, paused: bool) -> Resul
 }
 
 /// The pages hear what a key changed; its answer.
-fn told(app: &Shared, task: Option<&str>, done: Result<Value, String>) -> Response {
+pub(super) fn told(app: &Shared, task: Option<&str>, done: Result<Value, String>) -> Response {
     if done.is_ok() {
         if let Some(id) = task {
             crate::tasks::api::told(app, id);
