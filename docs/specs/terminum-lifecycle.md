@@ -1844,12 +1844,12 @@ terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd se
 ### The quiet-machine gate's figure (AC-146)
 
 On Linux a look does a second of CPU work on one thread and judges, to a tenth, the time it took (`second_of_work`,
-`scripts/load_gate.py`): 1 s on a free CPU, more by whatever keeps a CPU from it. The work is done in tenths a second apart,
-so a pause of a few seconds in another program's work is not taken for quiet. Past the CPUs a workspace may use it reads the threads that want
-one, its own among them, over those CPUs. The limit, 1.3 s, so accepts up to about a quarter more busy threads than CPUs
-(15 on 12) and holds at half as many again; it follows the CPUs the workspace may use without reading them. It lies
-between the ordinary states and the short ones, measured in a workspace of 12 of its host's 32 CPUs and in small groups
-of processes in it:
+`scripts/load_gate.py`): 1 s on a free CPU, more by whatever keeps a CPU from it. The work is done in tenths a second
+apart, so a pause of a few seconds in another program's work is not taken for quiet. Past the CPUs a workspace may use
+it reads the threads that want one, its own among them, over those CPUs. The limit, 1.3 s, so accepts up to about a
+quarter more busy threads than CPUs (15 on 12) and holds at half as many again; it follows the CPUs the workspace may
+use without reading them. It lies between the ordinary states and the short ones, measured in a workspace of 12 of its
+host's 32 CPUs and in small groups of processes in it:
 
 | State | A second of CPU work takes | `cpu.pressure` (some) | Periods throttled |
 |---|---|---|---|
@@ -1859,15 +1859,15 @@ of processes in it:
 | A group that may use 4 CPUs, 3, 4, 5, 6 busy threads in it beside the look's | 1.2, 1.2, 1.5, 1.8 s | not measured | not measured |
 | An idle group on 2 CPUs that one, two, three neighbour groups keep busy | 1.6, 2.0, 1.9 s | 1% (one neighbour) | no quota |
 
-The second in one piece gave these figures; done in tenths it tells the states apart the same: 1.1-1.3 s beside another
-tree's build, 1.4-1.6 and 2.0-2.1 s with 2 and 3 busy threads on 2 CPUs, 2.1 s beside one neighbour.
+The second in one piece gave these figures; done in tenths it tells the states apart the same: 1.1-1.4 s beside another
+tree's build (one look of 16 at 1.4), 1.4-1.6 and 2.0-2.1 s with 2 and 3 busy threads on 2 CPUs, 2.1 s beside one
+neighbour.
 
-**Rejected.** The load average: a container reads its whole host's, and it follows no lack of CPU there. `cpu.pressure`: it
-counts only the time asked for, so an idle workspace, which a waiting gate has, shows 1% on a host that gives it half a
-CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled periods:
-they tell the workspace's own quota alone, never a neighbour. No figure measured here remembers the last minute and tells
-the ordinary states from the short ones, so a look judges its own ten
-seconds.
+**Rejected.** The load average: a container reads its whole host's, and it follows no lack of CPU there. `cpu.pressure`:
+it counts only the time asked for, so an idle workspace, which a waiting gate has, shows 1% on a host that gives it half
+a CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled
+periods: they tell the workspace's own quota alone, never a neighbour. No figure measured here remembers the last minute
+and tells the ordinary states from the short ones, so a look judges its own ten seconds.
 
 ### The full run's budgets (AC-201)
 
