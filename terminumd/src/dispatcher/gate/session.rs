@@ -7,10 +7,12 @@ use std::time::Instant;
 
 use super::{holds, human_at, open_theirs, Admitted, Undelivered, ASKS, DRAFT, HUMAN_TYPED, MAY_STAND, WORKING};
 use crate::app::Shared;
+use crate::boss::{lives, typing};
 use crate::dispatcher::answer::later::{quiet, READS, UNREAD};
 use crate::dispatcher::answer::AT_WORK;
 use crate::dispatcher::runs;
 use crate::inputs::Who;
+use crate::tasks::api::snapshot;
 use crate::tmux::{turnmark, Server};
 
 pub(crate) const ANOTHER: &str = "it holds another conversation than the one the text was sent to";
@@ -67,9 +69,11 @@ pub(crate) struct Front {
     /// the mark of the run that holds the pane, or held it last, "" where none did
     pub run: String,
     pub conversation: Option<String>,
-    /// its last turn, where it is named; whether its hooks say it ended leaving a question to the user
+    /// its last turn, where it is named; whether a question it put to the user stands, by its hooks of any time
     pub turn: Option<String>,
     pub asks: bool,
+    /// its mark says that the question stands beside a turn whose end it does not have: another may follow
+    pub beside: bool,
     /// its mark says another turn runs than the last its hooks' record knows, or that another conversation is at work there
     /// or asks
     pub works: bool,
@@ -78,7 +82,7 @@ pub(crate) struct Front {
     mark: String,
 }
 
-/// The coding agent in front of pane `key`; none in front is `NoAgent`.
+/// The coding agent in front of pane `key`; none in front is `NoAgent`. The store then has what its hooks said until now.
 pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
     let (server, pane) = app.tmux.resolve(key).ok_or_else(|| not_now(UNREAD))?;
     let asked = format!("display -p -t {pane} '#{{@terminum-run}}\t#{{{}}}\t#{{pane_current_command}}'", turnmark::OPTION);
@@ -108,9 +112,16 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         (Some(m), None) => !m.over || m.asks,
         (None, _) => false,
     };
-    let asks = asks || marked.is_some_and(|m| m.asks);
-    let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
-    Ok(Front { run: run.to_string(), turn, asks, works, heard, mark: said.to_string(), conversation: session.or(mark.map(|m| m.session)) })
+    let (heard_at, marked_at) = ((turn, asks), marked.map_or((None, false), |m| (named(&m.turn), m.asks)));
+    let beside = marked.is_some_and(|m| m.asks && !m.over);
+    let conversation = session.or(mark.map(|m| m.session));
+    // the store's word outlives terminumd, as the record of the hooks does not, and holds what an older mark left out
+    let (turn, asks) = async {
+        lives::caught_up(app).await?;
+        let Some(of) = conversation.clone() else { return Ok((None, false)) };
+        snapshot(app, move |tx| lives::stands_at(tx, &of, heard_at, marked_at)).await
+    }.await.map_err(|error: String| not_now(typing::failed(&error)))?;
+    Ok(Front { run: run.to_string(), turn, asks, beside, works, heard, mark: said.to_string(), conversation })
 }
 
 /// That nobody was at the keys of `pane` for a minute, by a page or a terminal attached by hand.

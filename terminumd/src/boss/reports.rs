@@ -81,18 +81,9 @@ pub(crate) fn asked(tx: &Transaction, project: &str, key: &str) -> Result<bool, 
         (project, key), |r| r.get(0)).map_err(sql)
 }
 
-/// Whether the last turn of the conversation its agent calls `session` ended asking something, by the hooks of any time:
-/// a question that a Codex asks beside its turn (`request_user_input_async`) stands on no mark of its pane.
-pub(crate) fn asks(tx: &Transaction, session: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.how = 'asks')", [session], |r| r.get(0)).map_err(sql)
-}
-
 /// The words are about to go into the session of `text`, or, `begun`, their Enter: the request is open, or still is.
 pub(crate) fn stands(tx: &Transaction, text: &Kept, begun: bool) -> Result<Result<(), Missed>, String> {
     let life = "(SELECT life FROM session_stays WHERE id = ?1)";
-    if asks(tx, &text.facts.conversation)? {
-        return Ok(Err(Missed::question()));
-    }
     if begun {
         let open = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM boss_asks WHERE life = {life})"), [text.facts.stay], |r| r.get::<_, bool>(0)).map_err(sql)?;
         return Ok(if open { Ok(()) } else { Err(Missed::CalledOff("another prompt came first".into())) });

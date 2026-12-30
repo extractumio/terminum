@@ -164,17 +164,6 @@ async fn ac334_a_conversation_resumed_in_a_pane_of_no_project_closes_its_request
     }).unwrap();
 }
 
-/// A question that no mark of its pane carries: Codex asks it beside its turn, and terminumd started since.
-#[tokio::test]
-async fn ac334_a_question_the_store_alone_knows_of_is_not_cleared() {
-    billing("report-asks").tasks.with(|tx| {
-        ends(tx, "one", "p1", "asks", NOW - 400)?;
-        assert_eq!(stands(tx, &text(tx)?, false)?, Err(Missed::question()));
-        assert!(!asked(tx, "b", SEVEN)?);
-        Ok(())
-    }).unwrap();
-}
-
 /// Codex has no hook for a failure: its screen's, as the list has it, closes the request.
 #[tokio::test]
 async fn ac334_a_turn_that_failed_on_its_screen_alone_closes_its_request() {
