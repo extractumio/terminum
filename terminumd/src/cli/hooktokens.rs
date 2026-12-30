@@ -18,6 +18,8 @@ use crate::dispatcher::usage::{Totals, MOST_MODEL};
 const MOST_BYTES: u64 = 256 << 20;
 const MOST_TIME: Duration = Duration::from_millis(1500);
 const CODEX_TAIL: u64 = 1 << 20;
+/// How much of a transcript's end is looked through first for its last message.
+const TAIL: u64 = 1 << 18;
 
 /// Each model's totals, `""` for none named.
 type Sum = BTreeMap<String, Totals>;
@@ -28,15 +30,16 @@ fn int(v: &Value, key: &str) -> i64 {
 
 /// Each line holding one of `needles`, parsed, to `each`; past `until`: None.
 fn each_line<T: DeserializeOwned>(mut reader: impl BufRead, until: Instant, needles: &[&str], mut each: impl FnMut(usize, T)) -> Option<()> {
-    let (mut line, mut at) = (String::new(), 0);
+    let (mut bytes, mut at) = (Vec::new(), 0);
     loop {
-        line.clear();
-        if reader.read_line(&mut line).ok()? == 0 {
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes).ok()? == 0 {
             return Some(());
         }
         if Instant::now() >= until {
             return None;
         }
+        let line = String::from_utf8_lossy(&bytes);    // a part of a file begins and ends within a character too
         if needles.iter().any(|n| line.contains(n)) && let Ok(v) = serde_json::from_str(&line) {
             each(at, v);
         }
@@ -102,6 +105,40 @@ pub(crate) fn claude_part(mut file: &std::fs::File, from: u64, to: u64) -> Optio
     file.seek(SeekFrom::Start(from)).ok()?;
     let sum = claude(std::io::BufReader::new(file.take(to.saturating_sub(from))), Instant::now() + MOST_TIME)?;
     Some(sum.into_values().sum())
+}
+
+/// The size of the last message of the main agent that transcript `file` of `agent` tells of: the tokens its model read for
+/// it, cached or not (terminum-boss.md AC-325). None: no model answered in it yet.
+pub(crate) fn last_message(agent: &str, mut file: &std::fs::File) -> Option<i64> {
+    let (len, until) = (file.metadata().ok()?.len(), Instant::now() + MOST_TIME);
+    let mut tail = TAIL;
+    loop {
+        let from = len.saturating_sub(tail);
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut last = None;
+        // a line the part begins within is no JSON
+        each_line(std::io::BufReader::new(file.take(len - from)), until, &["\"usage\"", "\"last_token_usage\""], |_, line: Value| {
+            last = if agent == "codex" { codex_size(&line) } else { claude_size(&line) }.or(last);
+        })?;
+        if last.is_some() || from == 0 {
+            return last;
+        }
+        tail *= 8;
+    }
+}
+
+fn claude_size(line: &Value) -> Option<i64> {
+    let (message, usage) = (&line["message"], &line["message"]["usage"]);
+    // its program's own words, as an error's, are no model's, and a subagent has a context of its own
+    if line["isSidechain"] == true || message["model"] == "<synthetic>" || !usage["input_tokens"].is_u64() {
+        return None;
+    }
+    Some(["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().map(|key| int(usage, key)).sum())
+}
+
+/// Codex counts the cached part within its input.
+fn codex_size(line: &Value) -> Option<i64> {
+    line.pointer("/payload/info/last_token_usage/input_tokens").filter(|n| n.is_u64())?.as_i64()
 }
 
 /// What Codex's lines say: the session's last total, its last turn's model, its account's last `rate_limits` (AC-168).
@@ -208,6 +245,26 @@ mod tests {
         let actual = of_event("codex", &json!({"transcript_path":path})).unwrap();
         assert_eq!((actual["input"].as_i64(), actual["output"].as_i64(), actual["cache_read"].as_i64()), (Some(15),Some(2),Some(3)));
         assert_eq!(actual["models"][0]["model"], "gpt-6-sol");
+    }
+
+    #[test]
+    fn ac325_a_message_s_size_is_the_last_one_s_of_the_main_agent() {
+        let size = |agent: &str, name: &str, text: &str| last_message(agent, &std::fs::File::open(written(name, text)).unwrap());
+        let said = |side: bool, model: &str, read: u64| json!({"type": "assistant", "isSidechain": side, "message": {"id": "m", "model": model, "usage": {"input_tokens": 3, "cache_read_input_tokens": read, "cache_creation_input_tokens": 40, "output_tokens": 900}}}).to_string();
+        let main = said(false, "claude-opus-5", 52_000);
+        assert_eq!(size("claude", "size-none", "{\"type\":\"user\"}\n"), None);
+        assert_eq!(size("claude", "size-sum", &format!("{}\n{main}\n", said(false, "claude-opus-5", 90_000))), Some(52_043), "the last one, never a sum; no output");
+        // a subagent's, an error its program wrote, a line half written
+        let after = format!("{main}\n{}\n{}\n{}", said(true, "claude-haiku-5", 7), said(false, "<synthetic>", 0), &said(false, "claude-opus-5", 8)[..60]);
+        assert_eq!(size("claude", "size-main", &after), Some(52_043));
+        // far from the end: a tool's long answer came after it
+        assert_eq!(size("claude", "size-far", &format!("{main}\n{}\n", json!({"type": "user", "text": "x".repeat(3 << 20)}))), Some(52_043));
+        // whichever byte of a character the part begins at
+        for pad in ["", "x"] {
+            assert_eq!(size("claude", "size-wide", &format!("{}\n{main}\n{pad}\n", json!({"type": "user", "text": "я".repeat(1 << 20)}))), Some(52_043));
+        }
+        let count = |input: u64| json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 900_000}, "last_token_usage": {"input_tokens": input, "cached_input_tokens": 90, "output_tokens": 5}}}}).to_string();
+        assert_eq!(size("codex", "size-codex", &format!("{}\n{}\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":null}}}}\n", count(7), count(100_037))), Some(100_037));
     }
 
     #[test]
