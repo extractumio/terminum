@@ -234,6 +234,25 @@ fn ac329_the_tokens_of_a_look_and_of_a_day_and_their_share() {
     assert_eq!((month["count"].as_i64(), month["a_day"].as_f64(), month["share"].as_f64()), (Some(8_000), Some(800.0), Some(8_000.0 / 29_000.0)), "none from before the Boss");
 }
 
+/// The owner purged the journal two days ago (AC-321), a look under way then: what went is not counted as none.
+#[test]
+fn ac329_looks_count_from_the_journal_s_last_purge() {
+    let s = judged("purged");
+    let purged = NOW - 2 * DAY;
+    s.with(|tx| {
+        looks::begun(tx, "b", ("s1", "before"), purged - HOUR)?;
+        let row = journal::purging(tx, "b", purged)?;
+        journal::done(tx, row, "Rows purged: 9.", None, purged)
+    }).unwrap();
+    assert_eq!(both(&told(&s), "looks"), [Value::Null, Value::Null], "nothing is known of the days before, and none came since");
+    s.with(|tx| looks::begun(tx, "b", ("s1", "after"), NOW - HOUR)).unwrap();
+    let told = told(&s);
+    for looks in both(&told, "looks") {
+        assert_eq!((looks["count"].as_i64(), looks["since"].as_i64(), looks["a_day"].as_f64()), (Some(1), Some(purged), Some(0.5)));
+    }
+    assert_eq!((told["periods"][0]["on"].as_i64(), told["periods"][1]["on"].as_i64()), (Some(7 * DAY), Some(10 * DAY)), "the presses stay, so the days it was on are known");
+}
+
 #[test]
 fn ac329_a_day_s_numbers_count_the_time_it_was_on() {
     let span = Span { from: ON, to: NOW };

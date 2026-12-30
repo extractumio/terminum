@@ -67,7 +67,7 @@ code and has no shell: files change only through a task a worker lands by the pr
 | AC-318 | [MUST / P0] | The owner turns a project's Boss on and off in the project's window, saying whether a landing on the target reaches production; on, one seat exists for the project: a session terminumd starts and keeps, first in the project's list, marked, never closed, only restarted. |
 | AC-319 | [MUST / P0] | The seat's caller is the Boss, terminumd's word at each call: in a turn terminumd started its tools are a named list that reads the project and its sessions, types into its sessions, makes and runs its tasks and asks the owner, and in a turn the owner started a manager's besides (AC-333); its client starts with terminum's MCP server as its only source of tools, and a seat started otherwise gets no Boss's tool. |
 | AC-320 | [MUST / P0] | The Boss's constitution is the owner's text, kept outside the repository and loaded first in every chapter: persona, the project's goals and nevers, what stays the owner's, his standing rules; no tool of any caller changes it. |
-| AC-321 | [MUST / P0] | terminumd itself records every act of the Boss and every look's answer in a journal no tool edits or erases; the Boss panel lists it by day, and the owner's remark on a row reaches the Boss. |
+| AC-321 | [MUST / P0] | terminumd itself records every act of the Boss and every look's answer in a journal no tool edits or erases; the Boss panel lists it by day, and the owner's remark on a row reaches the Boss; the owner alone purges it, on the page. |
 | AC-322 | [MUST / P0] | The Boss's text reaches any agent session of its project, the owner's included, only through the typing gate, with a coding agent in front, never within 60 s of a human's key there, under a first line terminumd writes; a text the pane cannot take is kept and typed once later or dropped; a session takes from it priority, scope, process and go-ahead, never a release, a production act, a secret or a change of rules. |
 | AC-323 | [MUST / P0] | These events wake the Boss at once, each with its subject's facts: a session's turn ended and no human typed there for 5 minutes; a task entered WAIT FOR HUMAN; a subagent silent 20 minutes in any session of the project, started from the board or not, with a task or none; an expected process ended or outlived its time (AC-332); a turn the Boss's own text started ended (AC-334); the owner answered a card, or it expired, or he wrote a remark; the integration queue held the Boss's work (AC-327). |
 | AC-324 | [MUST / P0] | While anything in the project is active the Boss gets a look every 15 minutes, otherwise every 50: fixed words and a digest of exceptions built by code, answered in one model call by "on plan" or by acts; a session that expects a process (AC-332) keeps no project active; a missed look is said by a timer outside the Boss, and each look's tokens are counted. |
@@ -214,6 +214,29 @@ Scenario: AC-321 happy path — the panel
 Scenario: AC-321 failure — nobody rewrites it
   Then no tool reads more than the journal's rows of its own project, and none edits or deletes a row
   And rows are kept 180 days; a purge is the signed-in page's alone
+
+Scenario: AC-321 happy path — the owner's purge
+  When the owner presses Purge in the Boss panel, Decisions
+  Then the panel asks first, saying how many rows go, until which day, and how many stay
+  And the very rows he was asked about go, the owner's remarks on them too: where others would go by then, be they as many, or a remark of his was kept with one since, nothing goes and he is asked anew
+  And a row that no purge removes says when he purged, how many rows went and how many stayed
+  And Measure counts the looks since the purge and says since when, or "Not known", never zero (AC-329)
+
+Scenario: AC-321 edge — what a purge leaves
+  Given rows that something still depends on: an act, a look or a seat's event with no end yet; a wake the Boss was not given yet; an answer in the owner's place, given or on its way; a call he confirmed; a press of Turn on or Turn off
+  When the owner purges
+  Then those rows stay for their 180 days
+  And an open card, a wake owed, a kept text, a run that waits, a held landing, and an answer the owner can reverse, with the 24 hours after a reversal, stand as before
+  And an event the Boss was told of does not wake it again
+
+Scenario: AC-321 failure — no agent purges
+  When a purge is asked for by a tool of any role, with a worker's or a manager's token, on terminumd's command socket, on a host's Agent, or with no sign-in
+  Then it is refused and no row goes
+
+Scenario: AC-321 edge — a deleted project
+  Given a project with a journal was deleted
+  Then the Boss panel of every project names it under Deleted projects, with a link to its journal, while a row of it is kept
+  And there the owner reads and purges it as any other
 
 Scenario: AC-321 edge — the Boss is gone
   Given the seat is restarting, or the Boss is off
@@ -746,11 +769,11 @@ sequenceDiagram
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
 | AC-321 | Server | run_task is several transactions and a start: its row is written before the first and ended after the last, not in one with them. terminumd ended in between leaves a row with no end, which the panel says, never an act with no row. | `terminumd/src/roles/boss.rs` |
-| AC-321 | Page | No purge: a row goes after its 180 days alone. The rows of a deleted project are read at the panel's address with its ID; no list leads there. | `web/static/bosspanel.js` |
+| AC-321 | Page | A project deleted before terminum kept its name with its journal is listed by its ID. | `deleted` in `terminumd/src/boss/purge.rs` |
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
 | AC-322 | Server | A session started before terminum's update has the older instructions, without the paragraph on the Boss's words, until its agent starts anew; a client that cuts a server's instructions short may cut the paragraph. The first line stands in every text. | `OF_THE_BOSS` in `terminumd/src/cli/mcp.rs` |
 | AC-322 | Server | In a session of a host whose terminum is older than the mark's words for a question, terminumd knows only of one it heard: where it was asked while terminumd was away, or by Codex's tool that does not wait in a turn within which terminumd restarted, a text kept from before may answer it. The hook before that tool alone, in the foreground, misses the question in a session begun before terminum's update, where it is not trusted yet in Codex's `/hooks`, or when tmux does not take its mark within 1 s; there a text may answer it where the hook of every tool, which Codex runs in the background, comes only after the text went in, or where an event too large to read took the pane's mark away before the question and terminumd restarted before that turn's end. | `stands_at` in `terminumd/src/boss/lives.rs`, `terminumd/src/cli/hookturn.rs` |
-| AC-323 | Server | A turn's end is what the agent's hooks report: a session without them wakes nobody by its turns, nor does a turn the human cut off with Esc in Claude Code, nor one that ended on a host while terminumd was down. Where an older terminum's hooks speak for the same pane beside the newer's, a turn in which Codex asked before terminumd's restart may be told as ended, not asking. A key at a terminal attached by hand that detached within the 5 minutes is not seen: the wake comes though a human was there. | `terminumd/src/boss/lives.rs`, `at_hand` in `terminumd/src/boss/wakes/find.rs` |
+| AC-323 | Server | A turn's end is what the agent's hooks report: a session without them wakes nobody by its turns, nor does a turn the human cut off with Esc in Claude Code, nor one that ended on a host while terminumd was down. Where an older terminum's hooks speak for the same pane beside the newer's, a turn in which Codex asked before terminumd's restart may be told as ended, not asking. Where a terminumd started anew first hears the late end of the turn before the one at work, it does not hear that turn's end. A key at a terminal attached by hand that detached within the 5 minutes is not seen: the wake comes though a human was there. | `terminumd/src/boss/lives.rs`, `at_hand` in `terminumd/src/boss/wakes/find.rs` |
 | AC-323 | Server | Only time in which terminumd saw a subagent silent and its pane's processes idle counts, so another program busy in the pane holds its wake back. One begun before terminumd's restart is forgotten at its session's next event. | `terminumd/src/boss/wakes/quiet.rs` |
 | AC-324 | Server | "No tool call and no output" is what the agents' hooks say: nothing for 15 minutes with no tool under way. One answer written for longer counts as silence; a tool that hangs does not, but a question that waits for a human does. The silence is counted in terminumd's memory: a session whose hooks said nothing since terminumd's start has no such line, while the end of a turn it reported before is told of all the same. | `silent` in `terminumd/src/tmux/hookstate_subs.rs` |
 | AC-325 | Server | Only keys from terminum's page wait on the pane's typing queue. One pressed at a terminal attached by hand after `/clear` goes into the new conversation at once, before its brief; one pressed just before it, or with it, keeps `/clear` from going. | `by_hand_since` in `terminumd/src/dispatcher/gate/seat.rs` |
@@ -814,13 +837,37 @@ update_task, add_comment or note, whose card the next one replaces and whose not
 is written before tmux is asked and ends with its answer, and each failed start is counted once. Reading is no row, nor is
 a name that is no tool of the role.
 Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, an INSERT over
-either, and a DELETE under 180 days; an upgrade of the store that would lose or change a row or a remark fails whole, its
-guards standing. A day's upkeep deletes what is older, remarks first. An installation moved without a project
+either, and a DELETE under 180 days outside the owner's purge; an upgrade of the store that would lose or change a row or a remark fails whole, its
+guards standing. A day's upkeep deletes what is older, remarks first; an answer the owner took back waits out its
+24 hours (AC-326), and the name of a deleted project its last row. An installation moved without a project
 (`terminum-lifecycle.md` AC-297) leaves its rows out of the copy, those of projects deleted before it too when it names the ones to keep.
-The rows outlive their project. What stays: whoever writes the server's own files can change them, and a loss of power can take
+The rows outlive their project, whose deletion is their last event and keeps its name. What stays: whoever writes the server's own files can change them, and a loss of power can take
 the last moments with their acts.
 Store: tables `boss_journal` and `boss_remarks` (`tasks/schema82.sql`); routes `GET …/boss/journal?show=&before=`
 and `POST …/boss/journal/{row}/remarks`, a signed-in page's alone; page: `/boss/?project=<id>`, linked from the Boss tab.
+
+**The purge (AC-321).** A purge is itself a row of the journal, of kind `purge`. The store's triggers let a row under 180
+days go only while its project's purge row, made after it, has no end; that row is opened and ended in the purge's one
+transaction, so the door stands open to nothing else, and a failure anywhere leaves everything as it was. No purge takes a
+purge's row. The page asks what would go up to the newest row; the press names that row and a hash of the rows that go and
+of the remarks on them, and is refused when it is another by then; a row made since the question stays. The question closes as a remark is begun, and none begins while a purge is under way. With a row go its remarks, a look's tokens and the words a
+told wake kept; that the event was told of stays, as it is what keeps one event from waking the Boss twice. What stays, and why:
+
+| A row that stays | What depends on it |
+|---|---|
+| with no end yet, a wake that waits among them; not of a deleted project, where none comes | its act, look, rotation or wake ends it |
+| an answer in the owner's place, given, or held by a kept text or a run that waits | Wrong, the owner's own answer and a reopening reverse it (AC-326); its start or typing records it; Measure counts it |
+| a call the owner confirmed | its card says how it ended (AC-333) |
+| the look in whose turn an act that stays was made | the act says so (AC-324) |
+| Turned on, Turned off | the days the Boss was on (AC-329) |
+| Project deleted | the name of a journal with no project; it goes after its 180 days as the last of them |
+| Journal purged | since when Measure counts looks |
+
+Nothing else reads a row by its number: an open card, a held commit, a mark on a session, a reversal and its 24 hours stand in tables of their own.
+The question says that a remark the Boss has not read still reaches it. The Boss's next brief has the rows left. The store writes zeros over what goes and empties its write-ahead log after it, or, when a
+reader holds it then, at the next daily upkeep or start.
+Routes: `GET` and `POST …/boss/journal/purge`, a signed-in page's alone; the journal's answer names the deleted projects.
+Code: `terminumd/src/boss/purge.rs`, `tasks/schema96.sql`, `web/static/bosspurge.js`.
 
 **The constitution and the brief.** The store keeps the parts the owner wrote, no other: a part left empty reads as
 terminum's own text (`terminumd/src/boss/texts.rs`), the goals as the charter while they are unwritten, so a charter saved
@@ -953,7 +1000,7 @@ The median is the upper one, as the Dashboard's, so always a wait there was. The
 before end at the first Turn on, kept in `boss_seats.first_on`, so they never hold a Boss. An answer in the owner's place counts from when it was given, a kept one as it was typed, a new run's once its agent took its words; as reversed by AC-326. A text counts when tmux said that it took its paste, at that time: one it may have taken is not typed again and is no text counted. A
 text's minute runs from the last key of a human's row of the input log (`terminum.md` AC-147) in that pane; a prompt or launch terminumd typed at his press is no key. Tokens are
 counted as a run's are (`terminum-dispatcher.md` AC-143): input, output and what is written to the cache; what is read from it stands
-beside a look's. The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
+beside a look's. Looks count from the last purge of the journal on (AC-321). The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
 one row. Store: `boss_usage`, `first_on` and `counted_from` of `boss_seats`, `boss_answers.given_at` (`tasks/schema92.sql`), kept with the project. Route: `GET …/boss/measure`, a signed-in
 page's alone. Code: `measure.rs` and `spent.rs` in `terminumd/src/boss/`, `web/static/bossmeasure.js`.
 
@@ -1132,7 +1179,7 @@ a reading made after it: a process that ended before it wakes the Boss by its en
 | `why` | required on a call that acts, 300 characters |
 | Constitution | 6,000 words; working state 2,000 words; 12 characters count as a word at least |
 | Brief | its prompt three times, 60 s apart; of the journal's last day 60,000 characters, the newest rows; ten exchanges, 2,000 characters a side, read for 8 s |
-| Journal | 180 days; a page 100 rows; a result 300 characters; a remark 1,000; a row with no end is under way, or, opened before terminumd last started, said to have none recorded |
+| Journal | 180 days, or until the owner's purge; a page 100 rows; a result 300 characters; a remark 1,000; a row with no end is under way, or, opened before terminumd last started, said to have none recorded |
 
 **Residual risk.** The Boss reads screens, tasks and comments others wrote. One that follows an
 instruction found there is one tool call from a text of its choosing, typed into a session or given
@@ -1160,7 +1207,7 @@ it read, with the owner there to see it.
 - [x] AC-318 — the seat's start, its restart after the agent's exit and a closed pane, its agent going on over terminumd's restart, three failed starts with one critical report, a second seat and off on a private tmux in `scripts/e2e_boss.py`; what each look decides, a restored tmux and the store in `boss::tests`; no hand of a manager's send_to_session and close_session, a page, Restore again or the idle exit on it in `scripts/e2e_boss.py` and `roles::boss::tests`; the row, its menu and the tab in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
 - [x] AC-319 — the role's tools, `why`, its reach, its words, the owner's questions, archives and secrets left out in `roles::boss::tests` and `dispatcher::press::boss_tests`; the command line and the process it started in `boss::start::tests`; a seat's own agent, one started with a shell in its pane, a call from outside it and the log's line in `scripts/e2e_boss.py`, a stand-in for the agent. Which kinds can hold the seat: AS-321.
 - [x] AC-320 — the parts, the charter, the save over another, its limit and a secret in `boss::constitution::tests`; the tab in `webBossConstitution` of `web/test/e2e_all.mjs`, wide and phone; the brief's order and whose it is in `boss::brief::tests`; the exchanges, the notes' rows and the refusals in `roles::bosspast::tests`; notes kept, due, pushed out and removed in `boss::notes::tests`; no tool that writes the constitution, and the answer shown whole, in `cli::mcp_boss::tests`; the answer cut off in the same tests; the prompt typed, held behind words in the box, repeated and given up, and Claude Code itself given the longest brief on a stand-in for its model, in `scripts/e2e_boss_brief.py`; a request taken by the default Standing rules by a real model in the same script behind `TM_TEST_REAL_BOSS`.
-- [x] AC-321 — a row per act, done, partly done or refused, in the act's transaction, no act without its row, no argument's words in it in `roles::boss::tests::journal`; no change, no deletion under 180 days, the seat's events, the filters, the remark in `boss::journal::tests`; every later migration, and one that loses or changes a row, in `tasks::store::journal_tests`; what the client forwards in `cli::mcp::tests::boss`; a project left out of a moved installation in `relocate::tests_projects`; the panel, its filters, its remark and the seat's states in `webBossPanel` of `web/test/e2e_all.mjs`, wide and phone; a whole run's rows over terminumd's restarts, by the routes, the Boss off too, in `scripts/e2e_boss_journal.py`, run by `scripts/e2e_boss.py`.
+- [x] AC-321 — a row per act, done, partly done or refused, in the act's transaction, no act without its row, no argument's words in it in `roles::boss::tests::journal`; no change, no deletion under 180 days, the seat's events, the filters, the remark in `boss::journal::tests`; every later migration, and one that loses or changes a row, in `tasks::store::journal_tests`; what the client forwards in `cli::mcp::tests::boss`; a project left out of a moved installation in `relocate::tests_projects`; the owner's purge, what it leaves and that it still works, the store's door, other rows than he was asked about, a deleted project's name, and each way no agent has in, in `boss::purge::tests`, no tool of any role in `cli::mcp_meta::tests`, its question and the deleted projects in `webBossPurge` of `web/test/e2e_all.mjs`, wide and phone; the panel, its filters, its remark and the seat's states in `webBossPanel` of `web/test/e2e_all.mjs`, wide and phone; a whole run's rows over terminumd's restarts, by the routes, the Boss off too, and the purge there, in `scripts/e2e_boss_journal.py`, run by `scripts/e2e_boss.py`.
 - [x] AC-322 — typed, kept, refused and the human first in `scripts/e2e_boss_typing.py` on a private tmux with stand-in agents, a worker's session, a restart of terminumd, one between a Codex's question and its turn's end, an event too large to read before the question, the hook of every tool after the turn's end, and the off among them; what is refused, dropped, cut off and said in the journal in `dispatcher::answer::tests::boss_text`; the paragraph in `cli::mcp::tests::boss`, followed by a real model in the same script behind `TM_TEST_REAL_BOSS`; the panel and the row in `webBossPanel` and `webBoss` of `web/test/e2e_all.mjs`.
 - [x] AC-323 — a turn's end, a task that waits, a silent subagent and a remark, each once with its facts, joined, behind the owner's draft, passed, over a restart of terminumd, one between a Codex's question and its turn's end, none while off and the last 15 minutes in the brief, in `scripts/e2e_boss_wakes.py` on a private tmux with stand-in agents; Claude Code giving its model all of them whole in the same script; what ends a wake, the clocks, the facts' room and their receipt in `boss::wakes::tests`; an expected process as AC-332.
 - [x] AC-324 — the two rhythms, each line of the digest, what is cut and what stays due, the pause, the missed look's restart and one report, the tokens and the acts under a look in `boss::looks` tests with a clock of their own; both rhythms, the digest by the prompt hook and with a wake, the draft, the Boss's turn and a seat that takes none in `scripts/e2e_boss_look.py` on a private tmux with stand-in agents; Claude Code answering a quiet look in one model call, and one that acts, on a stand-in for its model in the same script, a real model behind `TM_TEST_REAL_BOSS`; the panel in `webBossPanel` of `web/test/e2e_all.mjs`. What is expected in the rhythm and the digest as AC-332.
@@ -1173,4 +1220,4 @@ it read, with the owner there to see it.
 - [x] AC-333 — the mark, each way it is dropped, words that join a turn or open one unheard, an Enter tmux refused and a key at a terminal attached by hand in `boss::turns::tests`; a manager's tools by the word of the call, the exceptions, the nevers, an archive, an answer he dictates and a schedule's words in `roles::bossturn::tests`; a session he opened, and an answer into one, on a private tmux in `dispatcher::answer::tests::boss_text::turn`; the card's refusals, its one press, each changed ground, a change between the press and the write, a page that goes away, a restart, the 7 days, the two wakes, the reversal and Turn off in `boss::acts::tests`; his turn, a terminal's, a wake's and one cut by a restart, and the card pressed, declined and stale by the routes, no route without a sign-in, in `scripts/e2e_boss_turn.py` on a private tmux, Claude Code itself on a stand-in for its model, a real model behind `TM_TEST_REAL_BOSS`; Confirm, Decline and Decisions in `webBossActs` of `web/test/e2e_all.mjs`, wide and phone.
 - [x] AC-334 — the report asked and returned, over a restart of terminumd too, its three closings without an end, the refusals (asked already, a question, at work, cold), the wakes for a text's turn, counted anew at a human's prompt, a worker's report that neither fails nor reopens its task in `scripts/e2e_boss_reports.py` on a private tmux with stand-in agents; the words typed for both agents, each refusal with nothing typed or kept, the plan's question and background work of its own in `dispatcher::answer::tests::boss_text::asking`; how a request closes, and which prompt and which background work are its own, in `boss::reports::tests`; the run's clocks in `dispatcher::report::tests`; the last words by their turn, both agents', in `transcript::words::tests`, get_session's in `roles::bossask::tests`; the default rules in `boss::constitution::tests`.
 - [x] AC-328 — the line's states and its way to For you in `web/test/e2e_all.mjs` (`webBoss`); what is counted, and that a reason stands instead, in `boss::measure::tests`.
-- [x] AC-329 — each number against a fixture store in `boss::measure::tests`, each model call of Claude Code's counted once in `scripts/e2e_boss_look.py`, the small count, no source and the time it was on among them; the tab, each number in words and no price in `web/test/e2e_all.mjs` (`webBossMeasure`).
+- [x] AC-329 — each number against a fixture store, and the looks after a purge, in `boss::measure::tests`, each model call of Claude Code's counted once in `scripts/e2e_boss_look.py`, the small count, no source and the time it was on among them; the tab, each number in words and no price in `web/test/e2e_all.mjs` (`webBossMeasure`).

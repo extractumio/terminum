@@ -4,12 +4,13 @@
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions and the processes they leave
 // running (bosskept.js, AC-322, AC-332), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
 // the look it was made in (AC-324) or that it was the owner's turn or Confirm (AC-333); one that answered in the owner's
-// place its question and rule, with Wrong (AC-326). Beside them Measure (bossmeasure.js, AC-329).
+// place its question and rule, with Wrong (AC-326). Purge and the deleted projects' journals: bosspurge.js. Beside them Measure (bossmeasure.js, AC-329).
 import { exactly } from "./bossact.js";
 import { forYou } from "./bosscards.js";
 import { drawKept } from "./bosskept.js";
 import { measure } from "./bossmeasure.js";
 import { bossUrl } from "./bossmenu.js";
+import { drawDeleted, purging } from "./bosspurge.js";
 import { tokenWords } from "./kanbanspend.js";
 import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
@@ -140,6 +141,7 @@ function row(r) {
   if (r.tokens) box.append(el("p", "bosswhen", `Tokens: ${tokenWords(r.tokens)}`));
   box.append(...r.remarks.map((m) => part("div", "bossremark", el("p", "msay", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text))));
   box.append(draft ? remarkForm(r.id, draft) : button("textkey", "Add remark", () => {
+    if (!purge.gaveWay()) return;
     writing.set(r.id, { text: "", error: "", busy: false });
     redraw(r.id);
     document.querySelector(`.bossrow[data-row="${r.id}"] textarea`).focus();
@@ -174,12 +176,12 @@ function draw() {
   if (!shown.length) $("bossrows").append(el("p", "mempty", NONE[shownFor] ?? NONE[""]));
 }
 
-/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since has its rows still. */
-function drawSeat({ name, row: seat }) {
+/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since (`gone`) has its rows still. */
+function drawSeat({ name, gone, row: seat }) {
   const title = name ? `${name} · Boss` : "Boss";
   $("bosstitle").textContent = title;
   document.title = `${title} · terminum`;
-  $("bossstate").textContent = !name ? "This project is gone; its rows are kept 180 days." : !seat ? "This project has no Boss." : seat.says || "The Boss is on.";
+  $("bossstate").textContent = gone ? "This project is gone; its rows are kept 180 days." : !seat ? "This project has no Boss." : seat.says || "The Boss is on.";
   $("bossstate").classList.toggle("bad", seat?.state === "stopped");
 }
 
@@ -200,6 +202,7 @@ async function load(more = false) {
     showError($("bosserr"), "");
     drawSeat(got);
     drawKept(got, state.project, () => load());
+    drawDeleted(got.deleted, state.project);
     if (more) add(rows); else draw();
   } catch (e) {
     if (mine !== loading) return;
@@ -229,10 +232,18 @@ function pickTab() {
   });
 }
 
+/** The journal's rows went: those shown are no page to read on from. */
+function emptied() {
+  shownFor = null;
+  $("bossmore").hidden = true;
+  all();
+}
+const purge = purging(() => state.project, () => writing.size > 0, emptied);
 const cards = forYou(() => state.project), numbers = measure(() => state.project, inMeasure, drawSeat);
 /** What the tab shown stands on, read anew. */
 function all() {
   pickTab();
+  purge.moved();
   loading++;                                            // an answer on its way is the other tab's, or an older one
   if (inMeasure()) return numbers.load();
   cards.load();

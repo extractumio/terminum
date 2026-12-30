@@ -48,6 +48,10 @@
 #bosspast { padding-top: var(--sp-2); }
 .bossanswer { display: grid; gap: var(--sp-1); justify-items: start; }
 .bossreversed { font-size: var(--fs-small); color: var(--danger-text); }
+#bosspurging { display: grid; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-1); }
+#bossgone { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+#bossgone li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); overflow-wrap: anywhere; }
+#bossgone a { color: inherit; text-underline-offset: 2px; }
 .bossform { display: grid; gap: var(--sp-2); width: 100%; }
 .bossform .field { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp-2); font: var(--size)/var(--lh-prose) var(--term-font); }
 @media (min-width: 861px) {   /* a row's key at its right, so a day reads as lines */
@@ -60,6 +64,6 @@
 }
 @media (max-width: 860px), (pointer: coarse) {
   #bosstabs button { min-height: var(--key-h-touch); }
-  #bosstasks a { display: flex; align-items: center; min-height: var(--h-touch); }
+  :is(#bosstasks, #bossgone) a { display: flex; align-items: center; min-height: var(--h-touch); }
   #bossanswered > summary { padding-block: var(--sp-3); min-height: 44px; box-sizing: border-box; }
 }

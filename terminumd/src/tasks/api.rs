@@ -430,7 +430,7 @@ async fn change(State(app): State<Shared>, Path(id): Path<String>, Json(body): J
 }
 
 /// A purge's text also leaves the store's write-ahead log (AC-109).
-pub(super) async fn scrub(app: &Shared) {
+pub(crate) async fn scrub(app: &Shared) {
     let a = app.clone();
     let _ = tokio::task::spawn_blocking(move || a.tasks.checkpoint()).await;
 }

@@ -10,7 +10,7 @@ import { percent } from "./dashkit.js";
 
 const DAY = 86_400;
 const long = (s) => (s >= 2 * DAY ? `${(s / DAY).toFixed(1)} days` : hours(s * 1000));
-const tenth = (n) => (n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10));
+const tenth = (n) => (n >= 10 ? String(Math.round(n)) : n > 0 && n < 0.05 ? "under 0.1" : String(Math.round(n * 10) / 10));
 const none = (words) => ({ words, none: true });
 const day = (at) => shortDay(dayOf(new Date(at * 1000)));
 

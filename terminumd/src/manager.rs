@@ -134,7 +134,7 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
     let looks = &app.looks;
     let begun = Instant::now();
     let out = match layout::read(&server, &app.agent_states, &app.hooks, &app.turns.hooked(begun), &home, |s| looks.theme_name(host.as_deref(), s)).await {
-        Ok(read) => {
+        Ok(mut read) => {
             let mut gs = read.groups;
             if !local {
                 let files = crate::hosts::files_state(app, &server.name);
@@ -160,7 +160,7 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
                 }
                 gs.extend(absent);
             }
-            crate::page::projects::seen(app, &server, &read.keys, &read.every).await;   // closed panes leave their projects (AC-92)
+            crate::page::projects::seen(app, &server, &read.keys, &mut read.every).await;   // closed panes leave their projects (AC-92)
             crate::page::unread::seen(app, &server).await;                 // a tmux started anew takes its marks (AC-93)
             crate::plans::seen(app, &server).await;                        // and its plans (AC-97)
             // a gone pane's plan, or one whose program changed, is archived (AC-97)

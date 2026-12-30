@@ -276,7 +276,7 @@ def main():
         st, _ = call(boss, "PUT", {"on": True})
         runs_again(tried + 3, "turned on")
         check("AC-318 turned on again it takes its own pane and row", st == 200 and row()["key"].endswith(pane), row())
-        journal(call, partial(call, who=""), seat, os.path.join(t.app, "kanban.sqlite"), boss, task)
+        journal(call, partial(call, who=""), seat, os.path.join(t.app, "kanban.sqlite"), t.sock, boss, task)
         log = Path(t.log_path).read_text()
         lines = [x for x in log.splitlines() if "boss.tool" in x]
         check("AC-319 each call is a line of the log: the tool, the project, whether it ran; no word of its arguments",

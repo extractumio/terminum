@@ -49,11 +49,18 @@
       <p class="msay">The Boss hears when one ends or its time comes. Remove takes the mark away and stops nothing.</p>
       <div id="bossmarks" class="bossday"></div>
     </section>
-    <h2 id="decisions">Decisions</h2>
+    <div class="bosshead"><h2 id="decisions">Decisions</h2>
+      <button id="bosspurge" class="textkey" type="button" aria-expanded="false" aria-controls="bosspurging">Purge…</button></div>
+    <div id="bosspurging" role="group" aria-label="Purge the journal" hidden></div>
     <div id="bossfilters" class="mtools" role="group" aria-label="Which rows"></div>
     <p id="bosserr" class="merr" role="alert" hidden></p>
     <div id="bossrows" aria-labelledby="decisions"></div>
     <div class="mtools"><button id="bossmore" class="textkey" type="button" hidden>Show more</button></div>
+    <section id="bossdeleted" class="bossday" aria-labelledby="deletedwords" hidden>
+      <h2 id="deletedwords">Deleted projects</h2>
+      <p class="msay">A deleted project's journal is kept 180 days.</p>
+      <ul id="bossgone"></ul>
+    </section>
     </div>
     <div id="bossmeasure" class="bosstab" role="tabpanel" aria-label="Measure" hidden>
       <p id="bossmeasureerr" class="merr" role="alert" hidden></p>

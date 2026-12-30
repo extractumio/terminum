@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """The Boss's journal (terminum-boss.md AC-321) at the end of scripts/e2e_boss.py's run, its seat on: what the run did
-stands there in order, over terminumd's restarts and the seat's; a call whose arguments the client itself would refuse
+stands there in order, over terminumd's restarts and the seat's; the owner purges it on the page alone; a call whose arguments the client itself would refuse
 is a row too; nothing but a signed-in page reads it or adds a remark, no request changes or deletes a row; it is read
 while the Boss is off.
 """
 import json
 import sqlite3
 
-from e2e_ws import check
+from e2e_ws import check, unix_request
 
 LIMIT = "its agent ended with exit 1: You have hit your weekly limit"
 LIVED = [                                               # the seat's life in e2e_boss.py, event by event: what, why
@@ -22,7 +22,7 @@ LIVED = [                                               # the seat's life in e2e
 NO_WHY, OFF = "why is required: one line the owner will read.", "The Boss is off."
 
 
-def journal(call, anyone, seat, store, boss, task):
+def journal(call, anyone, seat, store, sock, boss, task):
     """`call(path, method, body)` asks as the signed-in page, `anyone` as nobody; `store` is the tasks' store's path."""
     page = lambda query="": call(f"{boss}/journal{query}")[1]  # noqa: E731
 
@@ -67,6 +67,30 @@ def journal(call, anyone, seat, store, boss, task):
                 check(f"AC-321 the store refuses: {change}", False)
             except sqlite3.IntegrityError as e:
                 check(f"AC-321 the store refuses: {change}", "journal" in str(e) or "remark" in str(e), e)
+
+    # the owner's purge: the page alone, the very rows it asked about, itself a row; what waits for its end stays
+    way = f"{boss}/journal/purge"
+    st, weighed = call(way)
+    sure = {"last": weighed["last"], "which": weighed["which"]}
+    before = [r["id"] for r in rows()]
+    tools = seat.run(*((tool, {**sure, "why": "x"}) for tool in ("purge_journal", "purge", "boss/journal/purge")))
+    shut = [anyone(way)[0], anyone(way, "POST", sure)[0], unix_request(sock, "POST", way, sure)[0], call(way, "POST", {**sure, "which": "0"})[0], call(way, "DELETE", {})[0]]
+    check("AC-321 no purge with no sign-in, by the Boss's own call, on terminumd's socket, or of other rows than the owner was asked about", st == 200 and weighed["rows"] > 20 and shut == [401, 401, 404, 400, 405] and all(error for _, error in tools) and [r["id"] for r in rows()][-len(before):] == before, [weighed, shut, tools])
+    for _ in range(5):                                  # the seat goes on meanwhile (its wake is given): asked anew, as the page does
+        before, weighed = [r["id"] for r in rows()], call(way)[1]
+        st, went = call(way, "POST", {"last": weighed["last"], "which": weighed["which"]})
+        if st == 200:
+            break
+    left = rows()
+    top = next((r for r in left if r["what"] == "Journal purged"), {})
+    check("AC-321 the signed-in page's purge takes the rows it named and leaves a row of itself", st == 200 and went == weighed and len(set(before) - {r["id"] for r in left}) == weighed["rows"] and top.get("why") == "by the owner"
+          and top["result"].startswith(f"Rows purged: {weighed['rows']}, ") and {"Turned on", "Turned off"} <= {r["what"] for r in left} and not any(r["what"] == "add_comment" for r in left), [st, went, left[:5]])
+    with sqlite3.connect(store, timeout=10) as db:
+        try:
+            db.execute("DELETE FROM boss_journal")
+            check("AC-321 the purge over, the store refuses again", False)
+        except sqlite3.IntegrityError as e:
+            check("AC-321 the purge over, the store refuses again", "journal" in str(e), e)
 
     call(boss, "PUT", {"on": False})
     off = page()
