@@ -328,8 +328,8 @@ impl Store {
     /// After a purge: what the write-ahead log still holds of the old text goes too (AC-109).
     pub fn checkpoint(&self) {
         if let State::Open(conn) = &*self.turn_now().state
-            && let Err(e) = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
-                tracing::warn!(event = "tasks.checkpoint", error = %e);
+            && let Some(why) = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).map_or_else(|e| Some(e.to_string()), |busy: bool| busy.then(|| "a reader held it: the next checkpoint empties it".into())) {
+                tracing::warn!(event = "tasks.checkpoint", error = why);
             }
     }
 

@@ -105,7 +105,8 @@ fn ac321_the_seat_s_own_life_is_rows() {
         crate::tasks::projects::move_tasks_to_default(tx, "b", "Billing", 80)?;
         tx.execute("DELETE FROM projects WHERE id = 'b'", []).map_err(sql)
     }).unwrap();
-    assert_eq!(shown(&s, Show::Seat).len(), 10);
+    let ends = shown(&s, Show::Seat);
+    assert_eq!((ends.len(), ends[0]["what"].as_str(), ends[0]["result"].as_str()), (11, Some("Project deleted"), Some("Billing")), "its last row names it");
 }
 
 #[test]

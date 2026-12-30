@@ -6,10 +6,9 @@ is a row too; nothing but a signed-in page reads it or adds a remark, no request
 while the Boss is off.
 """
 import json
-import socket
 import sqlite3
 
-from e2e_ws import check
+from e2e_ws import check, unix_request
 
 LIMIT = "its agent ended with exit 1: You have hit your weekly limit"
 LIVED = [                                               # the seat's life in e2e_boss.py, event by event: what, why
@@ -21,16 +20,6 @@ LIVED = [                                               # the seat's life in e2e
     ("Turned off", "by the owner"), ("Seat ended", "its agent ended"), ("Turned on", "by the owner"), ("Seat started", "turned on"),
 ]
 NO_WHY, OFF = "why is required: one line the owner will read.", "The Boss is off."
-
-
-def over_socket(sock, path, body):
-    """The status of a POST of `body` to `path` on terminumd's command socket, which every agent's hooks can open."""
-    words = json.dumps(body).encode()
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(10)
-        s.connect(sock)
-        s.sendall(f"POST {path} HTTP/1.1\r\nHost: terminumd\r\nContent-Type: application/json\r\nContent-Length: {len(words)}\r\nConnection: close\r\n\r\n".encode() + words)
-        return int(s.makefile("rb").readline().split()[1])
 
 
 def journal(call, anyone, seat, store, sock, boss, task):
@@ -84,8 +73,9 @@ def journal(call, anyone, seat, store, sock, boss, task):
     st, weighed = call(way)
     sure = {"last": weighed["last"], "which": weighed["which"]}
     before = [r["id"] for r in rows()]
-    shut = [anyone(way)[0], anyone(way, "POST", sure)[0], over_socket(sock, way, sure), call(way, "POST", {**sure, "which": "0"})[0], call(way, "DELETE", {})[0]]
-    check("AC-321 no purge with no sign-in, on terminumd's socket, or of other rows than the owner was asked about", st == 200 and weighed["rows"] > 20 and shut == [401, 401, 404, 400, 405] and [r["id"] for r in rows()][-len(before):] == before, [weighed, shut])
+    tools = seat.run(*((tool, {**sure, "why": "x"}) for tool in ("purge_journal", "purge", "boss/journal/purge")))
+    shut = [anyone(way)[0], anyone(way, "POST", sure)[0], unix_request(sock, "POST", way, sure)[0], call(way, "POST", {**sure, "which": "0"})[0], call(way, "DELETE", {})[0]]
+    check("AC-321 no purge with no sign-in, by the Boss's own call, on terminumd's socket, or of other rows than the owner was asked about", st == 200 and weighed["rows"] > 20 and shut == [401, 401, 404, 400, 405] and all(error for _, error in tools) and [r["id"] for r in rows()][-len(before):] == before, [weighed, shut, tools])
     st, went = call(way, "POST", sure)
     left = rows()
     top = next((r for r in left if r["what"] == "Journal purged"), {})

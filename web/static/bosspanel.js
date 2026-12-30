@@ -175,13 +175,12 @@ function draw() {
   if (!shown.length) $("bossrows").append(el("p", "mempty", NONE[shownFor] ?? NONE[""]));
 }
 
-/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since has its rows still, and
-    its name among the `deleted`. */
-function drawSeat({ name, row: seat, deleted }) {
-  const was = name ?? deleted?.find((d) => d.id === state.project)?.name, title = was ? `${was} · Boss` : "Boss";
+/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since (`gone`) has its rows still. */
+function drawSeat({ name, gone, row: seat }) {
+  const title = name ? `${name} · Boss` : "Boss";
   $("bosstitle").textContent = title;
   document.title = `${title} · terminum`;
-  $("bossstate").textContent = !name ? "This project is gone; its rows are kept 180 days." : !seat ? "This project has no Boss." : seat.says || "The Boss is on.";
+  $("bossstate").textContent = gone ? "This project is gone; its rows are kept 180 days." : !seat ? "This project has no Boss." : seat.says || "The Boss is on.";
   $("bossstate").classList.toggle("bad", seat?.state === "stopped");
 }
 

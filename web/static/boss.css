@@ -49,8 +49,6 @@
 .bossanswer { display: grid; gap: var(--sp-1); justify-items: start; }
 .bossreversed { font-size: var(--fs-small); color: var(--danger-text); }
 #bosspurging { display: grid; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-1); }
-#bosspurging[hidden] { display: none; }
-#bosspurging .danger:not(:disabled) { --kc: var(--danger-text); }
 #bossgone { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
 #bossgone li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); overflow-wrap: anywhere; }
 #bossgone a { color: inherit; text-underline-offset: 2px; }

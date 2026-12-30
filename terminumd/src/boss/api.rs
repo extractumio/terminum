@@ -109,7 +109,8 @@ async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(aske
     let (p, found) = (project.clone(), app.tasks.journal_found());
     let read = snapshot(&app, move |tx| {
         let (rows, more) = journal::page(tx, &p, asked.show, asked.before, found)?;
-        Ok(json!({"name": name_of(tx, &p), "rows": rows, "more": more, "kept": kept::list(tx, &p)?, "expected": expected::list(tx, &p)?, "deleted": super::purge::deleted(tx)?}))
+        let (name, gone) = named(tx, &p)?;
+        Ok(json!({"name": name, "gone": gone, "rows": rows, "more": more, "kept": kept::list(tx, &p)?, "expected": expected::list(tx, &p)?, "deleted": super::purge::deleted(tx)?}))
     }).await;
     answer(with_row(&app, &project, read))
 }
@@ -119,15 +120,19 @@ async fn measured(State(app): State<Shared>, Path(project): Path<String>) -> Res
     let p = project.clone();
     let read = snapshot(&app, move |tx| {
         let mut told = super::measure::numbers(tx, &p, crate::tasks::ops::now())?;
-        told["name"] = json!(name_of(tx, &p));
+        let (name, gone) = named(tx, &p)?;
+        (told["name"], told["gone"]) = (json!(name), json!(gone));
         Ok(told)
     }).await;
     answer(with_row(&app, &project, read))
 }
 
-/// The name of `project`; none where it is deleted.
-fn name_of(tx: &Transaction, project: &str) -> Option<String> {
-    crate::tasks::ops::project_place(tx, project).ok().map(|(name, ..)| name)
+/// The name of `project` and whether it is deleted; then the name its journal kept, if it did.
+fn named(tx: &Transaction, project: &str) -> Result<(Option<String>, bool), String> {
+    Ok(match crate::tasks::ops::project_place(tx, project) {
+        Ok((name, ..)) => (Some(name), false),
+        Err(_) => (journal::last_name(tx, project)?, true),
+    })
 }
 
 /// The owner marks the Boss's answer of a row Wrong (AC-326).

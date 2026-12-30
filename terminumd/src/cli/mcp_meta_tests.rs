@@ -320,3 +320,12 @@ fn ac155_an_argument_a_tool_does_not_have_is_refused_by_name() {
     assert_eq!(mcp::checked("update_project_setup", &json!({"auto": "on"})).unwrap_err(), "auto: not a setup field; nothing changed");
     assert!(mcp::checked("create_agent", &json!({"name": "A", "nope": 1})).unwrap_err().starts_with("\"nope\" is no argument of create_agent("), "a manager's tool too");
 }
+
+/// The owner alone purges the Boss's journal, on the page (terminum-boss.md AC-321; the other ways in: boss/purge_tests.rs).
+#[test]
+fn ac321_no_role_has_a_tool_that_purges() {
+    for role in [Role::Worker, Role::Manager, Role::Token { manager: true }, Role::Supervisor(None), Role::Supervisor(Some(crate::supervisor::Level::Advisor)), Role::Boss] {
+        let named: Vec<&str> = catalog::cards(role).map(|c| c.name).filter(|name| ["purge", "erase", "journal"].iter().any(|word| name.contains(word))).collect();
+        assert!(named.is_empty(), "{role:?}: {named:?}");
+    }
+}

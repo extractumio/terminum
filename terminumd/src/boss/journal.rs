@@ -32,7 +32,7 @@ const SEAT: &str = "seat";
 /// The owner's purge: while such a row has no end, the store lets rows made before it go.
 const PURGE: &str = "purge";
 /// The event of a project's end, which tells its name.
-pub(super) const DELETED: &str = "Project deleted";
+const DELETED: &str = "Project deleted";
 
 /// A row as it is opened.
 #[derive(Default)]
@@ -121,6 +121,11 @@ pub(crate) fn deleted(tx: &Transaction, project: &str, name: &str, at: i64) -> R
     done(tx, row, name, None, at)
 }
 
+/// The name `project` had when it was deleted, where a row of its journal says so still.
+pub(super) fn last_name(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT result FROM boss_journal WHERE project = ?1 AND kind = ?2 AND what = ?3 ORDER BY id DESC LIMIT 1", (project, SEAT, DELETED), |r| r.get(0)).optional().map(Option::flatten).map_err(sql)
+}
+
 /// The owner purges `project`'s journal: the row that says so, to be ended in the same transaction.
 pub(super) fn purging(tx: &Transaction, project: &str, at: i64) -> Result<i64, String> {
     open(tx, project, &New { kind: PURGE, what: "Journal purged", why: Some("by the owner"), lasting: true, ..New::default() }, at)
@@ -131,14 +136,24 @@ pub(super) fn purged(tx: &Transaction, project: &str) -> Result<Option<i64>, Str
     tx.query_row("SELECT max(at) FROM boss_journal WHERE project = ?1 AND kind = ?2", (project, PURGE), |r| r.get(0)).map_err(sql)
 }
 
-/// The rows older than the 180 days the store keeps them, with their remarks: how many.
+/// The rows older than the 180 days the store keeps them, with what hangs on them: how many.
 pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
-    tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
+    let ids = ops::rows(tx, "SELECT id FROM boss_journal WHERE at <= ?1", [old], |r| r.get(0))?;
     super::wakes::prune(tx, old)?;
-    tx.execute("DELETE FROM boss_looks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
-    tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
+    drop_rows(tx, &ids)
+}
+
+/// The rows `ids` go, with their remarks, a look's tokens and the words a told wake kept; that the event was told of stays,
+/// so none wakes the Boss twice. How many went.
+pub(super) fn drop_rows(tx: &Transaction, ids: &[i64]) -> Result<usize, String> {
+    let ids = json!(ids).to_string();
+    let step = |change: &str| tx.execute(&format!("{change} IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql);
+    step("DELETE FROM boss_remarks WHERE row")?;
+    step("DELETE FROM boss_looks WHERE row")?;
+    step("UPDATE boss_wakes SET data = '{}' WHERE state <> 'waiting' AND row")?;
+    step("DELETE FROM boss_journal WHERE id")
 }
 
 /// Every row and remark with all their columns, as one number.

@@ -8,7 +8,7 @@ import { contrast } from "../static/contrast.js";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
 
 const NOW = new Date().setHours(12, 0, 0, 0) / 1000, DAY = 86_400;   // noon: no row of today's falls on yesterday
-const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - (100 - id), task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
+export const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - (100 - id), task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
 const ROWS = [
   row(9, "act", "send_to_session", { session: "api", why: "The build is red.", typed: "Run the tests again.\nThen stop.", result: "Sent.", lasting: true }),
   row(8, "act", "stop_task", { task: "BILL-4", why: "It loops.", outcome: "refused", result: "Not run: this turn is not the owner's.", look: NOW - 95 }),
@@ -134,7 +134,7 @@ async function thePanel(browser, name, size, device) {
       const older = url.searchParams.has("before");
       const rows = older ? [row(1, "act", "add_comment", { at: NOW - 3 * DAY - 90, task: "BILL-1", why: "Asked.", result: "Comment kept on BILL-1." })] : structuredClone(state.rows.filter(OF[url.searchParams.get("show") ?? ""]));   // as they stand at the ask
       await held;
-      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row, kept: state.kept, expected: state.expected });
+      return json(r, { name: state.name, gone: !state.name, rows, more: state.more && !older, row: state.row, kept: state.kept, expected: state.expected });
     });
     for (const [what, list] of [["texts", "kept"], ["marks", "expected"]]) await page.route(`**/api/task-projects/b/boss/${what}/*`, (r) => {
       const id = new URL(r.request().url()).pathname.split("/").at(-1);

@@ -36,18 +36,18 @@ export function purging(project, writing, done) {
   /** Asks; `refused`: why the last press did not count. */
   async function ask(refused = "") {
     const mine = ++turn, id = project(), error = alertLine(), cancel = button("textkey", "Cancel", () => close());
-    showError(error, refused);
-    if (writing()) {
-      showError(error, "Save or cancel the remark you are writing first.");
-      return open(error, part("div", "mtools", cancel));
-    }
+    const cannot = (why) => {
+      showError(error, why);
+      open(error, part("div", "mtools", cancel));
+    };
+    if (writing()) return cannot("Save or cancel the remark you are writing first.");
     let weighed;
     try { weighed = await api(`${bossUrl(id)}/journal/purge`); } catch (e) {
-      if (mine !== turn) return;
-      showError(error, e.message);
-      return open(error, part("div", "mtools", cancel));
+      if (mine === turn) cannot(e.message);
+      return;
     }
     if (mine !== turn) return;
+    showError(error, refused);
     const go = button("textkey danger", `Purge ${rowsOf(weighed.rows)}`, async () => {
       go.disabled = cancel.disabled = true;
       try { await api(`${bossUrl(id)}/journal/purge`, { method: "POST", body: { last: weighed.last, which: weighed.which } }); } catch (e) {

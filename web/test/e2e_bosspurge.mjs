@@ -3,11 +3,10 @@
 // Decisions: what it asks, what it sends, the rows that changed meanwhile, a remark being written; and the journals of
 // deleted projects, each a link. What goes and what stays: `boss::purge::tests` in terminumd.
 import { check, runningIn, until } from "./check.mjs";
-import { faint } from "./e2e_bosspanel.mjs";
+import { faint, row } from "./e2e_bosspanel.mjs";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
 
 const NOW = new Date().setHours(12, 0, 0, 0) / 1000, DAY = 86_400, UNTIL = new Date(2026, 11, 30, 12).getTime() / 1000;
-const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - 100 + id, task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
 const ROWS = [row(3, "act", "add_comment", { why: "Asked." }), row(2, "act", "run_task", { why: "It is due.", outcome: "running" }), row(1, "seat", "Turned on", { why: "by the owner" })];
 const GONE = [{ id: "old", name: "<b>Old</b> shop " + "x".repeat(120), at: UNTIL - 9 * DAY }, { id: "7f3", name: null, at: UNTIL }, { id: "b", name: "Billing", at: UNTIL }];
 const WEIGHED = { last: 3, rows: 1, until: UNTIL, stay: 2, which: "a1" };
@@ -24,13 +23,13 @@ const seen = (page) => page.evaluate(() => {
 
 async function thePurge(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile, f = await openPage(browser, { device }), { page } = f, asked = [];
-  const state = { name: "Billing", rows: structuredClone(ROWS), weighed: WEIGHED, deleted: GONE, refuse: null, fail: null, theme: THEME };
+  const state = { name: "Billing", gone: false, rows: structuredClone(ROWS), weighed: WEIGHED, deleted: GONE, refuse: null, fail: null, theme: THEME };
   const now = async (is) => until(async () => is(await seen(page)), 3000);
   try {
-    await page.route("**/api/messages/meta", (r) => json(r, { projects: state.name ? [{ id: "b", name: "Billing", color: 0 }] : [], theme: state.theme }));
+    await page.route("**/api/messages/meta", (r) => json(r, { projects: !state.gone ? [{ id: "b", name: "Billing", color: 0 }] : [], theme: state.theme }));
     await page.route("**/api/task-projects/b/boss/journal**", (r) => {
       const req = r.request(), path = new URL(req.url()).pathname.split("/boss/")[1];
-      if (path !== "journal/purge") return json(r, { name: state.name, rows: state.rows, more: false, row: state.name ? { state: "on", says: "" } : null, kept: [], expected: [], deleted: state.deleted });
+      if (path !== "journal/purge") return json(r, { name: state.name, gone: state.gone, rows: state.rows, more: false, row: !state.gone ? { state: "on", says: "" } : null, kept: [], expected: [], deleted: state.deleted });
       asked.push([req.method(), req.postDataJSON()]);
       if (state.fail) return json(r, { error: state.fail }, 400);
       if (req.method() === "GET") return json(r, state.weighed);
@@ -88,14 +87,14 @@ async function thePurge(browser, name, size, device) {
       && gone.links[1][0] === "Project 7f3" && gone.wide && (!phone || gone.tall >= 44), JSON.stringify(gone));
     await page.locator("#bossdeleted").scrollIntoViewIfNeeded();
     await shot(page, `boss-deleted-${name}-${size}`);
-    Object.assign(state, { name: null, weighed: WEIGHED });
+    Object.assign(state, { gone: true, weighed: WEIGHED });
     await page.click("#bossagain");
-    check(`AC-321 ${at} a deleted project's panel names it, and Purge is there`, await until(async () => (await page.textContent("#bosstitle")) === "Billing · Boss", 3000) && await key.isVisible(), await page.textContent("#bosstitle"));
+    check(`AC-321 ${at} a deleted project's panel names it, and Purge is there`, await until(async () => (await page.textContent("#bossstate")).startsWith("This project is gone"), 3000) && await page.textContent("#bosstitle") === "Billing · Boss" && await key.isVisible(), await page.textContent("#bosstitle"));
     state.deleted = [];
     await page.click("#bossagain");
     check(`AC-321 ${at} with none deleted the panel has no such part`, await now((s) => !s.gone));
     if (!phone) {
-      Object.assign(state, { theme: LIGHT, deleted: GONE, name: "Billing" });
+      Object.assign(state, { theme: LIGHT, deleted: GONE, gone: false });
       await page.goto(`${ORIGIN}/boss/?project=b`);
       await page.waitForSelector(".bossrow");
       await key.click();
