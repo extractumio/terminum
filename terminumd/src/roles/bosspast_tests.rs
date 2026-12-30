@@ -173,6 +173,12 @@ async fn ac320_a_brief_whose_answer_was_cut_is_owed_still() {
     }
     b.brief(1).await;
     assert!(brief::went_on(&b.app, "api", Some(TWO)).is_none() && b.owed());
+    // the store refused it as it went on: nothing stands in the way of the next one
+    b.app.tasks.with(|tx| tx.execute_batch("CREATE TRIGGER no BEFORE UPDATE OF brief ON boss_chapters BEGIN SELECT RAISE(ABORT, 'no'); END").map_err(sql)).unwrap();
+    b.goes_on().await;
+    b.app.tasks.with(|tx| tx.execute_batch("DROP TRIGGER no").map_err(sql)).unwrap();
+    assert!(b.owed() && brief::went_on(&b.app, "api", None).is_none());
+    b.brief(1).await;
     hook("Notification");
     hook("PreToolUse");                                // the brief's own call, its hook late
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;

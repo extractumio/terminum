@@ -189,7 +189,7 @@ pub(crate) fn hook(app: &Shared, project: &str, ev: &Value) {
 /// told of its wakes is given, once the task it gives is through.
 pub(crate) fn went_on(app: &Shared, project: &str, conversation: Option<&str>) -> Option<tokio::task::JoinHandle<()>> {
     app.boss.answered.lock().get_mut(project).filter(|a| !a.went && conversation.is_none_or(|c| c == a.conversation))?.went = true;
-    let (app, a, project) = (app.clone(), app.clone(), project.to_string());
+    let (app, a, project, p) = (app.clone(), app.clone(), project.to_string(), project.to_string());
     Some(tokio::spawn(async move {
         // taken as the store hears of it: a brief read meanwhile finds the one or the other (`read`)
         let arrives = move |tx: &Transaction| {
@@ -201,7 +201,10 @@ pub(crate) fn went_on(app: &Shared, project: &str, conversation: Option<&str>) -
         };
         match store(&app, arrives).await {
             Ok(()) => app.boss.soon(),
-            Err(error) => tracing::warn!(event = "boss.brief", %error),      // owed still: it is asked for again
+            Err(error) => {
+                tracing::warn!(event = "boss.brief", %error);
+                app.boss.answered.lock().remove(&p);   // owed still: it is asked for again
+            }
         }
     }))
 }
