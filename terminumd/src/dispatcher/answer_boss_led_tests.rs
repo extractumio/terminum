@@ -86,8 +86,16 @@ async fn ac326_a_human_s_prompt_where_the_boss_answered_leaves_it_to_them_for_a_
     assert_eq!(may(), [true, true], "a finished task's question is over");
     b.stage.app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = 'IN PROGRESS' WHERE id = ?1", [&key]).map(drop).map_err(sql)).unwrap();
     b.stage.app.tasks.with(|tx| crate::dispatcher::waits::add(tx, &ops::get(tx, &task)?, "a1", "billing", &json!({"manager": "boss:billing"}), 3)).unwrap();
+    // a run of the Boss's of that task, its window open and nothing typed yet
+    let next = b.stage.app.tasks.with(|tx| {
+        let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), prompt: Some("Go on.".into()), ..Default::default() };
+        runs::add(tx, &like, std::slice::from_ref(&key), runs::Started { by: &seat::user(tx, "billing")?.0, how: How::default(), led: false }, 4)
+    }).unwrap();
+    let off = || b.stage.app.tasks.with(|tx| answers::called_off(tx, &next)).unwrap();
+    assert!(!off());
     b.prompt("t5", "No, stay on v1.").await;
     assert_eq!(may(), [false, false]);
+    assert!(off(), "it types nothing");
     assert!(b.stage.app.tasks.with(|tx| crate::dispatcher::waits::all(tx)).unwrap().is_empty(), "its run that waited is off");
     let said = last();
     assert_eq!((&said["answer"]["reversed"], said["remarks"].as_array().map_or(0, Vec::len)), (&Value::Null, 0), "{said}");

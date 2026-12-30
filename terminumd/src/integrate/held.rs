@@ -186,16 +186,24 @@ pub(super) enum Stop {
     Tasks,
     /// it holds a held commit no task of it brought: a fix is one, carries it, or changes the same lines
     Fix(By),
+    /// the batch, or what is held, changed while git ran: the next beat judges anew
+    Changed,
 }
 
 /// Judged just before a publish, from the store as it is then: a commit of the batch may be held since it was chosen, as
 /// the owner said what production is, or its history's was queued.
 pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> Result<Option<Stop>, String> {
-    let (queue, work) = store.snapshot(SCHEMA_VERSION, |tx| Ok((bs::queued_of(tx, b)?, work(tx, &b.project)?)))?;
+    let seen = |tx: &Transaction| Ok((bs::by_id(tx, b.id)?.state, bs::queued_of(tx, b)?, work(tx, &b.project)?));
+    let was = store.snapshot(SCHEMA_VERSION, seen)?;
+    let stop = judged(repo, b, target, &was.1, &was.2)?;
+    Ok(stop.or(if was.0 == b.state && store.snapshot(SCHEMA_VERSION, seen)? == was { None } else { Some(Stop::Changed) }))
+}
+
+fn judged(repo: &Path, b: &bs::Batch, target: &str, queue: &[Queued], work: &Work) -> Result<Option<Stop>, String> {
     if work.held.is_empty() {
         return Ok(None);
     }
-    let mut look = Look::new(repo, target, &work);
+    let mut look = Look::new(repo, target, work);
     for fix in &b.fixes {
         // picked anew onto each target, by another name: what it is stands on the commit its agent gave, and its own
         // change alone is picked
@@ -206,21 +214,22 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
     }
     // what its tasks bring by commits the owner released as they are
     let mut released = HashSet::new();
-    for q in &queue {
+    for q in queue {
         if work.released.contains(&q.commit) {
-            released.extend(brought(repo, target, &work, &q.commit)?);
+            released.extend(brought(repo, target, work, &q.commit)?);
         } else if look.by(&q.commit)?.is_some() {
             return Ok(Some(Stop::Tasks));
         }
     }
     let candidate = b.candidate.as_deref().unwrap_or_default();
-    Ok(brought(repo, target, &work, candidate)?.into_iter().find(|sha| !released.contains(sha)).map(|commit| Stop::Fix(By { commit, same_in: None })))
+    Ok(brought(repo, target, work, candidate)?.into_iter().find(|sha| !released.contains(sha)).map(|commit| Stop::Fix(By { commit, same_in: None })))
 }
 
 /// A green candidate that holds the Boss's work, not released, is not published: it is built anew without the tasks that
 /// bring it; where a fix does, a human decides.
 pub(super) fn stopped(store: &Store, p: &Place, b: &bs::Batch, stop: Stop, target: &str, now: i64) -> Result<(), String> {
     match stop {
+        Stop::Changed => Ok(()),
         Stop::Tasks => again(store, p, b, target, now),
         Stop::Fix(By { commit, same_in }) => {
             let does = same_in.map_or_else(|| "is, or carries,".to_string(), |file| format!("changes the same lines of {file} as"));

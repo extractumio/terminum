@@ -271,6 +271,12 @@ async fn ac327_the_first_act_after_the_owner_changed_production_is_refused_once(
     owner(true);
     owner(false);
     says(Word::Own, "Go on.").await.unwrap();
+    // read again, its brief told another answer: which one the Boss has in mind is not known
+    owner(true);
+    b.brief(1).await;
+    owner(false);
+    assert!(says(Word::Own, "The owner releases it.").await.unwrap_err().contains("does not reach production"));
+    says(Word::Own, "It lands by itself.").await.unwrap();
     // a conversation that was told nothing yet is told by its brief
     b.chapter(THREE, 2);
     owner(true);

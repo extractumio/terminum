@@ -75,8 +75,7 @@ impl Typed {
         self.live().push(Entry { pane: key.into(), by, words: digest(text), at: now_ms() });
     }
 
-    /// Whether a hook's `prompt` in pane `key` is what was typed there `by` them (`same_prompt`, §9); `take`: once. Until
-    /// the next words are kept, a terminumd started since knows it still.
+    /// Whether a hook's `prompt` in pane `key` is what was typed there `by` them (`same_prompt`, §9); `take`: once.
     pub(crate) fn has(&self, by: By, key: &str, prompt: &str, take: bool) -> bool {
         let (mut all, words) = (self.live(), digest(prompt));
         let found = all.iter().position(|e| e.pane == key && e.by == by && e.words == words);
@@ -109,6 +108,16 @@ pub(crate) async fn will_send(app: &Shared, by: By, key: &str, text: &str) {
     app.sent.typed.remember(by, key, text);
     let app = app.clone();
     let _ = tokio::task::spawn_blocking(move || app.sent.typed.save()).await;
+}
+
+/// Whether a hook's `prompt` in pane `key` is what was typed there `by` them: once, over a restart too.
+pub(crate) fn was_typed(app: &Shared, by: By, key: &str, prompt: &str) -> bool {
+    let was = app.sent.typed.has(by, key, prompt, true);
+    if was {
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || app.sent.typed.save());
+    }
+    was
 }
 
 /// What tells a prompt from another: its first 8,000 characters, blanks aside. A hook cuts a prompt at 20,000 with them, so

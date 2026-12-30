@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::runs::Run;
 use super::screen::{self, Screen};
-use super::typed::{will_send, By};
+use super::typed::{was_typed, will_send, By};
 pub(crate) use keys::human_at;
 use keys::{by_hand, by_its_clock};
 pub use miss::Miss;
@@ -412,12 +412,12 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
             // before the last look: nothing stands between that one and Enter
             will_send(app, by, &key, text).await;
             if let Err(miss) = check(true).await {
-                app.sent.typed.has(by, &key, text, true);
+                was_typed(app, by, &key, text);
                 return Err(miss);
             }
             guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| {
                 // refused: who sends these words now is the human at the pane
-                let _ = by == By::Boss && !client.may_have_gone(&e) && app.sent.typed.has(by, &key, text, true);
+                let _ = by == By::Boss && !client.may_have_gone(&e) && was_typed(app, by, &key, text);
                 other(format!("tmux did not take Enter: {e}"))
             })
         }.await,

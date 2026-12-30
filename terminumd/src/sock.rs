@@ -206,8 +206,8 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     // who typed it: Dispatcher's gate, the project's Boss, a manager (send_to_session; as a human's for AC-131), else the human (AC-147)
     let sender = match prompt {
         Some(p) if app.sent.typed.has(crate::dispatcher::By::Dispatcher, &key, p, false) || app.boss.holds(&key) && crate::boss::ours(p) => crate::tasks::store::DISPATCHER,
-        Some(p) if app.sent.typed.has(crate::dispatcher::By::Boss, &key, p, true) || report => crate::inputs::BOSS,
-        Some(p) if app.sent.typed.has(crate::dispatcher::By::Manager, &key, p, true) => crate::inputs::MANAGER,
+        Some(p) if crate::dispatcher::was_typed(&app, crate::dispatcher::By::Boss, &key, p) || report => crate::inputs::BOSS,
+        Some(p) if crate::dispatcher::was_typed(&app, crate::dispatcher::By::Manager, &key, p) => crate::inputs::MANAGER,
         _ => crate::tasks::store::HUMAN,
     };
     if prompt.is_some() {

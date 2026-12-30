@@ -14,6 +14,10 @@ UPDATE run_waits SET body = json_set(body, '$.led', json('true')) WHERE json_val
   AND task IN (SELECT f.task FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE s.led = 1);
 UPDATE runs SET led = 1 WHERE led = 0
   AND id IN (SELECT m.run FROM run_tasks m JOIN schedule_fires f ON f.task = m.task JOIN schedules s ON s.id = f.schedule WHERE s.led = 1);
+-- What they queued already waits for the owner, but a commit they released.
+INSERT OR IGNORE INTO boss_commits (project, commit_sha, task, why)
+  SELECT e.project, e.commit_sha, e.task, 'a schedule whose words may be the Boss''s set its run going' FROM integration_entries e
+  WHERE e.task IN (SELECT f.task FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE s.led = 1);
 
 -- The file where a queued commit changes the same lines as the commit `carries` names, which its history does not have.
 ALTER TABLE integration_entries ADD COLUMN same_in TEXT;
@@ -29,3 +33,7 @@ ALTER TABLE boss_answers ADD COLUMN prompted_at INTEGER;
 -- before this was kept it is not known: its next act is told.
 ALTER TABLE boss_chapters ADD COLUMN landing TEXT;
 UPDATE boss_chapters SET landing = '' WHERE ended_at IS NULL AND brief = 'read';
+
+-- The owner decided against the run, or took its session over, before its first prompt was typed: it never is.
+ALTER TABLE runs ADD COLUMN overruled INTEGER NOT NULL DEFAULT 0 CHECK (overruled IN (0, 1));
+UPDATE runs SET overruled = 1 WHERE id IN (SELECT run FROM boss_answers WHERE reversed_at IS NOT NULL);

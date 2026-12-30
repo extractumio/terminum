@@ -34,7 +34,8 @@ pub(crate) struct Place<'a> {
 /// to mark, its run, and what the run was before.
 #[derive(Clone, Debug)]
 pub(crate) enum Mark {
-    Told(i64),
+    /// with its time: a row's number may come again once the row is gone
+    Told(i64, i64),
     Run(String, Option<bool>),
 }
 
@@ -44,7 +45,7 @@ pub(crate) fn told(tx: &Transaction, project: &str, place: Place, text: Option<(
     let Some(conversation) = place.conversation else { return Ok(None) };
     let (row, words) = text.unzip();
     tx.execute("INSERT INTO boss_told (conversation, project, pane_key, row, words, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", (conversation, project, place.pane, row, words, at)).map_err(sql)?;
-    Ok(Some(Mark::Told(tx.last_insert_rowid())))
+    Ok(Some(Mark::Told(tx.last_insert_rowid(), at)))
 }
 
 /// Run `id`, which has no conversation to mark, is the Boss's work from here on.
@@ -57,7 +58,7 @@ pub(crate) fn told_run(tx: &Transaction, id: &str) -> Result<Mark, String> {
 /// The words `mark` was made for did not reach the session: it is what it was before.
 pub(crate) fn unmarked(tx: &Transaction, mark: &Mark) -> Result<(), String> {
     match mark {
-        Mark::Told(id) => tx.execute("DELETE FROM boss_told WHERE id = ?1", [id]),
+        Mark::Told(id, at) => tx.execute("DELETE FROM boss_told WHERE id = ?1 AND at = ?2", (id, at)),
         Mark::Run(id, was) => tx.execute("UPDATE runs SET led = ?2 WHERE id = ?1", (id, was)),
     }.map(drop).map_err(sql)
 }

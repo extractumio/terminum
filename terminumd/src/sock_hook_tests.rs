@@ -197,7 +197,10 @@ async fn ac147_a_message_keeps_its_session_s_tasks_and_a_manager_s_is_the_manage
     assert_eq!((first["sender"].as_str(), first["tasks"].clone()), (Some("human"), json!(["TASK-1"])), "typed into another pane: the human's here; its tasks not done");
     hook_on(app.clone(), Some(server.clone()), prompt("review the diff\n and say what is left")).await;
     assert_eq!(wait(2).await["sender"], "manager");
-    assert!(!app.sent.typed.has(By::Manager, &key, "review the diff\nand say what is left", true), "once: the same words typed again are the human's");
+    let again = |typed: &Typed| typed.has(By::Manager, &key, "review the diff\nand say what is left", false);
+    assert!(!again(&app.sent.typed), "once: the same words typed again are the human's");
+    let next = || Typed::load(root.join("typed-prompts.json"));
+    tokio::time::timeout(std::time::Duration::from_secs(10), async { while again(&next()) { tokio::time::sleep(std::time::Duration::from_millis(10)).await; } }).await.expect("over a restart too");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

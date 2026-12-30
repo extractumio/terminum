@@ -274,6 +274,10 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
         if going(tx, &p)?.is_none_or(|c| c.0 != kept.chapter) {
             return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
         }
+        // read again, it may have told another answer on production: which one the Boss goes by is not known any more
+        if main {
+            tx.execute("UPDATE boss_chapters SET landing = '' WHERE id = ?1 AND landing <> ?2", (kept.chapter, kept.landing)).map_err(sql)?;
+        }
         let mut all = a.boss.answered.lock();
         // two asked for at once: the one answered first tells of the wakes, and both arrive or neither; cut meanwhile, by a
         // prompt or a failure of its call, it arrives nowhere

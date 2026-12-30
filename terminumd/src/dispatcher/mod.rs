@@ -68,7 +68,7 @@ pub(crate) use hooks::{queue, taking};
 pub(crate) use api::{manager::goes_with, press_integration};
 pub(crate) use design_reviews::no_review_room;
 pub(crate) use report::{failed_there, reported};
-pub(crate) use typed::{digest, same_prompt, will_send, By, Typed};
+pub(crate) use typed::{digest, same_prompt, was_typed, will_send, By, Typed};
 
 /// The integration queue's words for the agent of the live run of Dispatcher's that holds task `id`
 /// (terminum-integration.md AC-192): through the gate while it idles, else with its next hook. False when no such run

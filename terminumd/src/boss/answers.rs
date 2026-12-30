@@ -175,9 +175,9 @@ fn met(tx: &Transaction, answer: &Answer) -> Result<(), String> {
     }
 }
 
-/// Whether run `run`, which did not take its first prompt yet, was to answer what the owner decided since.
+/// Whether the owner decided since run `run` was made, which did not take its first prompt yet, against what it was made for.
 pub(crate) fn called_off(tx: &Transaction, run: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers a JOIN runs r ON r.id = a.run WHERE a.run = ?1 AND a.reversed_at IS NOT NULL AND r.prompt IS NOT NULL)", [run], |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND overruled = 1 AND prompt IS NOT NULL)", [run], |r| r.get(0)).map_err(sql)
 }
 
 fn record(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place, given: bool) -> Result<(), String> {
@@ -257,14 +257,16 @@ fn theirs(tx: &Transaction, project: &str, row: i64, at: i64) -> Result<(), Stri
     let (task, run, session, conversation): (String, Option<String>, Option<String>, Option<String>) = tx.query_row("SELECT a.task, a.run, coalesce(r.pane_key, a.session), coalesce(r.agent_session, a.conversation)
         FROM boss_answers a LEFT JOIN runs r ON r.id = a.run WHERE a.row = ?1", [row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql)?;
     let mut keys = vec![task];
-    if let Some(run) = run {
-        for id in runs::by_id(tx, &run)?.ids {
+    if let Some(run) = &run {
+        for id in runs::by_id(tx, run)?.ids {
             keys.push(ops::key_of(tx, &id)?);
         }
     }
     let place = Place { conversation: conversation.as_deref(), pane: session.as_deref() };
     kept::decided(tx, project, &keys, place)?;
     super::acts::decided(tx, project, &keys, place, at)?;
+    tx.execute("UPDATE runs SET overruled = 1 WHERE prompt IS NOT NULL AND (id = ?1 OR started_by GLOB 'boss:*'
+        AND (agent_session = ?3 OR id IN (SELECT run FROM run_tasks WHERE task IN (SELECT value FROM json_each(?2)))))", (run, json!(keys).to_string(), place.conversation)).map_err(sql)?;
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 

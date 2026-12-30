@@ -299,6 +299,35 @@ fn ac327_a_held_fix_and_a_git_that_does_not_answer_publish_nothing() {
     let one = |commit: String| vec![Queued { task: "t".into(), id: "API-9".into(), commit }];
     assert_eq!(part(&w.api, &b.base, one(missing.clone()), &work).unwrap().free.len(), 1, "a queued commit that is gone holds up no other's");
     assert!(part(&w.api, &missing, one(head(&w, &ours)), &work).is_err());
+    // nor does the batch, and its column's head says why, until git answers again
+    let why = || w.s.with(|tx| tx.query_row("SELECT waits_why FROM project_integration WHERE project = 'api'", [], |r| r.get::<_, Option<String>>(0)).map_err(sql)).unwrap();
+    let candidate = |sha: &str| w.s.with(|tx| tx.execute("UPDATE integration_batches SET state = 'green', pane = NULL, candidate_sha = ?1", [sha]).map(drop).map_err(sql)).unwrap();
+    candidate(&missing);
+    crate::integrate::engine::step(&w.s, &r, &w.root.join("home"), 9).unwrap_err();
+    assert!(batch(&w).state == "green" && why().unwrap().starts_with("git could not compare "), "{:?}", why());
+    candidate(b.candidate.as_deref().unwrap());
+    go(&w, &r, 1);
+    assert_eq!((batch(&w).state.as_str(), why()), ("ended", None));
+}
+
+/// What a batch is, and what is held, is read again once git compared them: a task that left since, or a commit held since,
+/// is never published by what was true before.
+#[test]
+fn ac327_a_batch_that_changed_while_it_was_judged_publishes_nothing() {
+    let (w, [ours, copy]) = copied_by_another("held-left");
+    seat_says(&w, Some(false));
+    let r = Sh { hang: true, ..Sh::default() };
+    go(&w, &r, 2);
+    let b = batch(&w);
+    assert_eq!(stop(&w.s, &w.api, &b, &b.base), Ok(None));
+    seat_says(&w, None);
+    let key = w.s.with(|tx| Ok(ops::get(tx, &copy)?.key)).unwrap();
+    w.s.with(|tx| bs::left(tx, &key, b.id, 9)).unwrap();
+    w.s.with(|tx| tx.execute("DELETE FROM integration_entries WHERE task = ?1", [&key]).map(drop).map_err(sql)).unwrap();
+    let ours = w.s.with(|tx| Ok(ops::get(tx, &ours)?.key)).unwrap();
+    w.s.with(|tx| tx.execute("DELETE FROM integration_entries WHERE task = ?1", [&ours]).map(drop).map_err(sql)).unwrap();
+    let left = bs::Batch { candidate: Some(b.base.clone()), ..b.clone() };
+    assert_eq!(stop(&w.s, &w.api, &left, &b.base), Ok(Some(Stop::Changed)), "read green before its task was taken out");
 }
 
 /// Held work taken over by another task's session, before anything took its place: `ours` is the Boss's, the second's commit

@@ -145,10 +145,13 @@ fn ac327_the_upgrade_holds_what_may_be_the_boss_s_of_the_schedules() {
             SELECT id || '-' || state, 100 + 10 * number + n, 'S_' || number || '-' || n, project, 't', 'IN PROGRESS', 'P2', 10 * number + n, 'dispatcher', 1, '' FROM schedules, (SELECT 1 AS n, 'made' AS state UNION SELECT 2, 'started');
         INSERT INTO schedule_fires (schedule, due_at, at, task, state) SELECT id, 1, 1, id || '-' || state, state FROM schedules, (SELECT 'made' AS state UNION SELECT 'started');
         INSERT INTO events (id, task, at, author, kind, text, data) SELECT 'e-' || task, task, 1, 'dispatcher', 'why', 'made', iif(schedule = 'since', '{"run_now_by": "human"}', NULL) FROM schedule_fires;
-        INSERT INTO run_waits (task, agent_id, project, status, body, at) SELECT task, 'a', 'api', 'IN PROGRESS', '{"agent": "a", "how": "schedule"}', 1 FROM schedule_fires WHERE state = 'started';"#).unwrap();
+        INSERT INTO run_waits (task, agent_id, project, status, body, at) SELECT task, 'a', 'api', 'IN PROGRESS', '{"agent": "a", "how": "schedule"}', 1 FROM schedule_fires WHERE state = 'started';
+        INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) SELECT task, 'api', 'c-' || task, '', 'a', 1 FROM schedule_fires WHERE state = 'started';
+        INSERT INTO boss_commits (project, commit_sha, why, released_at) VALUES ('api', 'c-boss-started', 'its run', 5);"#).unwrap();
     upgrade(&mut db, &path, &MIGRATIONS).unwrap();
     let all = |sql: &str| db.query_row(&format!("SELECT group_concat(x, ' ') FROM ({sql})"), [], |r| r.get::<_, Option<String>>(0)).unwrap().unwrap_or_default();
     assert_eq!(all("SELECT id AS x FROM schedules WHERE led = 1 ORDER BY number"), "boss since");
     assert_eq!(all("SELECT task AS x FROM events WHERE json_extract(data, '$.led') = 1 ORDER BY task"), "boss-made since-made");
+    assert_eq!(all("SELECT commit_sha || iif(released_at IS NULL, '', ':released') AS x FROM boss_commits ORDER BY commit_sha"), "c-boss-started:released c-since-started", "what they queued waits, but what the owner released");
     assert_eq!(all("SELECT task AS x FROM run_waits WHERE json_extract(body, '$.led') = 1 ORDER BY task"), "boss-started since-started");
 }

@@ -77,7 +77,11 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
         tracing::warn!(event = "integration.held", error = %e);
     }
     let work = match (busy, next) {
-        (Some(b), _) => advance(store, runner, home, b, now),
+        (Some(b), _) => {
+            let (project, done) = (b.project.clone(), advance(store, runner, home, b, now));
+            store.with(|tx| bs::waits(tx, &project, done.as_ref().err().map(String::as_str)))?;
+            done
+        }
         (_, Some(project)) => start_next(store, home, &project, now),
         _ => Ok(()),
     };
