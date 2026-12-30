@@ -2,7 +2,7 @@
 //! Projects' part in terminumd (AC-92, AC-110): the pages told of them, a server's list read
 //! and restore applied to them, the page's project actions; the rules stay in projects.rs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
@@ -51,12 +51,8 @@ pub fn tell_read(app: &Shared) {
 
 /// A failed check proves no close. For a detached pane keep its task links and bookmarks,
 /// but only a pane still shown keeps its project (AC-89, AC-92).
-async fn check_missing(server: &Server, missing: &mut Vec<String>, every: &mut Vec<String>) -> HashSet<String> {
+fn confirmed(server: &Server, missing: &mut Vec<String>, panes: Option<HashMap<String, bool>>, every: &mut Vec<String>) -> HashSet<String> {
     let mut all: HashSet<_> = every.iter().cloned().collect();
-    if missing.is_empty() {
-        return all;
-    }
-    let panes = crate::tmux::layout::inventory(server).await;
     let mut rejected = 0;
     let mut absent = 0;
     missing.retain(|key| {
@@ -89,12 +85,23 @@ pub async fn seen(app: &Shared, server: &Server, keys: &[String], every: &mut Ve
     let mut live: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let prefix = server.key("");
     ready(app).await;
-    let mut missing: Vec<_> = app.projects.lock().list().iter().flat_map(|p| &p.members)
-        .filter(|key| key.starts_with(&prefix) && !live.contains(key.as_str())).cloned().collect();
-    let all = check_missing(server, &mut missing, every).await;
-    live.extend(missing.iter().map(String::as_str));
+    let mut missing = app.projects.lock().missing(&prefix, &live);
+    let panes = if missing.is_empty() { None } else { crate::tmux::layout::inventory(server).await };
+    let checked: HashSet<_> = missing.iter().cloned().collect();
+    let mut all = confirmed(server, &mut missing, panes, every);
     let (changed, closed, left) = {
         let mut p = app.projects.lock();
+        // Another page may have added a pane while tmux answered, even longer ago than FRESH.
+        let late = p.unchecked(&prefix, &live, &checked);
+        if !late.is_empty() {
+            app.dirty.notify_one();
+        }
+        for key in &late {
+            if all.insert(key.clone()) {
+                every.push(key.clone());
+            }
+        }
+        live.extend(missing.iter().chain(&late).map(String::as_str));
         let (changed, closed) = p.seen(&prefix, identity.as_deref(), &live);
         if changed {
             p.untold.store(true, Ordering::Release);
@@ -248,9 +255,38 @@ mod tests {
         // No connection for the second read. Neither a rejected row nor an absent ID proves closure.
         let mut missing = vec![server.key("%1"), server.key("%2")];
         let mut every = vec![server.key("%1")];
-        let all = check_missing(&server, &mut missing, &mut every).await;
+        let panes = crate::tmux::layout::inventory(&server).await;
+        assert!(panes.is_none());
+        let all = confirmed(&server, &mut missing, panes, &mut every);
         assert_eq!(all.len(), 2);
         assert_eq!(missing, [server.key("%1"), server.key("%2")]);
         assert_eq!(every, missing);
+    }
+
+    #[test]
+    fn ac92_an_omitted_id_a_detach_a_close_and_a_late_addition() {
+        let link = Link::Ssh { ssh: "ssh".into(), args: vec!["devbox.example".into()] };
+        let server = Server::new("devbox", "default", link, Arc::default());
+        let [a, b, c, d] = ["%1", "%2", "%3", "%4"].map(|id| server.key(id));
+        let prefix = server.key("");
+        let mut p = super::super::Projects::default();
+        let id = p.add_new(&a, None, None, "/a".into()).unwrap();
+        p.add_to(&b, &id, None).unwrap();
+        p.add_to(&c, &id, None).unwrap();
+        let mut live = HashSet::new();
+        p.seen(&prefix, Some("same"), &live);
+        let mut missing = p.missing(&prefix, &live);
+        p.add_to(&d, &id, None).unwrap();
+        p.fresh.clear(); // the check took longer than the grace period
+        let late = p.unchecked(&prefix, &live, &checked);
+        assert_eq!(late.as_slice(), std::slice::from_ref(&d));
+        let mut every = vec![];
+        let panes = HashMap::from([(a.clone(), true), (b.clone(), false)]);
+        let all = confirmed(&server, &mut missing, Some(panes), &mut every);
+        live.extend(missing.iter().chain(&late).map(String::as_str));
+        p.seen(&prefix, Some("same"), &live);
+        assert_eq!(p.of(&a).unwrap().members, [a.clone(), d]);
+        assert_eq!(all, HashSet::from([a.clone(), b.clone()]));
+        assert_eq!(every, [a, b]);
     }
 }

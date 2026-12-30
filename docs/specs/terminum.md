@@ -800,7 +800,8 @@ Scenario: AC-92 edge — an incomplete pane list
   When a list omits a window or four rows have unreadable titles
   Then before removing any missing member terminumd checks the pane IDs and session names on that server together, without titles or paths
   And a pane still in a shown session keeps its place through the next complete list, as do missing members when that check fails
-  And a confirmed close or detach still removes the member, even alongside unreadable rows
+  And a session added while the check runs waits for its own list, even after the 5 s grace period
+  And a close or detach confirmed by the second list removes the member, even alongside unreadable rows
   And the log distinguishes rejected rows from missing IDs without their titles or paths
 Scenario: AC-92 edge — sessions that close
   When a project's pane closes
