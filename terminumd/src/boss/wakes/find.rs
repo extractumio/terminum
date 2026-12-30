@@ -45,7 +45,7 @@ pub(in crate::boss) struct Ended {
     pub by_boss: bool,
     pub at_once: bool,
     /// what it left running is or was expected (AC-332): it wakes nobody by itself; and is yet
-    quiet: bool,
+    pub(super) quiet: bool,
     pub expects: bool,
 }
 
@@ -112,13 +112,15 @@ impl Ended {
     }
 }
 
-/// Whether turn `t` ended and a mark names it as the one that left what it holds: the beginning of that question. One that
-/// asked, or failed, waits for somebody all the same.
-const MARKED: &str = "t.how = 'ended' AND EXISTS (SELECT 1 FROM expected e WHERE e.conversation = t.conversation AND e.turn = t.turn";
+/// Whether turn `t` of session `f` ended and a mark of that session in project ?1 names it as the one that left what it holds:
+/// the beginning of that question. One that asked, or failed, waits for somebody all the same.
+const MARKED: &str = "t.how = 'ended' AND EXISTS (SELECT 1 FROM expected e WHERE e.project = ?1 AND e.life = f.life AND e.conversation = t.conversation AND e.turn = t.turn";
 
-/// Whether the turn a wake's `data` names left what is expected, no text of the Boss's having begun it.
-pub(super) fn quiet(tx: &Transaction, data: &Value) -> Result<bool, String> {
-    Ok(data["by_boss"] != true && there(tx, &format!("SELECT EXISTS (SELECT 1 FROM last_turns t WHERE t.conversation = ?1 AND t.turn = ?2 AND {MARKED}))"), (data["conversation"].as_i64(), data["turn"].as_str()))?)
+/// Whether the turn that a wake of `project`'s Boss for its `stay` names in its `data` left what is expected, no text of the
+/// Boss's having begun it.
+pub(super) fn quiet(tx: &Transaction, project: &str, stay: Option<i64>, data: &Value) -> Result<bool, String> {
+    let marked = format!("SELECT EXISTS (SELECT 1 FROM last_turns t JOIN session_stays f ON f.id = ?2 WHERE t.conversation = ?3 AND t.turn = ?4 AND {MARKED}))");
+    Ok(data["by_boss"] != true && there(tx, &marked, (project, stay, data["conversation"].as_i64(), data["turn"].as_str()))?)
 }
 
 /// The last turns of `project`'s open sessions that are over, in the stay each session is in now; none of the seat's own,

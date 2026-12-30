@@ -2,7 +2,7 @@
 //! What a session's agent left running (`terminum-boss.md` AC-332), by one `ps` of its machine: the commands it began in
 //! its turns and what runs under them, told apart from the agent, its MCP servers and its other helpers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,9 +55,9 @@ pub(super) struct Look {
 /// A command an agent left, with what runs under it.
 #[derive(Debug, PartialEq)]
 pub(in crate::boss) struct Left {
-    /// itself first
+    /// itself first; without what a mark holds, and what that runs in
     pub all: Vec<Held>,
-    /// seconds it has run, and seconds of processor it and those under it used
+    /// seconds it has run, and seconds of processor these used
     pub age: u64,
     pub cpu: f64,
 }
@@ -86,9 +86,13 @@ impl Look {
         self.tree.values().flatten().find(|p| p.pid == pid)
     }
 
-    /// Whether `held` still runs, which ran at `then` (unix ms) under its pid: another there now started after that.
-    pub fn runs(&self, held: &Held, then: i64) -> bool {
-        self.of_pid(&held.pid).is_some_and(|p| self.start(p) <= then + LATE)
+    /// Whether `held` still runs: another under its pid now started at another time.
+    pub fn runs(&self, held: &Held) -> bool {
+        self.of_pid(&held.pid).is_some_and(|p| self.is(p, held))
+    }
+
+    fn is(&self, p: &Proc, held: &Held) -> bool {
+        p.pid == held.pid && (self.start(p) - held.start).abs() <= LATE
     }
 
     /// The agent of the pane whose first process is `root`: the nearest program of a known agent's name; else the one that
@@ -103,15 +107,27 @@ impl Look {
         near.iter().find(|p| agent_of(&p.name).is_some()).or_else(|| near.iter().find(|p| keeps(p))).or_else(|| near.iter().find(|p| !is_shell(&p.name))).copied()
     }
 
-    /// What the agent under `root` left of the commands it began in `turns`. A command stands in a process group of its
-    /// own; a helper is in the agent's, or, a Codex's MCP server, started with it.
-    pub fn left(&self, root: &str, turns: &[Turn]) -> Vec<Left> {
+    /// What the agent under `root` left of the commands it began in `turns`, but what `held` holds. A command stands in a
+    /// process group of its own; a helper is in the agent's, or, a Codex's MCP server, started with it.
+    pub fn left(&self, root: &str, turns: &[Turn], held: &[&Held]) -> Vec<Left> {
         let Some(agent) = self.agent(root) else { return Vec::new() };
         let commands = self.tree.get(&agent.pid).into_iter().flatten();
-        commands.filter(|p| !p.name.starts_with(OURS) && p.group != agent.group && p.age + WITH_IT < agent.age && in_a_turn(self.start(p), turns)).map(|p| {
-            let all: Vec<&Proc> = std::iter::once(p).chain(descendants(&self.tree, &p.pid)).collect();
-            Left { all: all.iter().map(|p| self.held(p)).collect(), age: p.age, cpu: all.iter().map(|p| p.cpu).sum() }
+        commands.filter(|p| !p.name.starts_with(OURS) && p.group != agent.group && !with(p, agent) && in_a_turn(self.start(p), turns)).filter_map(|p| {
+            let free = self.free(std::iter::once(p).chain(descendants(&self.tree, &p.pid)).collect(), held);
+            (!free.is_empty()).then(|| Left { all: free.iter().map(|p| self.held(p)).collect(), age: p.age, cpu: free.iter().map(|p| p.cpu).sum() })
         }).collect()
+    }
+
+    /// Those of `all` that `held` leaves: neither one of it, nor what runs under one, nor what one runs in, which ends with it.
+    /// Another job beside it stays.
+    fn free<'t>(&'t self, all: Vec<&'t Proc>, held: &[&Held]) -> Vec<&'t Proc> {
+        let of: Vec<&Proc> = all.iter().filter(|p| held.iter().any(|h| self.is(p, h))).copied().collect();
+        if of.is_empty() {
+            return all;
+        }
+        let under = |p: &Proc| descendants(&self.tree, &p.pid).into_iter().map(|p| p.pid.as_str()).collect::<Vec<_>>();
+        let taken: HashSet<&str> = of.iter().flat_map(|p| under(p).into_iter().chain([p.pid.as_str()])).collect();
+        all.into_iter().filter(|p| !taken.contains(p.pid.as_str()) && !under(p).iter().any(|pid| taken.contains(pid))).collect()
     }
 
     /// The process `pid` a session named for its mark, with what runs under it; or why it can be none: `root` is its pane's
@@ -123,12 +139,18 @@ impl Look {
             return Err(format!("Process {pid} is another user's: name one of your own."));
         }
         let all = descendants(&self.tree, pid);
-        // the agent, a helper that is terminum's, or one that holds them
-        if pid == root || p.name.starts_with(OURS) || self.agent(root).is_some_and(|agent| agent.pid == pid || all.iter().any(|under| under.pid == agent.pid)) {
-            return Err(format!("Process {pid} is the agent itself, or terminum's: name what you left running."));
+        // the agent, one that holds it, or a helper: one of its own group may be a command of an agent that gives those none
+        let helps = |agent: &Proc| with(p, agent) && self.tree.get(&agent.pid).is_some_and(|kids| kids.iter().any(|kid| kid.pid == pid));
+        if pid == root || p.name.starts_with(OURS) || self.agent(root).is_some_and(|agent| agent.pid == pid || helps(agent) || all.iter().any(|under| under.pid == agent.pid)) {
+            return Err(format!("Process {pid} is the agent itself, or one of its helpers: name what you left running."));
         }
         Ok(std::iter::once(p).chain(all).map(|p| self.held(p)).collect())
     }
+}
+
+/// Whether `p` started with `agent`, as its helpers do.
+fn with(p: &Proc, agent: &Proc) -> bool {
+    p.age + WITH_IT >= agent.age
 }
 
 /// Whether what started at `start` did so in one of `turns`: the last that had begun was not over.

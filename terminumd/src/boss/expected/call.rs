@@ -43,15 +43,24 @@ impl By {
     }
 }
 
-/// expect of `by`, on the session in pane `key`, called `title`; none: the call names a mark alone. `project`: the Boss's.
-/// `row`: its row of the journal, ended with the call (AC-321).
-pub(crate) async fn expect(app: &Shared, by: By, project: Option<String>, session: Option<(String, String)>, args: &Value, row: Option<i64>) -> Result<String, String> {
+/// The session a call is on.
+pub(crate) struct Of {
+    /// its pane
+    pub key: String,
+    pub title: String,
+    /// its number, where the caller knows it: the pane may have another's meanwhile
+    pub life: Option<i64>,
+}
+
+/// expect of `by`, on `session`; none: the call names a mark alone. `project`: the Boss's. `row`: its row of the journal,
+/// ended with the call (AC-321).
+pub(crate) async fn expect(app: &Shared, by: By, project: Option<String>, session: Option<Of>, args: &Value, row: Option<i64>) -> Result<String, String> {
     let now = ops::now();
     if let Some(id) = number(args, "mark", 1..=i64::MAX)? {
         let change = Change::of(args, now)?;
         lives::caught_up(app).await?;                              // the turn a session moves its mark in
         return store(app, move |tx| {
-            let life = session.as_ref().map(|(key, _)| place(tx, key)).transpose()?.flatten();
+            let life = session.as_ref().map(|of| place(tx, &of.key)).transpose()?.flatten();
             changed(tx, (by, project.as_deref(), life), id, &change, row, now)
         }).await;
     }
@@ -65,23 +74,30 @@ pub(crate) async fn expect(app: &Shared, by: By, project: Option<String>, sessio
         most => return Err(format!("what is {most} characters, at most {WHAT}: say in a line what runs on.")),
     }
     let until = until(args, now)?;
-    let (key, title) = session.ok_or("session is required: the session whose process it is, as list_sessions names it.")?;
+    let of = session.ok_or("session is required: the session whose process it is, as list_sessions names it.")?;
     let pids: Option<Vec<String>> = args["pids"].as_array().map(|all| all.iter().map(|pid| pid.as_str().map_or_else(|| pid.to_string(), str::to_string)).collect());
     lives::caught_up(app).await?;
-    let (look, pane) = match app.tmux.resolve(&key) {
+    let (of, was) = store(app, move |tx| stands(tx, &of, project.as_deref(), by).map(|was| (of, was))).await?;
+    let (look, pane) = match app.tmux.resolve(&of.key) {
+        // a host's own call has its link's few seconds, whatever its `ps` takes
+        Some((server, pane)) if by == By::Session && !server.is_local() => (tokio::time::timeout(crate::links::REQUEST_MOST / 2, watch::seen(app, &server, now_ms())).await.unwrap_or(None), pane),
         Some((server, pane)) => (watch::seen(app, &server, now_ms()).await, pane),
         None => (None, String::new()),
     };
     store(app, move |tx| {
-        let (life, there) = place(tx, &key)?.filter(|(_, there)| project.as_ref().is_none_or(|p| p == there)).ok_or(NO_PROJECT)?;
+        // what was seen is that session's, at that turn
+        if stands(tx, &of, Some(&was.1), by).ok().as_ref() != Some(&was) {
+            return Err(MOVED.into());
+        }
+        let (life, there, turn) = was;
         let root = look.as_ref().and_then(|look| Some((look.as_ref(), look.roots.get(&pane)?.as_str())));
         let held = match root {
             Some((look, root)) => chosen(tx, look, root, (&there, life), by, pids.as_deref())?,
             None => Vec::new(),
         };
-        let (conversation, turn) = quiets(tx, life, by)?.unzip();
+        let (conversation, turn) = turn.unzip();
         tx.execute("INSERT INTO expected (project, life, title, what, until, by, procs, made_at, conversation, turn) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            (&there, life, journal::line(&title, WHAT), &what, until, by.word(), json!(held).to_string(), now_ms(), conversation, turn)).map_err(sql)?;
+            (&there, life, journal::line(&of.title, WHAT), &what, until, by.word(), json!(held).to_string(), now_ms(), conversation, turn)).map_err(sql)?;
         let id = tx.last_insert_rowid();
         let kept = match named(&held) {
             Some(runs) => format!("Kept as mark {id} until {}: it holds {runs}.", stamp(until)),
@@ -99,6 +115,18 @@ fn until(args: &Value, now: i64) -> Result<i64, String> {
     if until - now > AHEAD { Err(format!("until is at most 30 days ahead, {}: move the mark when that comes.", stamp(now + AHEAD))) } else { Ok(until) }
 }
 
+const MOVED: &str = "Not kept: the session closed, moved or went on to another turn meanwhile. Call expect again.";
+
+/// A turn: its conversation's number, and its own name.
+type Turn = (i64, String);
+
+/// The session `of` a call in `project` (none: the one it is in), its project, and the turn a mark of `by` quiets there now.
+fn stands(tx: &Transaction, of: &Of, project: Option<&str>, by: By) -> Result<(i64, String, Option<Turn>), String> {
+    let (life, there) = place(tx, &of.key)?.filter(|(life, there)| project.is_none_or(|p| p == there) && of.life.is_none_or(|l| l == *life)).ok_or(NO_PROJECT)?;
+    let turn = quiets(tx, life, by)?;
+    Ok((life, there, turn))
+}
+
 /// The session in pane `key`, and the project it is in.
 fn place(tx: &Transaction, key: &str) -> Result<Option<(i64, String)>, String> {
     tx.query_row("SELECT l.id, s.project FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE l.pane_key = ?1 AND l.gone = 0 AND s.ended_at IS NULL AND s.project IS NOT NULL", [key],
@@ -109,19 +137,19 @@ fn place(tx: &Transaction, key: &str) -> Result<Option<(i64, String)>, String> {
 /// mark of it holds.
 pub(super) fn chosen(tx: &Transaction, look: &Look, root: &str, (project, life): (&str, i64), by: By, pids: Option<&[String]>) -> Result<Vec<Held>, String> {
     let marks = of_session(tx, project, life)?;
-    let holder = |p: &Held| marks.iter().find(|m| m.holds(look, p));
-    let left = look.left(root, &turns(tx, project, life)?);
+    let holder = |p: &Held| marks.iter().find(|m| m.held.iter().any(|h| h.pid == p.pid && look.runs(h)));
+    let left = look.left(root, &turns(tx, project, life)?, &marks.iter().flat_map(|m| &m.held).collect::<Vec<_>>());
     let Some(pids) = pids else {
-        return Ok(left.into_iter().filter(|l| l.all.iter().all(|p| holder(p).is_none())).flat_map(|l| l.all).collect());
+        return Ok(left.into_iter().flat_map(|l| l.all).collect());
     };
     let mut held: Vec<Held> = Vec::new();
     for pid in pids {
-        if by == By::Boss && !left.iter().any(|l| l.all.iter().any(|p| p.pid == *pid)) {
-            return Err(format!("Process {pid} is none that the session's agent left running: get_session names those."));
-        }
         let named = look.named_by(root, pid)?;
         if let Some(mark) = holder(&named[0]) {
             return Err(format!("Process {pid} is held by mark {}: move that one, or remove it first.", mark.id));
+        }
+        if by == By::Boss && !left.iter().any(|l| l.all.iter().any(|p| p.pid == *pid)) {
+            return Err(format!("Process {pid} is none that the session's agent left running: get_session names those."));
         }
         held.extend(named.into_iter().filter(|p| holder(p).is_none()));
     }
@@ -130,10 +158,11 @@ pub(super) fn chosen(tx: &Transaction, look: &Look, root: &str, (project, life):
     Ok(held)
 }
 
-/// The turn a mark of session `life` quiets: the one its own agent makes it in; the Boss marks what the last one left.
-fn quiets(tx: &Transaction, life: i64, by: By) -> Result<Option<(i64, String)>, String> {
-    tx.query_row("SELECT t.conversation, t.turn FROM last_turns t WHERE t.conversation = (SELECT conversation FROM conversation_runs WHERE life = ?1 ORDER BY id DESC LIMIT 1)
-        AND (t.how IS NULL) = ?2", (life, by == By::Session), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)
+/// The turn a mark of session `life` quiets: the one its own agent makes it in; the Boss marks what the last one left. None of
+/// a conversation that went on in another session.
+fn quiets(tx: &Transaction, life: i64, by: By) -> Result<Option<Turn>, String> {
+    tx.query_row("SELECT t.conversation, t.turn FROM last_turns t JOIN conversation_runs r ON r.conversation = t.conversation WHERE r.id = (SELECT max(id) FROM conversation_runs WHERE life = ?1)
+        AND NOT EXISTS (SELECT 1 FROM conversation_runs o WHERE o.conversation = r.conversation AND o.id > r.id) AND (t.how IS NULL) = ?2", (life, by == By::Session), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)
 }
 
 /// What a call does to a mark that stands.

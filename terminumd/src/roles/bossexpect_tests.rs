@@ -29,7 +29,7 @@ async fn ac332_the_boss_marks_a_session_in_any_turn_and_get_session_says_it() {
     let row = rows(&b).remove(0);
     assert_eq!((row.0.as_str(), row.2.as_str(), row.3.as_str(), row.4), ("expect", "done", kept, false));
     let known = b.call("get_session", json!({"session": SEVEN})).await.unwrap();
-    assert!(!known.contains("It expects") || known.contains(&format!("It expects a process, mark 1, “training run 14”, until {until}, made by you: by its time alone.")), "{known}");
+    assert!(known.contains(&format!("It expects a process, mark 1, “training run 14”, until {until}, made by you: by its time alone.")), "{known}");
     let moved = on(&b.app, Word::Own, false, "expect", json!({"mark": "1", "remove": "yes"}), WHY).await.unwrap();
     assert_eq!((moved.as_str(), rows(&b)[1].3.as_str()), ("Mark 1 removed.", "Mark 1 removed."));
 }

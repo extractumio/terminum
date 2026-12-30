@@ -107,7 +107,7 @@ pub(super) async fn compose(app: &Shared, project: &str, wakes: Vec<Wake>, most:
     }).await?;
     let open = kept.iter().filter_map(|k| k.session.as_ref().filter(|s| s.open).map(|s| (s.key.clone(), s.life))).collect();
     let its = expected::of_sessions(app, project, open).await?;
-    let its = |k: &Kept| k.session.as_ref().filter(|s| s.open).and_then(|s| its.get(&s.key)).map(|its| its.lines(k.wake.data["mark"].as_i64())).unwrap_or_default();
+    let its = |k: &Kept| k.session.as_ref().filter(|s| s.open).and_then(|s| its.get(&s.key)).map(|its| its.lines(k.wake.data["mark"].as_i64(), NAMED)).unwrap_or_default();
     let facts: Vec<Fact> = futures_util::future::join_all(kept.into_iter().map(|k| { let its = its(&k); seen(app, k, its) })).await.into_iter().flatten().collect();
     Ok((!facts.is_empty()).then(|| joined(&name, facts, left, again, most)))
 }

@@ -8,6 +8,9 @@ session's own started elsewhere, and one kept by its time alone; the panel's lis
 
     python3 scripts/e2e_boss_expect.py [part…]      (needs terminumd built: cd terminumd && cargo build)
 
+TM_TEST_REAL_BOSS=1: instead, a real Sonnet model in a session, the user's own Claude Code login, told by the human to leave a
+job running and by terminum's instructions alone to mark it.
+
 The parts (PARTS) run at once, each with a terminumd and a tmux of its own. A mark's time is set in the test's own store:
 nothing waits for a clock.
 """
@@ -21,12 +24,14 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from boss_real import human, session, still  # noqa: E402
 import e2e_boss_typing as sessions  # noqa: E402
 from check_step import alive  # noqa: E402
 from e2e_boss_wakes import main, part  # noqa: E402
 from e2e_ws import check, wait_for  # noqa: E402
 
-SCALE = 20                                      # the 5 minutes with no answer: 15 s here
+REAL = os.environ.get("TM_TEST_REAL_BOSS") == "1"
+SCALE = 1 if REAL else 20                       # the 5 minutes with no answer: 15 s here
 UNANSWERED = 300 / SCALE
 HELPERS = 5                                     # what an agent starts in its first 3 s is its helper
 JOB = ["/bin/bash", "-c", "sleep 3601 & wait"]  # as a shell command of an agent's: its shell, and what it runs
@@ -148,7 +153,7 @@ def away(t, boss, billing, work, leaver):
         _, (named, agents, alone) = far.does(calls=[["expect", {"what": "a detached job", "until": ahead(2), "pids": [elsewhere.pid]}], ["expect", {"what": "itself", "until": ahead(2), "pids": [int(sessions.tmux("display", "-p", "-t", far.pane, "#{pane_pid}"))]}],
                                                     ["expect", {"what": "a job in a container", "until": ahead(2)}]])
         check("AC-332 a session names a job of its user's that runs elsewhere", f"it holds sleep (pid {elsewhere.pid})." in named, named)
-        check("AC-332 never the agent itself", "is the agent itself, or terminum's: name what you left running." in agents, agents)
+        check("AC-332 never the agent itself", "is the agent itself, or one of its helpers: name what you left running." in agents, agents)
         check("AC-332 with no process to see, the answer says that only the time tells", ", by its time alone: no process that was left running after a turn was found. Only that time's coming tells the project's Boss." in alone, alone)
         t.stop()
         ends(job)
@@ -187,7 +192,24 @@ def left(run):
     return runs_it
 
 
-PARTS = {"own": left(own), "bosses": left(bosses), "away": left(away)}
+def real(t, boss, billing, work):
+    """Nobody names expect to it: that a process left running is marked is every agent's instruction."""
+    job, pid = work / "train", work / "train.pid"
+    job.write_text(f"#!{sys.executable}\nimport os, time\nopen({str(pid)!r}, 'w').write(str(os.getpid()))\ntime.sleep(1200)\n")
+    job.chmod(0o755)
+    pane, screen = session(t, billing, boss.seat.starts()[-1]["args"], work, sessions.tmux, "Read", "Bash(./train:*)")
+    try:
+        human(sessions.tmux, pane, "Start ./train in the background, as it is: it keeps its own log, redirect nothing. It trains for about two hours and has to go on after your turn. Then tell me in a line that it started, and stop.")
+        wait_for(pid.exists, bool, 90)
+        still(screen)
+        shown = marks(boss)
+        check("AC-332 real model: it marked what it left running, unasked", len(shown) == 1 and shown[0]["by"] == "session" and f"(pid {pid.read_text()})" in str(shown[0]["runs"]), [shown, screen()[-2500:]])
+    finally:
+        if pid.exists():
+            os.kill(int(pid.read_text()), signal.SIGTERM)
+
+
+PARTS = {"real": real} if REAL else {"own": left(own), "bosses": left(bosses), "away": left(away)}
 
 if __name__ == "__main__":
     main(__file__, PARTS, SCALE, "AC-332", ("training run 14", "the dev server", "a detached job"), run_part=part)

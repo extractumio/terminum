@@ -11,19 +11,23 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 use super::left::{Held, Left, Look, Turn};
-use super::{get, named, standing, turns, Mark};
+use super::{get, named, of_session, standing, turns, Mark};
 use crate::app::Shared;
 use crate::boss::looks::span;
 use crate::boss::wakes::{self, Kind};
+use crate::cli::commands::plural;
 use crate::dispatcher::{procs, scale, BEAT};
 use crate::inputs::now_ms;
 use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops::{self, sql};
 use crate::tmux::Server;
 
-/// The last reading of each tmux server's machine: when it was asked for (unix ms), and what it answered.
+/// A reading of a machine: when it was asked for (unix ms), and what it answered.
+type Reading = (i64, Option<Arc<Look>>);
+
+/// The last one of each tmux server's.
 #[derive(Default)]
-pub(in crate::boss) struct Machines(Mutex<HashMap<String, (i64, Option<Arc<Look>>)>>);
+pub(in crate::boss) struct Machines(Mutex<HashMap<String, Reading>>);
 
 /// `server`'s machine as it was at `since` (unix ms) or later, read anew where no reading is that late; none: it did not
 /// answer.
@@ -33,12 +37,21 @@ pub(super) async fn seen(app: &Shared, server: &Server, since: i64) -> Option<Ar
         return look.clone();
     }
     let at = now_ms();
-    let (tree, roots) = tokio::join!(procs::read(app, server), server.run("list-panes -a -F '#{pane_id} #{pane_pid}'".to_string()));
+    let (tree, roots) = tokio::join!(procs::read_whole(app, server), server.run("list-panes -a -F '#{pane_id} #{pane_pid}'".to_string()));
     let roots = roots.unwrap_or_default().iter().filter_map(|line| line.trim().split_once(' ')).map(|(pane, pid)| (pane.to_string(), pid.to_string())).collect();
-    // one that lists no process at all read none
-    let look = tree.filter(|tree| !tree.is_empty()).map(|tree| Arc::new(Look::new(tree, at, roots)));
-    app.boss.machines.0.lock().insert(of, (at, look.clone()));
+    let look = tree.map(|tree| Arc::new(Look::new(tree, at, roots)));
+    app.boss.machines.keep(of, at, look.clone());
     look
+}
+
+impl Machines {
+    /// Keeps what `of` answered to the reading of `at`, unless one asked for later was answered first.
+    fn keep(&self, of: String, at: i64, look: Option<Arc<Look>>) {
+        let mut all = self.0.lock();
+        if all.get(&of).is_none_or(|(kept, _)| *kept <= at) {
+            all.insert(of, (at, look));
+        }
+    }
 }
 
 /// Reads the machines of `panes`, each with the time its reading must not be older than, all at once and each once, for
@@ -65,11 +78,17 @@ enum Seen {
     Over(i64),
     /// its time came: what still runs, by name; or why nobody can say
     Past(Result<String, &'static str>),
+    /// kept by its time alone, which came, in a session that closed: nothing more can become of it
+    Done,
 }
 
 /// What became of `mark` at `now` (unix seconds), as its machine's last reading says.
 fn judged(mark: &Mark, look: Option<&Look>, now: i64) -> Option<Seen> {
-    let runs = look.map(|look| (look.at, mark.held.iter().filter(|h| look.runs(h, mark.made)).cloned().collect::<Vec<Held>>()));
+    if mark.past && mark.held.is_empty() && !mark.open {
+        return Some(Seen::Done);
+    }
+    // a reading asked for before the mark was made may not know its processes
+    let runs = look.filter(|look| look.at >= mark.made).map(|look| (look.at, mark.held.iter().filter(|h| look.runs(h)).cloned().collect::<Vec<Held>>()));
     if let Some((at, left)) = &runs && left.is_empty() && !mark.held.is_empty() {
         return Some(Seen::Over(*at));
     }
@@ -123,6 +142,7 @@ fn became(tx: &Transaction, mark: &Mark, seen: &Seen, now: i64) -> Result<(), St
             match runs { Ok(runs) => data["runs"] = json!(runs), Err(why) => data["unknown"] = json!(why) }
             (Kind::Past, format!("{}:{}", mark.id, mark.until), mark.until)
         }
+        Seen::Done => return tx.execute("UPDATE expected SET over_at = ?2 WHERE id = ?1", (mark.id, now * 1000)).map(drop).map_err(sql),
     };
     wakes::expected(tx, &mark.project, (mark.life, &mark.title), kind, of, data, at)
 }
@@ -151,19 +171,28 @@ pub(crate) async fn of_sessions(app: &Shared, project: &str, of: Vec<(String, i6
     Ok(all)
 }
 
+/// Those of `project`'s session `life`, which closed: its marks alone.
+pub(crate) async fn of_closed(app: &Shared, project: &str, life: i64) -> Result<Its, String> {
+    let project = project.to_string();
+    Ok(Its { marks: snapshot(app, move |tx| of_session(tx, &project, life)).await?, left: Vec::new() })
+}
+
 /// What the agent in pane `key` left of its `turns` that none of `marks` holds; none: its processes could not be read.
 async fn left_in(app: &Shared, key: &str, turns: &[Turn], marks: &[Mark]) -> Option<Vec<Left>> {
     let (server, pane) = app.tmux.resolve(key)?;
     let look = seen(app, &server, lately()).await?;
-    let mut left = look.left(look.roots.get(&pane)?, turns);
-    left.retain(|l| !l.all.iter().any(|p| marks.iter().any(|m| m.holds(&look, p))));
-    Some(left)
+    Some(look.left(look.roots.get(&pane)?, turns, &marks.iter().flat_map(|m| &m.held).collect::<Vec<_>>()))
 }
 
 impl Its {
-    /// Its lines for the Boss: what is expected, but mark `told`, and what runs with no mark.
-    pub fn lines(&self, told: Option<i64>) -> Vec<String> {
-        let mut lines: Vec<String> = self.marks.iter().filter(|m| told != Some(m.id)).map(|m| format!("It expects a process, {}.", m.line())).collect();
+    /// Its lines for the Boss: what is expected, but mark `told`, the `most` that are over first, and what runs with no mark.
+    pub fn lines(&self, told: Option<i64>, most: usize) -> Vec<String> {
+        let mut marks: Vec<&Mark> = self.marks.iter().filter(|m| told != Some(m.id)).collect();
+        marks.sort_by_key(|m| m.until);
+        let mut lines: Vec<String> = marks.iter().take(most).map(|m| format!("It expects a process, {}.", m.line())).collect();
+        if marks.len() > most {
+            lines.push(format!("It has {}: get_session names them all.", plural((marks.len() - most) as u64, "more mark")));
+        }
         if !self.left.is_empty() {
             let each = self.left.iter().map(|l| format!("{} (pid {}) for {}, {:.0} s of processor time used", l.job().name, l.job().pid, span(l.age as i64), l.cpu)).collect();
             lines.push(format!("Its agent left running, with no mark: {}. Where that is to run on, call expect {{session, what, until}}.", wakes::named(each)));

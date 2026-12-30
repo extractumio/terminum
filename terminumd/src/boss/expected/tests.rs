@@ -17,12 +17,12 @@ fn ahead(minutes: i64) -> String {
     stamp(ops::now() + minutes * 60)
 }
 
-fn seven() -> Option<(String, String)> {
-    Some((SEVEN.into(), "importer".into()))
+fn of(key: &str) -> Option<Of> {
+    Some(Of { key: key.into(), title: "importer".into(), life: None })
 }
 
 async fn session(app: &crate::app::Shared, args: Value) -> Result<String, String> {
-    expect(app, By::Session, None, seven(), &args, None).await
+    expect(app, By::Session, None, of(SEVEN), &args, None).await
 }
 
 fn marks(app: &crate::app::Shared) -> Vec<Mark> {
@@ -69,7 +69,7 @@ async fn ac332_what_a_call_must_say() {
     assert!(far.starts_with("until is at most 30 days ahead, "), "{far}");
     assert!(session(&app, json!({"what": "a run", "until": "yesterday"})).await.unwrap_err().starts_with("until "));
     assert!(session(&app, json!({"what": "a run", "until": ahead(30 * 24 * 60 - 5)})).await.is_ok());
-    let nobody = expect(&app, By::Session, None, Some(("tmux:local:t:%99".into(), "x".into())), &json!({"what": "a run", "until": ahead(60)}), None).await;
+    let nobody = expect(&app, By::Session, None, of("tmux:local:t:%99"), &json!({"what": "a run", "until": ahead(60)}), None).await;
     assert_eq!(nobody.unwrap_err(), "Not kept: this session is in no project of terminum's, so nobody would read it. Go on without it.");
 }
 
@@ -81,15 +81,18 @@ async fn ac332_one_changes_another_s_mark_only_as_its_boss() {
     app.tasks.with(|tx| members(tx, &[SEAT, SEVEN, theirs], &[payroll], NOW - 6000)).unwrap();
     session(&app, json!({"what": "a run", "until": ahead(60)})).await.unwrap();
     let id = marks(&app)[0].id;
-    let by = async |by, project: Option<&str>, key: Option<&str>| expect(&app, by, project.map(str::to_string), key.map(|k| (k.to_string(), "t".to_string())), &json!({"mark": id.to_string(), "until": ahead(90)}), None).await;
+    let by = async |by, project: Option<&str>, key: Option<&str>| expect(&app, by, project.map(str::to_string), key.and_then(of), &json!({"mark": id.to_string(), "until": ahead(90)}), None).await;
     for key in [theirs, payroll] {
         assert_eq!(by(By::Session, None, Some(key)).await.unwrap_err(), format!("No mark {id} stands in this session."));
     }
     assert_eq!(by(By::Boss, Some("p"), None).await.unwrap_err(), format!("No mark {id} stands there."));
     assert!(by(By::Boss, Some("b"), None).await.is_ok(), "a session's own mark is its Boss's to move");
     // the Boss's marks are of its project's sessions
-    let boss = async |key: &str| expect(&app, By::Boss, Some("b".into()), Some((key.to_string(), "t".to_string())), &json!({"what": "a run", "until": ahead(60)}), None).await;
+    let boss = async |key: &str| expect(&app, By::Boss, Some("b".into()), of(key), &json!({"what": "a run", "until": ahead(60)}), None).await;
     assert!(boss(payroll).await.is_err());
+    // named by the Boss, the pane is another session's by now
+    let another = Of { life: Some(id + 1000), ..of(theirs).unwrap() };
+    assert!(expect(&app, By::Boss, Some("b".into()), Some(another), &json!({"what": "a run", "until": ahead(60)}), None).await.is_err());
     let said = boss(theirs).await.unwrap();
     assert!(said.contains(" Only that time's coming tells you. "), "{said}");
     assert_eq!(app.tasks.with(|tx| list(tx, "b")).unwrap().iter().map(|m| m["by"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["session", "boss"]);
@@ -106,7 +109,7 @@ async fn ac332_a_mark_quiets_the_turn_it_was_made_in_and_the_boss_s_the_last_tha
     session(&app, json!({"what": "a run", "until": ahead(60)})).await.unwrap();
     let id = marks(&app)[0].id;
     assert_eq!(quieted(&app, id).as_deref(), Some("p1"));
-    let boss = async |args: Value| expect(&app, By::Boss, Some("b".into()), seven(), &args, None).await.unwrap();
+    let boss = async |args: Value| expect(&app, By::Boss, Some("b".into()), of(SEVEN), &args, None).await.unwrap();
     boss(json!({"what": "early", "until": ahead(60)})).await;
     assert_eq!(quieted(&app, marks(&app)[1].id), None, "its turn runs yet");
     app.tasks.with(|tx| {
@@ -121,6 +124,15 @@ async fn ac332_a_mark_quiets_the_turn_it_was_made_in_and_the_boss_s_the_last_tha
     app.tasks.with(|tx| ends(tx, "one", "p2", "ended", NOW - 4000)).unwrap();
     boss(json!({"what": "late", "until": ahead(60)})).await;
     assert_eq!(quieted(&app, marks(&app)[2].id).as_deref(), Some("p2"));
+    // the conversation went on in a session of another project: its last turn there is none of %7's
+    let there = "tmux:local:t:%5";
+    app.tasks.with(|tx| {
+        members(tx, &[SEAT, SEVEN], &[there], NOW - 3900)?;
+        prompts(tx, there, "one", "p3", NOW - 3800)?;
+        ends(tx, "one", "p3", "ended", NOW - 3700)
+    }).unwrap();
+    boss(json!({"what": "after it left", "until": ahead(60)})).await;
+    assert_eq!(quieted(&app, marks(&app)[3].id), None);
 }
 
 #[tokio::test]
@@ -169,6 +181,7 @@ async fn ac332_a_mark_holds_what_no_other_holds_or_what_is_named() {
         assert_eq!(named(&held).as_deref(), Some("python3 (pid 31)"), "the program, not its shell");
         tx.execute("INSERT INTO expected (project, life, title, what, until, by, procs, made_at) VALUES ('b', ?1, 't', 'w', 0, 'session', ?2, ?3)", (life, json!(held).to_string(), now_ms())).map_err(sql)?;
         assert_eq!(pids(mark(tx, By::Session, None))?, ["40"], "the rest is the next mark's");
+        assert!(mark(tx, By::Boss, Some(name(&["31"]))).unwrap_err().contains(" is held by mark "));
         assert_eq!(mark(tx, By::Session, Some(name(&["31"]))).unwrap_err(), format!("Process 31 is held by mark {}: move that one, or remove it first.", tx.last_insert_rowid()));
         // one detached is named, by the session alone: the Boss marks what the agent left
         assert_eq!(pids(mark(tx, By::Session, Some(name(&["70", "40", "70"]))))?, ["40", "70"]);

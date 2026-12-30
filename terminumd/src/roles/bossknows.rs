@@ -9,7 +9,7 @@ use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::agentapi::plan_lines;
 use crate::app::Shared;
-use crate::boss::expected::{self, By};
+use crate::boss::expected::{self, By, Of};
 use crate::boss::{journal, lives, reports};
 use crate::cli::commands::plural;
 use crate::plans::{Details, Row};
@@ -26,16 +26,20 @@ const CARD_WORDS: usize = 100;
 /// get_session: where a session stands, from what terminumd keeps, one look at its transcript's end, and its screen.
 pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (asked, known) = known(app, actor, args).await?;
-    let key = &asked.session.key;
+    let (key, life) = (&asked.session.key, asked.session.life);
+    let its = if asked.session.open {
+        expected::of_sessions(app, &actor.project, vec![(key.clone(), life)]).await?.remove(key).unwrap_or_default()
+    } else {
+        expected::of_closed(app, &actor.project, life).await?
+    };
+    let its: String = its.lines(None, usize::MAX).into_iter().map(|line| format!("{line}\n")).collect();
     let Some((server, pane)) = app.tmux.resolve(key).filter(|_| asked.session.open) else {
         let end = if asked.session.open { "Its tmux server is not watched now.".to_string() } else { format!("Closed {}.", when(asked.session.ended_at)) };
         still(app, actor, args, asked).await?;
-        return Ok(format!("{DATA}\n{end}\n\n{known}"));
+        return Ok(format!("{DATA}\n{end}\n{its}\n{known}"));
     };
-    let (project, life) = (actor.project.clone(), asked.session.life);
+    let project = actor.project.clone();
     let came = store(app, move |tx| lives::came_at(tx, &project, life)).await?;
-    let its = expected::of_sessions(app, &actor.project, vec![(key.clone(), asked.session.life)]).await?.remove(key).unwrap_or_default();
-    let its: String = its.lines(None).into_iter().map(|line| format!("{line}\n")).collect();
     let state = state(app.hooks.working(key), app.hooks.ended_as(key), came.is_some());
     let shown = match came {
         Some(came) => since(app, key, came),
@@ -106,7 +110,7 @@ pub(super) async fn expect(app: &Shared, actor: &Actor, args: &Value, row: Optio
         if !asked.session.open {
             return Err(format!("Not kept: {} is closed.", asked.name));
         }
-        Some((asked.session.key.clone(), crate::page::sent::title_of(app, &asked.session.key)))
+        Some(Of { title: crate::page::sent::title_of(app, &asked.session.key), life: Some(asked.session.life), key: asked.session.key })
     } else {
         None
     };

@@ -2,7 +2,7 @@
 //! When a mark's processes are over and when its time came (terminum-boss.md AC-332), by a clock of the test's own.
 
 use super::*;
-use crate::boss::expected::{self, expect, By};
+use crate::boss::expected::{self, expect, By, Of};
 use crate::boss::wakes::tests::{billing, ends, waiting_kinds, SEVEN};
 use crate::tasks::cron::stamp;
 use crate::dispatcher::procs::parse;
@@ -12,7 +12,7 @@ const UNTIL: i64 = 1_800_000_000;
 const MADE: i64 = (UNTIL - 3600) * 1000;
 
 fn mark(held: &[(&str, i64)]) -> Mark {
-    Mark { id: 3, project: "b".into(), life: 1, key: "tmux:local:t:%7".into(), title: "importer".into(), what: "training run 14".into(), until: UNTIL, by: By::Session, made: MADE, past: false, over: None,
+    Mark { id: 3, project: "b".into(), life: 1, key: "tmux:local:t:%7".into(), title: "importer".into(), what: "training run 14".into(), until: UNTIL, by: By::Session, made: MADE, past: false, over: None, open: true,
         held: held.iter().map(|(pid, before)| Held { pid: (*pid).into(), start: MADE - before * 1000, name: "python3".into() }).collect() }
 }
 
@@ -30,6 +30,8 @@ fn ac332_a_mark_is_over_once_none_of_its_processes_is_left() {
     assert_eq!(judged(&mark, Some(&look(at(600), &[(32, 3030)])), at(590)), None, "the last of them counts");
     assert_eq!(judged(&mark, Some(&look(at(600), &[(77, 9000)])), at(590)), Some(Seen::Over(at(600) * 1000)));
     assert_eq!(judged(&mark, None, at(590)), None, "a machine that does not answer has ended none");
+    // nor has one asked before the mark was made, which may not know its processes
+    assert_eq!(judged(&mark, Some(&look(MADE / 1000 - 1, &[(77, 9000)])), at(590)), None);
     // the pid is another process's: that one started after the mark was made
     assert_eq!(judged(&mark, Some(&look(at(600), &[(31, 100), (32, 2900)])), at(590)), Some(Seen::Over(at(600) * 1000)));
 }
@@ -51,16 +53,43 @@ fn ac332_its_time_comes_once_and_says_what_still_runs() {
 
 #[test]
 fn ac332_one_kept_by_its_time_alone_has_only_its_time() {
-    let mark = mark(&[]);
+    let mut mark = mark(&[]);
     assert_eq!(judged(&mark, Some(&look(UNTIL - 600, &[])), UNTIL - 590), None, "it holds none that could have ended");
     assert_eq!(judged(&mark, None, UNTIL), Some(Seen::Past(Err("it was kept by its time alone"))));
+    mark.open = false;
+    assert_eq!(judged(&mark, None, UNTIL), Some(Seen::Past(Err("it was kept by its time alone"))), "its session closed or not");
+    mark.past = true;
+    assert_eq!(judged(&mark, None, UNTIL + 5), Some(Seen::Done));
+    mark.open = true;
+    assert_eq!(judged(&mark, None, UNTIL + 5), None, "an open session's may be moved");
+}
+
+#[test]
+fn ac332_an_older_reading_takes_no_newer_one_s_place() {
+    let machines = Machines::default();
+    let kept = || machines.0.lock()["m"].clone();
+    machines.keep("m".into(), 20, Some(Arc::new(look(20, &[(31, 5)]))));
+    machines.keep("m".into(), 10, None);
+    assert!(kept().0 == 20 && kept().1.is_some(), "asked for first, answered last");
+    machines.keep("m".into(), 30, None);
+    assert!(kept().0 == 30 && kept().1.is_none());
+}
+
+/// However many a session has, a wake names the soonest; get_session them all.
+#[test]
+fn ac332_a_wake_names_a_few_of_many_marks() {
+    let its = Its { marks: (0..40).map(|n| Mark { id: n, until: UNTIL - n, what: "w".repeat(200), ..mark(&[]) }).collect(), left: Vec::new() };
+    let few = its.lines(Some(39), 5);
+    assert_eq!((few.len(), few[5].as_str()), (6, "It has 34 more marks: get_session names them all."));
+    assert!(few[0].starts_with("It expects a process, mark 38, ") && few.concat().chars().count() < 2_000, "{few:?}");
+    assert_eq!(its.lines(None, usize::MAX).len(), 40);
 }
 
 #[tokio::test]
 async fn ac332_what_became_of_a_mark_is_kept_with_its_wake() {
     let app = billing("expect-became");
     let args = json!({"what": "training run 14", "until": stamp(ops::now() + 3600)});
-    expect(&app, By::Session, None, Some((SEVEN.into(), "importer".into())), &args, None).await.unwrap();
+    expect(&app, By::Session, None, Some(Of { key: SEVEN.into(), title: "importer".into(), life: None }), &args, None).await.unwrap();
     app.tasks.with(|tx| {
         tx.execute("UPDATE boss_seats SET wakes_from = 0", []).map_err(sql)?;
         let was = standing(tx, "b")?.remove(0);
@@ -74,6 +103,10 @@ async fn ac332_what_became_of_a_mark_is_kept_with_its_wake() {
         assert_eq!(expected::list(tx, "b")?[0]["past"], true, "and the mark stays until it is moved or removed");
         for _ in 0..2 { became(tx, &mark, &Seen::Over(mark.until * 1000 + 5000), mark.until + 5)?; }
         assert_eq!((standing(tx, "b")?.len(), waiting_kinds(tx, mark.until)?), (0, vec!["past".to_string(), "over".to_string()]), "once more as it ends");
+        // one whose session closed goes from the list with its time, and what that woke still waits for the Boss
+        tx.execute("UPDATE expected SET over_at = NULL", []).map_err(sql)?;
+        became(tx, &mark, &Seen::Done, mark.until + 5)?;
+        assert_eq!((standing(tx, "b")?.len(), waiting_kinds(tx, mark.until)?.len()), (0, 2));
         Ok(())
     }).unwrap();
 }
@@ -102,7 +135,7 @@ async fn ac324_what_an_agent_left_running_is_activity_until_it_is_expected() {
     *app.layout.write() = json!([{"items": [{"id": SEVEN, "agent": "claude", "title": "importer", "state": "done"}]}]);
     let due = async || crate::boss::looks::due(&app, &crate::boss::tests::now(&app.tasks)).await.unwrap().map(|s| s / 60);
     let life: i64 = app.tasks.with(|tx| tx.query_row("SELECT id FROM session_lives WHERE pane_key = ?1", [SEVEN], |r| r.get(0)).map_err(sql)).unwrap();
-    let lines = async || of_sessions(&app, "b", vec![(SEVEN.into(), life)]).await.unwrap().remove(SEVEN).unwrap().lines(None);
+    let lines = async || of_sessions(&app, "b", vec![(SEVEN.into(), life)]).await.unwrap().remove(SEVEN).unwrap().lines(None, usize::MAX);
     read();
     assert_eq!(due().await, Some(15), "it runs on, unmarked");
     let told = lines().await;

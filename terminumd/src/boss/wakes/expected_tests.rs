@@ -5,7 +5,8 @@
 use super::tests::{billing, ends, members, over, prompts, waiting_kinds, NOW, SEAT, SEVEN};
 use super::*;
 use crate::boss::expected;
-use crate::boss::lives::End;
+use crate::boss::lives::{self, End};
+use crate::tmux::turnmark;
 
 fn life(tx: &Transaction) -> i64 {
     tx.query_row("SELECT id FROM session_lives WHERE pane_key = ?1", [SEVEN], |r| r.get(0)).unwrap()
@@ -25,8 +26,9 @@ fn raised(tx: &Transaction) -> Result<Vec<String>, String> {
     Ok(due.into_iter().map(|e| e.turn).collect())
 }
 
-fn told(tx: &Transaction) -> Result<Vec<(String, Option<String>, Option<String>)>, String> {
-    ops::rows(tx, "SELECT what, session, result FROM boss_journal WHERE kind = 'wake' ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+/// The journal's wakes: what, the session, the result.
+fn told(tx: &Transaction) -> Result<Vec<[Option<String>; 3]>, String> {
+    ops::rows(tx, "SELECT what, session, result FROM boss_journal WHERE kind = 'wake' ORDER BY id", [], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
 }
 
 #[tokio::test]
@@ -47,7 +49,7 @@ async fn ac332_the_end_of_a_turn_that_left_what_is_expected_wakes_nobody_while_i
         // the Boss's mark comes after the wake was raised: that one has nothing to tell, until the mark is removed too
         let second = mark(tx, "p1");
         assert_eq!(waiting_kinds(tx, NOW)?, [""; 0]);
-        assert_eq!(told(tx)?, [("Turn ended".into(), Some("importer".into()), Some("Not given: what the turn left running is expected.".into()))]);
+        assert_eq!(told(tx)?, [["Turn ended", "importer", "Not given: what the turn left running is expected."].map(|s| Some(s.to_string()))]);
         assert_eq!(raised(tx)?, [""; 0]);
         expected::removed(tx, "b", second)?;
         assert_eq!((raised(tx)?, waiting_kinds(tx, NOW)?), (vec!["p1".to_string()], vec!["turn".to_string()]));
@@ -65,6 +67,21 @@ async fn ac332_the_end_of_a_turn_that_left_what_is_expected_wakes_nobody_while_i
     }).unwrap();
 }
 
+/// A mark is one session's, in one project: the same turn in another's quiets nothing there.
+#[tokio::test]
+async fn ac332_a_mark_of_another_session_quiets_no_turn_here() {
+    for change in ["project = 'p'", "life = (SELECT id FROM session_lives WHERE pane_key = 'tmux:local:t:%9')"] {
+        let app = billing("wakes-marked-else");
+        app.tasks.with(|tx| {
+            mark(tx, "p1");
+            ends(tx, "one", "p1", "ended", NOW - 400)?;
+            assert_eq!(tx.execute(&format!("UPDATE expected SET {change}"), []).map_err(sql)?, 1);
+            assert_eq!((raised(tx)?, waiting_kinds(tx, NOW)?), (vec!["p1".to_string()], vec!["turn".to_string()]), "{change}");
+            Ok(())
+        }).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn ac332_a_turn_that_asked_or_failed_wakes_with_a_mark_too() {
     for how in ["asks", "failed"] {
@@ -75,6 +92,24 @@ async fn ac332_a_turn_that_asked_or_failed_wakes_with_a_mark_too() {
             assert_eq!((raised(tx)?, waiting_kinds(tx, NOW)?), (vec!["p1".to_string()], vec!["turn".to_string()]), "{how}");
             Ok(())
         }).unwrap();
+    }
+}
+
+/// A turn that failed while terminumd was down is known by its pane's mark: what it left expected quiets it not.
+#[tokio::test]
+async fn ac332_a_turn_that_failed_while_terminumd_was_down_wakes_all_the_same() {
+    for failed in [false, true] {
+        let app = billing("wakes-marked-down");
+        app.tasks.with(|tx| {
+            mark(tx, "p1");
+            // its mark is read by this machine's clock, which is behind NOW
+            tx.execute("UPDATE session_stays SET began_at = 0", []).map(drop).map_err(sql)
+        }).unwrap();
+        let over = turnmark::value("claude", "one", "p1", true).unwrap();
+        lives::marked(&app, &[("%7".into(), String::new(), String::new(), if failed { turnmark::failed(&over) } else { over })]);
+        lives::caught_up(&app).await.unwrap();
+        let ended = app.tasks.with(|tx| find::over(tx, "b", SEAT)).unwrap();
+        assert_eq!(ended.iter().map(|e| (e.how.as_str(), e.quiet)).collect::<Vec<_>>(), [if failed { ("failed", false) } else { ("ended", true) }]);
     }
 }
 
@@ -101,7 +136,7 @@ async fn ac332_an_end_and_a_time_are_told_whatever_became_of_the_session_but_not
         over(tx, "one", End::Agent, NOW)?;
         members(tx, &[SEAT], &[], NOW)?;
         assert_eq!(waiting_kinds(tx, NOW)?, ["over", "past"]);
-        assert_eq!(told(tx)?.last().unwrap().0, "Expected process ended");
+        assert_eq!(told(tx)?.last().unwrap()[0].as_deref(), Some("Expected process ended"));
         Ok(())
     }).unwrap();
     let app = billing("wakes-expected-gone");
@@ -110,7 +145,7 @@ async fn ac332_an_end_and_a_time_are_told_whatever_became_of_the_session_but_not
         expected(tx, "b", (life, "importer"), Kind::Over, id.to_string(), json!({"mark": id}), NOW)?;
         members(tx, &[SEAT], &[SEVEN], NOW)?;
         assert_eq!(waiting_kinds(tx, NOW)?, [""; 0], "Payroll's now");
-        assert_eq!(told(tx)?[0].2.as_deref(), Some("Not given: the session went to another project."));
+        assert_eq!(told(tx)?[0][2].as_deref(), Some("Not given: the session went to another project."));
         Ok(())
     }).unwrap();
 }

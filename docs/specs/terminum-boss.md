@@ -1064,9 +1064,11 @@ process group of its own, and keep their helpers in the agent's group or start t
 child of the agent counts when its group is another, it is none of terminum's own, it started later than that and in one of the session's turns, whose times are kept as the hooks say
 them; what runs under it is counted with it. The agent is the pane's nearest program of a known agent's name, else the one that keeps
 terminum's MCP server. A command an agent runs in its own group, and one a shared Codex app-server runs, are named by `pids` or known by
-the time alone. A process is known by its pid and by having started before the mark was made: `ps` gives its age, so a host's
-clock and time zone say nothing. An empty listing is no answer. A mark belongs to its session's stay in the project and goes with it. It
-names the turn it was made in, or, by the Boss, the last one that ended; a session that moves its mark names the turn it does so in. That turn
+the time alone. A process is known by its pid and its start, 15 s to either side: `ps` gives its age, so a host's
+clock and time zone say nothing. A listing with a line that is no process is no answer, and one asked for before the mark was made ends
+none; a host's own call waits half its link's time for it. What a mark holds hides neither a job beside it nor its end. One kept by its
+time alone ends with that time once its session is closed. A mark belongs to its session's stay in the project and goes with it. It
+names the turn it was made in, or, by the Boss, the last one that ended, and is refused where the session went on meanwhile; a session that moves its mark names the turn it does so in. That turn
 wakes nobody while the mark or its process's end is known, and wakes as any once the mark is removed. The mark's time is judged by
 a reading made after it: a process that ended before it wakes the Boss by its end alone. Nothing is signalled. Store: `expected`, `turn_times`
 (`tasks/schema94.sql`). Code: `terminumd/src/boss/expected/`, `terminumd/src/cli/mcp_expect.rs`.

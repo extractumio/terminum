@@ -15,8 +15,8 @@ use super::{journal, lives, seat, wakes};
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
 
-pub(crate) use call::{expect, By};
-pub(crate) use watch::of_sessions;
+pub(crate) use call::{expect, By, Of};
+pub(crate) use watch::{of_closed, of_sessions};
 pub(super) use watch::{look, Machines};
 
 /// The tool that makes, moves and removes a mark.
@@ -37,21 +37,24 @@ pub(crate) struct Mark {
     pub until: i64,
     pub by: By,
     held: Vec<Held>,
-    /// in unix ms
+    /// in unix ms: a reading asked for before then says nothing of its end
     made: i64,
     /// its time was seen to have come
     past: bool,
-    /// when the last of its processes was seen to have ended, in unix ms
+    /// when the last of its processes was seen to have ended, or nothing was left to wait for, in unix ms
     over: Option<i64>,
+    /// its session is open, in its project
+    open: bool,
 }
 
-const COLUMNS: &str = "SELECT e.id, e.project, e.life, l.pane_key, e.title, e.what, e.until, e.by, e.procs, e.made_at, e.past_at IS NOT NULL, e.over_at
+const COLUMNS: &str = "SELECT e.id, e.project, e.life, l.pane_key, e.title, e.what, e.until, e.by, e.procs, e.made_at, e.past_at IS NOT NULL, e.over_at,
+    EXISTS (SELECT 1 FROM session_stays s WHERE s.life = e.life AND s.project = e.project AND s.ended_at IS NULL)
     FROM expected e JOIN session_lives l ON l.id = e.life";
 
 fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Mark> {
     // processes nobody can read are none: its time stands
     Ok(Mark { id: r.get(0)?, project: r.get(1)?, life: r.get(2)?, key: r.get(3)?, title: r.get(4)?, what: r.get(5)?, until: r.get(6)?, by: By::of(&r.get::<_, String>(7)?),
-        held: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(), made: r.get(9)?, past: r.get(10)?, over: r.get(11)? })
+        held: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(), made: r.get(9)?, past: r.get(10)?, over: r.get(11)?, open: r.get(12)? })
 }
 
 fn get(tx: &Transaction, id: i64) -> Result<Option<Mark>, String> {
@@ -84,11 +87,6 @@ impl Mark {
     /// The processes it holds; none: it is kept by its time alone.
     fn processes(&self) -> Option<String> {
         named(&self.held)
-    }
-
-    /// Whether `p`, which `look` saw, is one of them.
-    fn holds(&self, look: &left::Look, p: &Held) -> bool {
-        self.held.iter().any(|h| h.pid == p.pid && look.runs(h, self.made))
     }
 
     /// Its line for the Boss: data, but its number and time.

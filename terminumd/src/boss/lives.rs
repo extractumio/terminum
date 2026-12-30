@@ -270,7 +270,7 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
             continue;
         }
         if let Some(m) = crate::tmux::turnmark::parse(mark) {
-            let end = if m.over { End::Turn(m.turn, if m.asks { "asks" } else { "ended" }) } else { End::Begun(m.turn) };
+            let end = if m.over { End::Turn(m.turn, if m.asks { "asks" } else if m.failed { "failed" } else { "ended" }) } else { End::Begun(m.turn) };
             over(app, Some(m.agent.into()), Some(m.session), end, Vec::new());
         }
     }

@@ -127,6 +127,22 @@ pub async fn read(app: &Shared, server: &Server) -> Option<Tree> {
     run(app, server, &PS).await.map(|o| parse(&o))
 }
 
+/// Whether each of `ps`'s lines `out` is a process with its program's name: of a listing with another line, nothing says that
+/// one it does not show has ended.
+fn whole(out: &str) -> bool {
+    let number = |f: &str| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit());
+    let mut lines = out.lines().filter(|line| !line.trim().is_empty()).peekable();
+    lines.peek().is_some() && lines.all(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        f.len() > WORDS && f[..4].iter().all(|f| number(f)) && f[7].contains(':')
+    })
+}
+
+/// One `ps` of `server`'s machine as `read`, but none unless it is whole.
+pub(crate) async fn read_whole(app: &Shared, server: &Server) -> Option<Tree> {
+    run(app, server, &PS).await.filter(|o| whole(o)).map(|o| parse(&o))
+}
+
 /// A real pid: what `kill` may be given (0 would be the caller's own group, 1 is never ours).
 fn is_pid(pid: &str) -> bool {
     pid.bytes().all(|b| b.is_ascii_digit()) && pid.parse::<u32>().is_ok_and(|p| p > 1)
@@ -202,6 +218,16 @@ mod tests {
         let all: Vec<[&str; 4]> = t["1"].iter().map(|p| [p.pid.as_str(), p.group.as_str(), p.user.as_str(), p.name.as_str()]).collect();
         assert_eq!(all, [["7", "7", "501", "Google Chrome"], ["8", "7", "0", "-zsh"]], "a line of another shape makes none");
         assert_eq!((t["1"][0].start.as_str(), t["1"][0].ended, t["1"][1].ended), ("Thu Oct 8 16:17:25 2026", false, true));
+    }
+
+    #[test]
+    fn ac332_a_listing_with_a_line_that_is_no_process_says_nothing_of_what_ended() {
+        let row = |pid: &str, age: &str| format!("  {pid} 1 7 501 S 0:01 1 {age} {START} python3 run.py\n");
+        assert!(whole(&(row("7", "00:05") + "\n" + &row("8", "2-00:00:05"))));
+        for other in [String::new(), "\n".into(), format!("  9 1 7 501 S 0:01 1 00:05 {START}\n"), "  9 1 7 501\n".into(), row("PID", "00:05"), row("9", "5"),
+            "ps: this system's ps was built with none of these options, see its manual page there\n".into()] {
+            assert!(!whole(&(other.clone() + if other.trim().is_empty() { "" } else { "  7 1 7 501 S 0:01 1 00:05 Thu Oct  8 16:17:25 2026 python3\n" })), "{other:?}");
+        }
     }
 
     #[test]

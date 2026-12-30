@@ -150,7 +150,7 @@ async fn expect(app: &Shared, server: &crate::tmux::server::Server, pane: &str, 
         return Err("session is no argument of yours: you mark what this session leaves running.".into());
     }
     let title = crate::page::sent::title_of(app, &caller.key);
-    expected::expect(app, expected::By::Session, None, Some((caller.key, title)), &args, None).await
+    expected::expect(app, expected::By::Session, None, Some(expected::Of { key: caller.key, title, life: None }), &args, None).await
 }
 
 /// A task tool (AC-115): every page hears of what it changed.

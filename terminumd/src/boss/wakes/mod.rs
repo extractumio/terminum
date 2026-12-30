@@ -299,7 +299,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             if !there(tx, over, (data["conversation"].as_i64(), data["turn"].as_str()))? {
                 Some("the session went on")
             } else {
-                find::quiet(tx, data)?.then_some("what the turn left running is expected")
+                find::quiet(tx, project, wake.stay, data)?.then_some("what the turn left running is expected")
             }
         }
         Kind::Asks => {
