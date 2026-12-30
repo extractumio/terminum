@@ -73,7 +73,7 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
         Some(b) => Ok((Some(b), None)),
         None => Ok((None, bs::next_project(tx)?)),
     })?;
-    if let Err(e) = held::carried(store).and_then(|()| held::say(store, now)) {
+    if let Err(e) = held::kept(store).and_then(|()| held::carried(store)).and_then(|()| held::say(store, now)) {
         tracing::warn!(event = "integration.held", error = %e);
     }
     let work = match (busy, next) {

@@ -28,7 +28,7 @@ fn queued_as(w: &World, id: &str, commit: &str, caller: led::Place) {
     w.s.with(|tx| {
         let t = ops::get(tx, id)?;
         super::queued(tx, &t, commit, caller)?;
-        tx.execute("UPDATE integration_entries SET commit_sha = ?2, carries = NULL WHERE task = ?1", (&t.key, commit)).map(drop).map_err(sql)
+        tx.execute("UPDATE integration_entries SET commit_sha = ?2, carries = NULL, same_in = NULL WHERE task = ?1", (&t.key, commit)).map(drop).map_err(sql)
     }).unwrap();
 }
 
@@ -291,7 +291,7 @@ fn ac327_a_held_fix_and_a_git_that_does_not_answer_publish_nothing() {
     go(&w, &r, 2);
     let (b, held) = (batch(&w), head(&w, &ours));
     assert_eq!(stop(&w.s, &w.api, &b, &b.base), Ok(None), "nothing of it is the Boss's");
-    assert_eq!(stop(&w.s, &w.api, &bs::Batch { fixes: vec![held.clone()], ..b.clone() }, &b.base), Ok(Some(Stop::Fix(held))));
+    assert_eq!(stop(&w.s, &w.api, &bs::Batch { fixes: vec![held.clone()], ..b.clone() }, &b.base), Ok(Some(Stop::Fix(By { commit: held, same_in: None }))));
     let missing = "0".repeat(40);
     assert!(stop(&w.s, &w.api, &b, &missing).unwrap_err().starts_with("git could not compare "), "no such target");
     assert!(stop(&w.s, &w.api, &bs::Batch { candidate: Some(missing.clone()), ..b.clone() }, &b.base).is_err(), "no such candidate");
@@ -299,6 +299,84 @@ fn ac327_a_held_fix_and_a_git_that_does_not_answer_publish_nothing() {
     let one = |commit: String| vec![Queued { task: "t".into(), id: "API-9".into(), commit }];
     assert_eq!(part(&w.api, &b.base, one(missing.clone()), &work).unwrap().free.len(), 1, "a queued commit that is gone holds up no other's");
     assert!(part(&w.api, &missing, one(head(&w, &ours)), &work).is_err());
+}
+
+/// Held work taken over by another task's session, before anything took its place: `ours` is the Boss's, the second's commit
+/// has its change under a name of its own beside other work.
+fn copied_by_another(name: &str) -> (World, [String; 2]) {
+    let w = world(name, Settings { check: "true".into(), ..Settings::default() });
+    seat(&w, None);
+    let (ours, copy) = (queued_file(&w, 1), queued_file(&w, 2));
+    ran(&w, &ours, "boss:api", false);
+    judged(&w, &ours, NOBODY);
+    sh(&w.api, &["checkout", "-q", "--detach", &head(&w, &copy)]);
+    sh(&w.api, &["cherry-pick", &head(&w, &ours)]);
+    sh(&w.api, &["reset", "-q", "--soft", "origin/main"]);
+    sh(&w.api, &["commit", "-qm", "squashed"]);
+    let squash = sh(&w.api, &["rev-parse", "HEAD"]);
+    sh(&w.api, &["checkout", "-q", "main"]);
+    w.s.with(|tx| tx.execute("UPDATE integration_entries SET commit_sha = ?2 WHERE task = ?1", (ops::get(tx, &copy)?.key, &squash)).map(drop).map_err(sql)).unwrap();
+    (w, [ours, copy])
+}
+
+/// A copy waits, naming the file and the task, though the held one left the queue and its branch is gone; Release lands the
+/// copy alone, and what it was copied from waits still.
+#[test]
+fn ac327_a_copy_of_the_boss_s_commit_waits_too() {
+    let (w, [ours, copy]) = copied_by_another("held-copied");
+    let (r, first) = (Sh::default(), head(&w, &ours));
+    sh(&w.api, &["branch", "the-copy", &head(&w, &copy)]);
+    go(&w, &r, 1);
+    w.s.with(|tx| { let t = ops::get(tx, &ours)?; ops::place(tx, HUMAN, &t, "IN PROGRESS", 8) }).unwrap();
+    sh(&w.api, &["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"]);
+    sh(&w.api, &["gc", "-q", "--prune=now"]);
+    go(&w, &r, 3);
+    assert_eq!(hold(&w, &copy), Some(format!("it changes the same lines of f1.txt as {ours}'s commit, and the Boss started its run")));
+    assert_eq!(status(&w, &copy), "INTEGRATION");
+    let free = queued_file(&w, 3);
+    go(&w, &r, 6);
+    assert_eq!((status(&w, &free).as_str(), status(&w, &copy).as_str()), ("DONE", "INTEGRATION"), "another's own work goes on");
+    release(&w.s, &copy, &head(&w, &copy), 9).unwrap();
+    go(&w, &r, 6);
+    assert_eq!(status(&w, &copy), "DONE");
+    assert_eq!(w.s.with(|tx| work(tx, "api")).unwrap().held, [first], "the owner released what they were shown");
+}
+
+/// Judged anew each beat, by what the target has: once it has the Boss's change, by whoever's push, the copy goes on.
+#[test]
+fn ac327_a_copy_goes_on_once_the_target_has_the_change() {
+    let (w, [ours, copy]) = copied_by_another("held-copy-landed");
+    let r = Sh::default();
+    go(&w, &r, 2);
+    assert!(hold(&w, &copy).is_some());
+    sh(&w.api, &["push", "-q", "origin", &format!("{}:refs/heads/main", head(&w, &ours))]);
+    w.s.with(|tx| { let t = ops::get(tx, &ours)?; ops::place(tx, HUMAN, &t, "IN PROGRESS", 8) }).unwrap();
+    go(&w, &r, 6);
+    assert_eq!((hold(&w, &copy), status(&w, &copy).as_str()), (None, "DONE"));
+}
+
+/// Neither a batch chosen before its commit was known as a copy is published, nor one whose fix copies held work; git
+/// lets go of what the owner released.
+#[test]
+fn ac327_a_copy_in_a_batch_and_a_fix_that_copies_publish_nothing() {
+    let (w, [ours, copy]) = copied_by_another("held-copy-fix");
+    seat_says(&w, Some(false));
+    let r = Sh { hang: true, ..Sh::default() };
+    go(&w, &r, 2);
+    let (mut b, first, squash) = (batch(&w), head(&w, &ours), head(&w, &copy));
+    seat_says(&w, None);
+    b.tasks.retain(|task| w.s.with(|tx| ops::get(tx, &copy)).unwrap().key == *task);
+    w.s.with(|tx| tx.execute("UPDATE integration_entries SET batch = NULL WHERE commit_sha = ?1", [&first]).map(drop).map_err(sql)).unwrap();
+    assert_eq!(stop(&w.s, &w.api, &b, &b.base), Ok(Some(Stop::Tasks)));
+    w.s.with(|tx| tx.execute("UPDATE integration_entries SET batch = NULL", []).map(drop).map_err(sql)).unwrap();
+    let by_a_fix = bs::Batch { fixes: vec![squash], candidate: Some(b.base.clone()), ..b.clone() };
+    assert_eq!(stop(&w.s, &w.api, &by_a_fix, &b.base), Ok(Some(Stop::Fix(By { commit: first.clone(), same_in: Some("f1.txt".into()) }))));
+    let refs = || sh(&w.api, &["for-each-ref", "--format=%(refname)", "refs/terminum"]);
+    kept(&w.s).unwrap();
+    assert_eq!(refs(), format!("refs/terminum/held/api/{first}"));
+    release(&w.s, &ours, &first, 9).unwrap();
+    kept(&w.s).unwrap();
+    assert_eq!(refs(), "");
 }
 
 /// A project with a Prepare alone has its result told too.

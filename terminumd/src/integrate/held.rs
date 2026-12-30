@@ -2,7 +2,8 @@
 //! The hold on the Boss's work in the queue (`terminum-boss.md` AC-327): a commit queued by a run the Boss started, a
 //! session it wrote to, or of a task it made, lands only once the owner released that very commit on the page, where
 //! their landings reach production. Kept by commit (`boss_commits`), whoever queues it and whatever becomes of its entry:
-//! one that replaces it, or carries it, is held too. Judged as a batch is chosen, and again just before it is published.
+//! one that replaces it, carries it, or changes the same lines (`copied`) is held too. Judged as a batch is chosen, and
+//! again just before it is published.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -14,6 +15,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::batch::Queued;
+use super::copied::{self, Changes};
 use super::engine::{again, not_published, Place};
 use super::git::{output as git, short};
 use super::store as bs;
@@ -33,10 +35,10 @@ pub(crate) const IS_HELD: &str = concat!("(", led::reaches!("e.project"), "
     AND EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha IN (e.commit_sha, e.carries) AND bc.released_at IS NULL))");
 
 /// Task `t`'s `commit` is queued from `caller`, before it takes the place of the one its entry has, if any: kept as the
-/// Boss's work where it is, or where the one it replaces was, or carried it. A commit already kept stays as it is, released
-/// or not.
+/// Boss's work where it is, or where the one it replaces was, or carried it. One that changed the same lines only leaves
+/// nothing behind: the new one is judged by its own. A commit already kept stays as it is, released or not.
 pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, caller: led::Place) -> Result<(), String> {
-    let was = || tx.query_row("SELECT c.why FROM integration_entries e JOIN boss_commits c ON c.project = e.project AND c.commit_sha IN (e.commit_sha, e.carries)
+    let was = || tx.query_row("SELECT c.why FROM integration_entries e JOIN boss_commits c ON c.project = e.project AND c.commit_sha IN (e.commit_sha, iif(e.same_in IS NULL, e.carries, NULL))
         WHERE e.task = ?1 ORDER BY c.commit_sha = e.commit_sha DESC LIMIT 1", [&t.key], |r| r.get(0)).optional().map_err(sql);
     let why: Option<String> = match led::work(tx, t, caller)? { Some(why) => Some(why), None => was()? };
     let Some(why) = why else { return Ok(()) };
@@ -46,17 +48,22 @@ pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, caller: led::Plac
 /// What is held of a queued entry.
 pub(crate) struct Held {
     pub commit: String,
-    /// why, in words, naming the task whose commit it carries
+    /// why, in words, naming the task whose commit it carries, or changes the same lines as
     pub why: String,
 }
 
 /// Task `key`'s hold in the queue, if it is held.
 pub(crate) fn of(tx: &Transaction, key: &str) -> Result<Option<Held>, String> {
-    tx.query_row(&format!("SELECT e.commit_sha, c.why, c.commit_sha <> e.commit_sha, t.slug FROM integration_entries e
+    tx.query_row(&format!("SELECT e.commit_sha, c.why, c.commit_sha <> e.commit_sha, t.slug, e.same_in FROM integration_entries e
         JOIN boss_commits c ON c.project = e.project AND c.commit_sha IN (e.commit_sha, e.carries) AND c.released_at IS NULL
         LEFT JOIN tasks t ON t.id = c.task WHERE e.task = ?1 AND {IS_HELD} ORDER BY c.commit_sha = e.commit_sha DESC LIMIT 1"), [key], |r| {
-        let (commit, why, carries, of): (String, String, bool, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-        let why = if carries { format!("it carries {}'s commit, and {why}", of.as_deref().unwrap_or("another task")) } else { why };
+        let (commit, why, by_another, of, same): (String, String, bool, Option<String>, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+        let of = of.as_deref().unwrap_or("another task");
+        let why = match same {
+            _ if !by_another => why,
+            Some(file) => format!("it changes the same lines of {file} as {of}'s commit, and {why}"),
+            None => format!("it carries {of}'s commit, and {why}"),
+        };
         Ok(Held { commit, why })
     }).optional().map_err(sql)
 }
@@ -86,41 +93,93 @@ pub(super) fn work(tx: &Transaction, project: &str) -> Result<Work, String> {
     Ok(Work { held: held.into_iter().map(|(sha, _)| sha).collect(), released: released.into_iter().map(|(sha, _)| sha).collect() })
 }
 
+/// The held commit another waits with, and the file where they change the same lines; none: its history has it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct By {
+    pub commit: String,
+    pub same_in: Option<String>,
+}
+
 /// A queue parted by the hold: what may land, and what may not, each with the commit that holds it.
 #[derive(Default)]
 pub(super) struct Parted {
     pub free: Vec<Queued>,
-    pub held: Vec<(Queued, String)>,
+    pub held: Vec<(Queued, By)>,
 }
 
-/// Parts `queue` by what each commit would bring onto `target`: one whose history holds a commit of `work` waits with it,
-/// unless the owner released it as it is.
+/// Parts `queue` by what each commit would bring onto `target`: one whose history holds a commit of `work`, or that changes
+/// what one would, waits with it, unless the owner released it as it is.
 pub(super) fn part(repo: &Path, target: &str, queue: Vec<Queued>, work: &Work) -> Result<Parted, String> {
-    let mut parted = Parted::default();
+    let (mut parted, mut look) = (Parted::default(), Look::new(repo, target, work));
     for q in queue {
         // one that is not there merges into nothing, and stops no other's landing: whatever is built is judged again
         let free = work.held.is_empty() || work.released.contains(&q.commit) || !there(repo, &q.commit)?;
-        match if free { None } else { brought(repo, target, work, &q.commit)?.into_iter().next() } {
-            Some(sha) => parted.held.push((q, sha)),
+        match if free { None } else { look.by(&q.commit)? } {
+            Some(by) => parted.held.push((q, by)),
             None => parted.free.push(q),
         }
     }
     Ok(parted)
 }
 
+/// `work` as it stands beside `target`.
+struct Look<'a> {
+    repo: &'a Path,
+    target: &'a str,
+    work: &'a Work,
+    /// what each held commit would change there, read once it is asked for
+    held: Option<Vec<(&'a str, Changes)>>,
+}
+
+impl<'a> Look<'a> {
+    fn new(repo: &'a Path, target: &'a str, work: &'a Work) -> Look<'a> {
+        Look { repo, target, work, held: None }
+    }
+
+    /// What holds `commit`, if anything does.
+    fn by(&mut self, commit: &str) -> Result<Option<By>, String> {
+        match brought(self.repo, self.target, self.work, commit)?.into_iter().next() {
+            Some(commit) => Ok(Some(By { commit, same_in: None })),
+            None => self.same(&copied::onto(self.repo, self.target, commit)?),
+        }
+    }
+
+    /// The held commit that changes what `changes` do, if any.
+    fn same(&mut self, changes: &Changes) -> Result<Option<By>, String> {
+        let held = match self.held.take() { Some(held) => held, None => self.unlanded()? };
+        let found = held.iter().find_map(|(sha, theirs)| Some(By { commit: sha.to_string(), same_in: Some(theirs.shared_with(changes)?.to_string()) }));
+        self.held = Some(held);
+        Ok(found)
+    }
+
+    /// The held commits that the target does not have, and what each would change: one git has no more changes nothing.
+    fn unlanded(&self) -> Result<Vec<(&'a str, Changes)>, String> {
+        let mut revs = vec!["--ignore-missing"];
+        revs.extend(self.work.held.iter().map(String::as_str));
+        revs.extend(["--not", self.target]);
+        let new = listed(self.repo, &revs, "what is held", self.target)?;
+        self.work.held.iter().filter(|sha| new.contains(sha.as_str())).map(|sha| Ok((sha.as_str(), copied::onto(self.repo, self.target, sha)?))).collect()
+    }
+}
+
 fn there(repo: &Path, commit: &str) -> Result<bool, String> {
     Ok(git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")])?.status.success())
 }
 
-/// Those of `work` that are held and that `commit` would bring onto `target`: what the target has landed, whoever brought
-/// it. What git could not say is an error, never a none.
+/// Those of `work` that are held and that `commit` would bring onto `target` by its history: what the target has landed,
+/// whoever brought it.
 fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<String>, String> {
-    let said = git(repo, &["rev-list", &format!("{target}..{commit}")])?;
-    if said.status.success() {
-        let new: HashSet<&str> = std::str::from_utf8(&said.stdout).map_err(|e| e.to_string())?.lines().collect();
-        return Ok(work.held.iter().filter(|sha| new.contains(sha.as_str())).cloned().collect());
+    let new = listed(repo, &[&format!("{target}..{commit}")], short(commit), target)?;
+    Ok(work.held.iter().filter(|sha| new.contains(sha.as_str())).cloned().collect())
+}
+
+/// The commits `git rev-list` names by `revs`, `what` beside `target`. What git could not say is an error, never a none.
+fn listed(repo: &Path, revs: &[&str], what: &str, target: &str) -> Result<HashSet<String>, String> {
+    let said = git(repo, &[&["rev-list"], revs].concat())?;
+    if !said.status.success() {
+        return Err(format!("git could not compare {what} with {}: {}", target.trim_start_matches("refs/remotes/"), String::from_utf8_lossy(&said.stderr).trim()));
     }
-    Err(format!("git could not compare {} with {}: {}", short(commit), target.trim_start_matches("refs/remotes/"), String::from_utf8_lossy(&said.stderr).trim()))
+    Ok(String::from_utf8_lossy(&said.stdout).lines().map(str::to_string).collect())
 }
 
 /// What stands between a green `candidate` and its publish.
@@ -128,8 +187,8 @@ fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<S
 pub(super) enum Stop {
     /// of its tasks some are held now: it is built anew without them
     Tasks,
-    /// it holds a held commit no task of it brought: a fix is one, or carries it
-    Fix(String),
+    /// it holds a held commit no task of it brought: a fix is one, carries it, or changes the same lines
+    Fix(By),
 }
 
 /// Judged just before a publish, from the store as it is then: a commit of the batch may be held since it was chosen, as
@@ -139,21 +198,26 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
     if work.held.is_empty() {
         return Ok(None);
     }
-    // a fix is picked anew onto each target, by another name: what it is stands on the commit its agent gave
-    if let Some(fix) = b.fixes.iter().find(|fix| work.held.contains(fix)) {
-        return Ok(Some(Stop::Fix(fix.clone())));
+    let mut look = Look::new(repo, target, &work);
+    for fix in &b.fixes {
+        // picked anew onto each target, by another name: what it is stands on the commit its agent gave, and its own
+        // change alone is picked
+        let is = work.held.contains(fix).then(|| By { commit: fix.clone(), same_in: None });
+        if let Some(by) = match is { None => look.same(&copied::between(repo, &format!("{fix}^"), fix)?)?, is => is } {
+            return Ok(Some(Stop::Fix(by)));
+        }
     }
     // what its tasks bring by commits the owner released as they are
     let mut released = HashSet::new();
     for q in &queue {
-        let brings = brought(repo, target, &work, &q.commit)?;
-        if !brings.is_empty() && !work.released.contains(&q.commit) {
+        if work.released.contains(&q.commit) {
+            released.extend(brought(repo, target, &work, &q.commit)?);
+        } else if look.by(&q.commit)?.is_some() {
             return Ok(Some(Stop::Tasks));
         }
-        released.extend(brings);
     }
     let candidate = b.candidate.as_deref().unwrap_or_default();
-    Ok(brought(repo, target, &work, candidate)?.into_iter().find(|sha| !released.contains(sha)).map(Stop::Fix))
+    Ok(brought(repo, target, &work, candidate)?.into_iter().find(|sha| !released.contains(sha)).map(|commit| Stop::Fix(By { commit, same_in: None })))
 }
 
 /// A green candidate that holds the Boss's work, not released, is not published: it is built anew without the tasks that
@@ -161,24 +225,48 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
 pub(super) fn stopped(store: &Store, p: &Place, b: &bs::Batch, stop: Stop, target: &str, now: i64) -> Result<(), String> {
     match stop {
         Stop::Tasks => again(store, p, b, target, now),
-        Stop::Fix(sha) => not_published(store, b, &format!("a fix of it is, or carries, {}. {HELD}", short(&sha)), now),
+        Stop::Fix(By { commit, same_in: None }) => not_published(store, b, &format!("a fix of it is, or carries, {}. {HELD}", short(&commit)), now),
+        Stop::Fix(By { commit, same_in: Some(file) }) => not_published(store, b, &format!("a fix of it changes the same lines of {file} as {}. {HELD}", short(&commit)), now),
     }
 }
 
 /// The entries of `held` wait, each saying by which commit.
-pub(super) fn wait(tx: &Transaction, held: &[(Queued, String)]) -> Result<(), String> {
-    held.iter().try_for_each(|(q, by)| tx.execute("UPDATE integration_entries SET carries = ?3 WHERE task = ?1 AND commit_sha = ?2", (&q.task, &q.commit, by)).map(drop).map_err(sql))
+pub(super) fn wait(tx: &Transaction, held: &[(Queued, By)]) -> Result<(), String> {
+    held.iter().try_for_each(|(q, by)| tx.execute("UPDATE integration_entries SET carries = ?3, same_in = ?4 WHERE task = ?1 AND commit_sha = ?2", (&q.task, &q.commit, &by.commit, &by.same_in)).map(drop).map_err(sql))
 }
 
-/// One held for the commit it carries is judged anew once the target has that commit, whoever landed it there.
+/// One held by another commit is judged anew once that has nothing more to do with what the target has now: it landed,
+/// whoever brought it, or no line of it is changed by both any more.
 pub(super) fn carried(store: &Store) -> Result<(), String> {
-    let all = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT e.task, e.carries, p.dir, i.target FROM integration_entries e JOIN project_integration i ON i.project = e.project
-        JOIN projects p ON p.id = e.project WHERE i.is_on = 1 AND p.host IS NULL AND e.batch IS NULL AND e.carries IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))))?;
-    for (task, carries, dir, target) in all {
+    let all = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT e.task, e.commit_sha, e.carries, p.dir, i.target FROM integration_entries e JOIN project_integration i ON i.project = e.project
+        JOIN projects p ON p.id = e.project WHERE i.is_on = 1 AND p.host IS NULL AND e.batch IS NULL AND e.carries IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))))?;
+    for (task, commit, carries, dir, target) in all {
         let (remote, branch) = target_of(&target)?;
-        if git(&local_dir(&dir), &["merge-base", "--is-ancestor", &carries, &format!("refs/remotes/{remote}/{branch}")])?.status.success() {
-            store.with(|tx| tx.execute("UPDATE integration_entries SET carries = NULL WHERE task = ?1 AND carries = ?2", (&task, &carries)).map(drop).map_err(sql))?;
+        let (repo, target) = (local_dir(&dir), format!("refs/remotes/{remote}/{branch}"));
+        let work = Work { held: vec![carries], ..Work::default() };
+        // what git cannot say of one keeps that one held, and stops no other
+        let free = || Ok::<_, String>(there(&repo, &commit)? && Look::new(&repo, &target, &work).by(&commit)?.is_none());
+        match free() {
+            Ok(true) => store.with(|tx| tx.execute("UPDATE integration_entries SET carries = NULL, same_in = NULL WHERE task = ?1 AND carries = ?2", (&task, &work.held[0])).map(drop).map_err(sql))?,
+            Ok(false) => {}
+            Err(error) => tracing::warn!(event = "integration.held", %error),
         }
+    }
+    Ok(())
+}
+
+/// git keeps every commit that is held, whatever becomes of its branch: by it alone a copy of it is known. Released, it is let
+/// go of.
+pub(super) fn kept(store: &Store) -> Result<(), String> {
+    let all = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT p.id, p.dir, (SELECT json_group_array(c.commit_sha) FROM boss_commits c WHERE c.project = p.id AND c.released_at IS NULL) FROM projects p
+        JOIN project_integration i ON i.project = p.id WHERE i.is_on = 1 AND p.host IS NULL AND EXISTS (SELECT 1 FROM boss_commits c WHERE c.project = p.id)", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?;
+    for (project, dir, held) in all {
+        let (repo, under) = (local_dir(&dir), format!("refs/terminum/held/{project}"));
+        let held: HashSet<String> = serde_json::from_str(&held).map_err(|e| e.to_string())?;
+        let has: HashSet<String> = super::git::run(&repo, &["for-each-ref", "--format=%(refname:lstrip=4)", &under])?.lines().map(str::to_string).collect();
+        // one git has no more has nothing left to keep
+        for sha in held.difference(&has) { git(&repo, &["update-ref", &format!("{under}/{sha}"), sha])?; }
+        for sha in has.difference(&held) { super::git::run(&repo, &["update-ref", "-d", &format!("{under}/{sha}")])?; }
     }
     Ok(())
 }
