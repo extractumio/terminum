@@ -28,6 +28,31 @@ pub struct Read {
     pub sessions: Vec<(String, String)>,
 }
 
+/// Confirm a possible close without the titles, paths and commands that can break a list
+/// row (AC-92). Each pane maps to whether any session showing it is attached (AC-89).
+pub async fn inventory(server: &Server) -> Option<HashMap<String, bool>> {
+    let epoch = server.epoch();
+    let rows = server.run("list-panes -a -F '#{pane_id}\t#{session_name}'").await.ok()?;
+    if server.epoch() != epoch || rows.is_empty() {
+        return None;
+    }
+    parse_inventory(server, &rows)
+}
+
+fn parse_inventory(server: &Server, rows: &[String]) -> Option<HashMap<String, bool>> {
+    let mut panes = HashMap::new();
+    for row in rows {
+        let (pane, session) = row.split_once('\t')?;
+        let key = server.key(pane);
+        super::parse_key(&key)?;
+        if session.is_empty() {
+            return None;
+        }
+        *panes.entry(key).or_insert(false) |= server.shows(session);
+    }
+    Some(panes)
+}
+
 /// Reads `server`'s panes; `theme(session)` names the theme a session wears (its dot); `ending`:
 /// the panes whose hooks ended a turn that waits (page/turns.rs).
 pub async fn read(server: &Arc<Server>, states: &Mutex<States>, hooks: &Hooks, ending: &HashMap<String, bool>, home: &str, theme: impl Fn(&str) -> String) -> Result<Read, String> {

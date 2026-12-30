@@ -795,6 +795,13 @@ Scenario: AC-92 edge — the shown session closes
   Then the page shows the first session the list has in the same project, top to bottom; outside projects the first of the same tmux group
   And when none is left there, the first session at the top of the list as the page draws it (AC-92's one order), however it was filtered or folded
   And a session taken out of its project stands in its tmux group at once, and one added to a project in that project
+Scenario: AC-92 edge — an incomplete pane list
+  Given five live windows of one project on a server
+  When a list omits a window or four rows have unreadable titles
+  Then before removing any missing member terminumd checks the pane IDs and session names on that server together, without titles or paths
+  And a pane still in a shown session keeps its place through the next complete list, as do missing members when that check fails
+  And a confirmed close or detach still removes the member, even alongside unreadable rows
+  And the log distinguishes rejected rows from missing IDs without their titles or paths
 Scenario: AC-92 edge — sessions that close
   When a project's pane closes
   Then it leaves its project when its server's list is read next (one added in the last 5 s is spared: a read on its way may not have it; the list is read again when those 5 s end, so it leaves then without another change); a project left without sessions stays (terminum-kanban.md AC-110); a server that cannot be read keeps its panes' places; the list without the pane is told first, then the projects, so its row does not stand in its tmux group in between (a project action or a page connecting during that read sends the projects at once)
@@ -1683,7 +1690,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)
 - [x] AC-88 — web/test/e2e_split.mjs, web/test/e2e_livequick.mjs
-- [x] AC-92 — web/test/e2e_projects.mjs, web/test/listorder.test.mjs, web/test/e2e_listorder.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_livelistplace.mjs, web/test/e2e_motion.mjs, scripts/e2e_remote_older.py, terminumd/src/page/projects_tests.rs, terminumd/src/page/raise_tests.rs, terminumd/src/sock_hook_tests.rs
+- [x] AC-92 — scripts/e2e_project_members.py, web/test/e2e_projects.mjs, web/test/listorder.test.mjs, web/test/e2e_listorder.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_livelistplace.mjs, web/test/e2e_motion.mjs, scripts/e2e_remote_older.py, terminumd/src/page/projects_tests.rs, terminumd/src/page/raise_tests.rs, terminumd/src/sock_hook_tests.rs
 - [x] AC-100 — web/test/diag.test.mjs, web/test/e2e_liveprogs.mjs
 - [x] AC-101 — web/test/e2e_tips.mjs
 - [x] AC-147 — `cargo test inputs::`, `cargo test messages::`, `cargo test dispatcher::typed_tests`, `scripts/e2e_inputs.py`, `scripts/e2e_hooks.py`

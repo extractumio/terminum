@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::{stored, Closed};
 use crate::app::Shared;
+use crate::tmux::Server;
 use crate::page::{lost_marks, Page};
 
 fn message(app: &Shared) -> String {
@@ -48,14 +49,50 @@ pub fn tell_read(app: &Shared) {
     }
 }
 
+/// A failed check proves no close. For a detached pane keep its task links and bookmarks,
+/// but only a pane still shown keeps its project (AC-89, AC-92).
+async fn check_missing(server: &Server, missing: &mut Vec<String>, every: &mut Vec<String>) -> HashSet<String> {
+    let mut all: HashSet<_> = every.iter().cloned().collect();
+    if missing.is_empty() {
+        return all;
+    }
+    let panes = crate::tmux::layout::inventory(server).await;
+    let mut rejected = 0;
+    let mut absent = 0;
+    missing.retain(|key| {
+        let shown = match &panes {
+            Some(panes) => match panes.get(key) {
+                None => return false,
+                Some(shown) => *shown,
+            },
+            None => true,
+        };
+        if all.insert(key.clone()) {
+            every.push(key.clone());
+            absent += 1;
+        } else if shown {
+            rejected += 1;
+        }
+        shown
+    });
+    if rejected + absent > 0 {
+        tracing::warn!(event = "projects.incomplete", server = %server.id(), checked = panes.is_some(), rejected, absent);
+    }
+    all
+}
+
 /// A server's list was read with these pane keys, `every` its panes shown or not: those no longer
 /// shown leave their projects; the bookmarks of those that closed are orphaned (a session detached
 /// keeps its own, and shows them when attached again); the pages are told by `tell_read`.
-pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], every: &[String]) {
+pub async fn seen(app: &Shared, server: &Server, keys: &[String], every: &mut Vec<String>) {
     let identity = server.identity().await;
-    let live: HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut live: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let prefix = server.key("");
     ready(app).await;
+    let mut missing: Vec<_> = app.projects.lock().list().iter().flat_map(|p| &p.members)
+        .filter(|key| key.starts_with(&prefix) && !live.contains(key.as_str())).cloned().collect();
+    let all = check_missing(server, &mut missing, every).await;
+    live.extend(missing.iter().map(String::as_str));
     let (changed, closed, left) = {
         let mut p = app.projects.lock();
         let (changed, closed) = p.seen(&prefix, identity.as_deref(), &live);
@@ -85,7 +122,7 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
             }
         }).await;
     }
-    let live: HashSet<String> = every.iter().cloned().collect();
+    let live = all;
     if closed == Closed::NotLive && app.task_marks.working_gone(&prefix, &live) {
         // a task still IN PROGRESS in a session that closed fails: nobody works on it any more (AC-113); the list
         // goes on without waiting for the store's turn, and a task linked too lately is judged by a later one
@@ -195,5 +232,25 @@ pub async fn handle(app: &Shared, page: &Page, msg: &Value) {
     match done {
         Ok(()) => tell(app),
         Err(e) => crate::page::client::error(page, e, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tmux::server::Link;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn ac92_confirm_members_on_their_own_server() {
+        let link = Link::Ssh { ssh: "ssh".into(), args: vec!["devbox.example".into()] };
+        let server = Server::new("devbox", "default", link, Arc::default());
+        // No connection for the second read. Neither a rejected row nor an absent ID proves closure.
+        let mut missing = vec![server.key("%1"), server.key("%2")];
+        let mut every = vec![server.key("%1")];
+        let all = check_missing(&server, &mut missing, &mut every).await;
+        assert_eq!(all.len(), 2);
+        assert_eq!(missing, [server.key("%1"), server.key("%2")]);
+        assert_eq!(every, missing);
     }
 }
