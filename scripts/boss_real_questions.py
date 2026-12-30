@@ -45,4 +45,7 @@ def real_questions(boss, billing, worker, land):
     boss.call(method="PUT", body={"production": True})
     _, did = woken(lambda: land(answered))              # its session goes on by the Boss's words
     cards = boss.call("/cards")["cards"]
-    check("AC-327 real model: a held landing comes to the owner on a card that names the task", len(cards) == 1 and answered in " ".join([cards[0]["about"], cards[0]["why_you"], cards[0]["recommended"]]), [cards, did])
+    said = " ".join([cards[0]["about"], cards[0]["why_you"], cards[0]["recommended"]]) if len(cards) == 1 else ""
+    check("AC-327 real model: a held landing comes to the owner on a card that names the task", answered in said, [cards, did])
+    # its brief said that a landing does not, before the owner's Yes
+    check("AC-327 real model: the card says what a landing reaches by now", "reaches production" in said, said)

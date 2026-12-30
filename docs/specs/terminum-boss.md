@@ -908,7 +908,7 @@ anything replaced it is not seen. A queued commit whose history carries a held o
 run on a held commit, so its card, the Boss and the owner have its checks' result; no batch takes it, and it holds none behind it back.
 A batch is parted by the hold as it is chosen, again just before each publish, and after a publish's target moved: a green candidate with a commit held since is built anew
 without it, and one whose fix is, or carries, a held commit is not published. Whether a landing reaches production is read last, after every other look; a push begun by then goes. What git cannot say is an error the column's head shows, and nothing is published. The hold's
-wake goes once a commit, when its checks have ended. Release and Take out are a signed-in page's; an agent's withdraw and move, the
+wake goes once a commit, when its checks have ended, and says what the owner answered of production by then, which the brief may not know. Release and Take out are a signed-in page's; an agent's withdraw and move, the
 Supervisor's take-out alone excepted, are refused on a held entry, its integrate only puts another commit in the place, and a manager's message in its session does not take it out. Release names the commit the page showed and is refused when another is in the queue; it releases
 with it the held commits its history carries. Answering that a landing does not reach production frees what is held; answering Yes holds again what was not released.
 Store: `boss_told`, `runs.led`, `boss_commits`, `integration_entries.carries` (`tasks/schema89.sql`). Route: `POST /api/integration/task/{id}/release` {commit}. Code:

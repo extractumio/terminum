@@ -5,7 +5,7 @@ private terminumd, tmux and git remote, scripts/fake_seat.cjs in the seat, scrip
 
 1. rule: a worker's operational question wakes the Boss, which answers it by a line of the Standing rules alone; the worker
    goes on with its words and the rule; the owner decides otherwise, and the Boss does nothing there for a day.
-2. land: the owner has not said whether a landing reaches production: a run the Boss starts hears that it is no go-ahead;
+2. land: a landing reaches production, said after the Boss read its brief: a run the Boss starts hears that it is no go-ahead;
    its commit is held in the queue; the Boss is woken and asks the owner by a card, whose answer wakes it; another commit's
    name releases nothing; the owner's Release of the commit shown lands it.
 
@@ -114,7 +114,7 @@ def land(boss, billing, worker):
     held = wait_for(card, lambda q: q.get("held"), 20)
     check("AC-327 its commit is held, with Release and Take out, naming the commit", held.get("held", {}).get("commit") == sha and held["held"]["words"].startswith(HELD) and held["keys"][:2] == ["release", "take-out"], held)
     facts = boss.wake(HELD.split(";", 1)[0], 40)
-    check("AC-327 the hold wakes the Boss with the task and the commit", task in facts and sha[:8] in facts, facts)
+    check("AC-327 the hold wakes the Boss with the task, the commit and what the owner says a landing reaches", task in facts and sha[:8] in facts and "reaches production: the owner said so." in facts, facts)
     stopped = boss.tool("stop_task", id=task, why="take it out")
     check("AC-327 the Boss takes nothing out", stopped[1] and card().get("held"), stopped)
 

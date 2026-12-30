@@ -133,6 +133,7 @@ fn ac327_release_lands_the_very_commit_the_page_showed() {
     assert!(hold(&w, &ours).is_some(), "it replaced the Boss's: held, though nothing else says so now");
     let refused = release(&w.s, &ours, &first, 9).unwrap_err();
     assert!(refused.contains("has another commit in the queue now") && refused.contains(short(&second)), "{refused}");
+    assert_eq!(release(&w.s, &ours, &"0".repeat(40), 9).unwrap_err(), refused, "nor is git asked of a commit it does not have");
     go(&w, &r, 3);
     assert_eq!((status(&w, &ours).as_str(), wakes().len()), ("INTEGRATION", 2), "its own wake, by its own checks");
 

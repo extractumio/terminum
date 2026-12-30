@@ -120,7 +120,7 @@ fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<S
         let new: HashSet<&str> = std::str::from_utf8(&said.stdout).map_err(|e| e.to_string())?.lines().collect();
         return Ok(work.held.iter().filter(|sha| new.contains(sha.as_str())).cloned().collect());
     }
-    Err(format!("git could not compare {} with {}: {}", short(commit), short(target), String::from_utf8_lossy(&said.stderr).trim()))
+    Err(format!("git could not compare {} with {}: {}", short(commit), target.trim_start_matches("refs/remotes/"), String::from_utf8_lossy(&said.stderr).trim()))
 }
 
 /// What stands between a green `candidate` and its publish.
@@ -232,18 +232,21 @@ pub(super) fn passed(tx: &Transaction, key: &str, commit: &str) -> Result<(), St
 /// The owner's Release of `commit`, the one their page showed, on task `id`: it lands as any other, and what it carries
 /// with it.
 pub(crate) fn release(store: &Store, id: &str, commit: &str, at: i64) -> Result<String, String> {
+    let shown = |tx: &Transaction, key: &str| {
+        let held = of(tx, key)?.ok_or_else(|| format!("{id} is not held in the queue."))?;
+        if held.commit != commit { return Err(format!("{id} has another commit in the queue now, {}: look at it again.", short(&held.commit))); }
+        Ok(())
+    };
     let (task, dir, target, work) = store.snapshot(SCHEMA_VERSION, |tx| {
         let t = ops::get(tx, id)?;
+        shown(tx, &t.key)?;                           // before git is asked of a commit it may not have
         Ok((t.clone(), ops::project_place(tx, &t.project)?.2, crate::tasks::integration::read(tx, &t.project)?.target, work(tx, &t.project)?))
     })?;
     let repo = local_dir(&dir);
     let (remote, branch) = target_of(&target)?;
     let with = brought(&repo, &format!("refs/remotes/{remote}/{branch}"), &work, commit)?;
     store.with(|tx| {
-        let held = of(tx, &task.key)?.ok_or_else(|| format!("{id} is not held in the queue."))?;
-        if held.commit != commit {
-            return Err(format!("{id} has another commit in the queue now, {}: look at it again.", short(&held.commit)));
-        }
+        shown(tx, &task.key)?;
         for sha in &with {
             tx.execute("UPDATE boss_commits SET released_at = ?3 WHERE project = ?1 AND commit_sha = ?2 AND released_at IS NULL", (&task.project, sha, at)).map_err(sql)?;
         }
