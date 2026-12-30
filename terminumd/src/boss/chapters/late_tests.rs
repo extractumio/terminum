@@ -178,7 +178,13 @@ async fn ac325_the_hold_is_that_of_the_pane_the_seat_has() {
     begun(&l.app, "b", 1);
     taken(&l.app, "b", 1);
     assert!(queued(&l.app, "b"));
+    // started again before the second one had its brief: its prompt's hook, late, is the outgoing one's by now
+    starts(&l.app, "b", &l.stage.server, "%77").await;
     taken(&l.app, "b", 2);
+    begun(&l.app, "b", 2);
+    taken(&l.app, "b", 2);
+    assert!(queued(&l.app, "b"));
+    taken(&l.app, "b", 3);
     assert!(free("%77") && held(&l.app, "b"));
     starts(&l.app, "b", &l.stage.server, "%77").await;
     // one that stands for a pane the seat has no more, though its agent runs in another, lets go too
