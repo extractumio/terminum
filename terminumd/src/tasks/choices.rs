@@ -163,6 +163,14 @@ pub(crate) fn fit(questions: &str, args: &Value) -> Result<(), String> {
     fits(questions, question(args)?.as_ref())
 }
 
+/// The decisions of a question as recorded, each with its options: its list, else itself where it has options.
+pub(crate) fn each(question: &Value) -> Vec<&Value> {
+    match question["decisions"].as_array() {
+        Some(list) => list.iter().collect(),
+        None => question["options"].is_array().then_some(question).into_iter().collect(),
+    }
+}
+
 /// Each decision of `question` as recorded: its option IDs and its recommended one, in order; none without options.
 fn decisions(tx: &Transaction, question: &str) -> Result<Vec<(Vec<String>, String)>, String> {
     let data: Option<String> = tx.query_row("SELECT json_extract(data, '$.question') FROM events WHERE id = ?1", [question], |r| r.get(0))
@@ -172,10 +180,7 @@ fn decisions(tx: &Transaction, question: &str) -> Result<Vec<(Vec<String>, Strin
         let ids = d["options"].as_array()?.iter().filter_map(|o| o["id"].as_str().map(String::from)).collect();
         Some((ids, d["recommended"].as_str()?.to_string()))
     };
-    Ok(match q["decisions"].as_array() {
-        Some(list) => list.iter().filter_map(one).collect(),
-        None => one(&q).into_iter().collect(),
-    })
+    Ok(each(&q).into_iter().filter_map(one).collect())
 }
 
 /// The question the task still waits on (terminum-dispatcher.md AC-157, AC-285): its agent's last questions, the

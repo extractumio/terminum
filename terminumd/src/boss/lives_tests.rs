@@ -261,13 +261,13 @@ fn ac330_a_chapters_conversation_taken_up_in_another_pane_is_no_chapters_there()
 #[tokio::test]
 async fn ac330_a_hook_the_store_could_not_keep_is_kept_by_the_next() {
     let (app, _) = crate::roles::tests::app("lives-unkept");
-    let h = |session: &str| Heard { key: "tmux:local:t:%1".into(), agent: "claude".into(), session: session.into(), path: "/t".into(), began: Began::Anew, turn: None, at: 1 };
+    let h = |session: &str| Said::Heard(Heard { key: "tmux:local:t:%1".into(), agent: "claude".into(), session: session.into(), path: "/t".into(), began: Began::Anew, turn: None, at: 1 });
     app.boss.talks.lock().push(h("first"));
     let renamed = |from: &str, to: &str| app.tasks.with(|tx| tx.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}")).map_err(sql)).unwrap();
     renamed("conversations", "elsewhere");
     assert!(caught_up(&app).await.is_err());
     app.boss.talks.lock().push(h("second"));
-    assert_eq!(app.boss.talks.lock().iter().map(|h| h.session.clone()).collect::<Vec<_>>(), ["first", "second"]);
+    assert_eq!(app.boss.talks.lock().iter().map(|s| match s { Said::Heard(h) => h.session.clone(), Said::Over(o) => o.session.clone() }).collect::<Vec<_>>(), ["first", "second"]);
     renamed("elsewhere", "conversations");
     assert!(caught_up(&app).await.is_ok() && app.boss.talks.lock().is_empty());
 }

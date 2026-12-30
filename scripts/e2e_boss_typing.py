@@ -39,7 +39,7 @@ FAKE = Path(__file__).with_name("fake_agent.py")
 class Session:
     """A pane of the project with the stand-in for Claude Code in front, which writes down each prompt it takes."""
 
-    def __init__(self, billing, work, name):
+    def __init__(self, billing, work, name, *more):
         self.took, self.go = work.parent / f"{name}.prompts", work.parent / f"{name}.go"
         env = [f"{k}={billing.t.env[k]}" for k in ("TM_HOME", "TM_APP_DIR")]
         # by the program's name terminumd knows it once it started anew and has heard no prompt of it
@@ -47,7 +47,7 @@ class Session:
         claude.parent.mkdir(exist_ok=True)
         if not claude.exists():
             claude.symlink_to(sys.executable)
-        command = shlex.join(["env", *env, str(claude), "-I", str(FAKE), BIN, "--kind", "claude", "--prompts", str(self.took), "--stop-after", str(self.go)])
+        command = shlex.join(["env", *env, str(claude), "-I", str(FAKE), BIN, "--kind", "claude", "--prompts", str(self.took), "--stop-after", str(self.go), *more])
         self.go.touch()                                 # a turn ends at once, but where `works` holds it
         self.pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-c", str(work), command).strip()
         self.key = f"tmux:local:{SOCKET}:{self.pane}"

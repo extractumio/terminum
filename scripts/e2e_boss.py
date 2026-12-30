@@ -221,7 +221,9 @@ def main():
         wait_for(row, lambda r: r.get("says") == "", 20)
         fifth = seat.starts()[-1]
         marked = tmux("list-panes", "-a", "-F", "#{pane_id} #{@terminum-boss}").split("\n")
-        check("AC-318 its restored window is its own again: no second one", panes() == stood, [stood, panes()])
+        # the other window is named after what its shell runs, for a moment its startup file's commands
+        now = wait_for(panes, lambda p: p == stood, 10)
+        check("AC-318 its restored window is its own again: no second one", now == stood, [stood, now])
         check("AC-318 the machine restarted: one seat runs again, a new chapter", len(seat.starts()) == 5 and len(causes()) == 5 and row()["key"].endswith(fifth["pane"])
               and sum(len(line.split()) == 2 for line in marked) == 1, [causes(), marked, row()])
 

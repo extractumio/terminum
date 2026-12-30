@@ -54,11 +54,13 @@ fn with_row(app: &Shared, project: &str, view: Result<Value, String>) -> Result<
 }
 
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
+    // nothing terminumd is typing goes on past the press
     let _still = if change.on == Some(false) { Some(super::typing::still(&app).await) } else { None };
     pressed(&app, project, move |tx, p| seat::change(tx, p, &change)).await
 }
 
-async fn restart(State(app): State<Shared>, Path(project): Path<String>) -> Response {
+pub(super) async fn restart(State(app): State<Shared>, Path(project): Path<String>) -> Response {
+    let _still = super::typing::still(&app).await;
     pressed(&app, project, seat::restart).await
 }
 
@@ -105,5 +107,7 @@ struct Remark {
 }
 
 async fn remark(State(app): State<Shared>, Path((project, row)): Path<(String, i64)>, Json(said): Json<Remark>) -> Response {
-    answer(store(&app, move |tx| journal::remark(tx, &project, row, &said.text, crate::tasks::ops::now())).await)
+    let kept = store(&app, move |tx| journal::remark(tx, &project, row, &said.text, crate::tasks::ops::now())).await;
+    app.boss.soon();                               // the Boss hears of it now
+    answer(kept)
 }

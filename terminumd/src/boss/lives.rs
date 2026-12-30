@@ -142,10 +142,39 @@ pub struct Heard {
     pub at: i64,
 }
 
+/// What ended in a conversation (AC-323).
+#[derive(Clone, Debug)]
+pub struct Over {
+    pub agent: String,
+    pub session: String,
+    pub end: End,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub enum End {
+    /// its main agent's turn, and how: "asks", "failed" or "ended"
+    Turn(String, &'static str),
+    /// none, as this turn runs, whose beginning no hook was heard to say
+    Begun(String),
+    /// its agent
+    Agent,
+}
+
+/// What the hooks said, in the order they came.
+#[derive(Clone, Debug)]
+pub enum Said {
+    Heard(Heard),
+    Over(Over),
+}
+
 /// A main agent's hook that names its conversation and its transcript: kept in the order the hooks came. `sender`: whose
 /// its prompt is, unless the agent's own.
 pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let of = |k: &str| ev[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    if ev["event"] == "SessionEnd" {
+        return over(app, of("agent"), of("session"), End::Agent);
+    }
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
         ("SessionStart", Some("startup" | "clear")) => Began::Anew,
@@ -154,7 +183,24 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     };
     let whose = if ev["own"] == true { ITS_OWN } else { sender };
     let turn = of("turn").filter(|_| event == "UserPromptSubmit").map(|turn| (turn, whose.to_string()));
-    app.boss.talks.lock().push(Heard { key: key.into(), agent, session, path, began, turn, at: now_ms() });
+    push(app, Said::Heard(Heard { key: key.into(), agent, session, path, began, turn, at: now_ms() }));
+}
+
+/// Pane `key`'s main agent ended its turn, on its hooks' word or as its screen shows no subagent at work any more.
+pub fn turn_ended(app: &Shared, key: &str) {
+    if let Some((agent, session, turn, how)) = app.hooks.turn_ended(key) {
+        over(app, Some(agent.into()), Some(session), End::Turn(turn, how));
+    }
+}
+
+fn over(app: &Shared, agent: Option<String>, session: Option<String>, end: End) {
+    if let (Some(agent), Some(session)) = (agent, session) {
+        push(app, Said::Over(Over { agent, session, end, at: now_ms() }));
+    }
+}
+
+fn push(app: &Shared, said: Said) {
+    app.boss.talks.lock().push(said);
     let app = app.clone();
     tokio::spawn(async move { caught_up(&app).await });
 }
@@ -166,21 +212,73 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
     // to its end, whoever asked and went away
     off(move || {
         let _turn = app.boss.hearing.lock();
-        let heard_now = app.boss.talks.lock().clone();
-        if !heard_now.is_empty() {
-            app.tasks.with(|tx| heard_now.iter().try_for_each(|h| heard(tx, h))).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
-            app.boss.talks.lock().drain(..heard_now.len());
+        let said = app.boss.talks.lock().clone();
+        if !said.is_empty() {
+            let kept = |tx: &Transaction| said.iter().try_for_each(|s| match s {
+                Said::Heard(h) => heard(tx, h),
+                Said::Over(o) => ended(tx, o),
+            });
+            app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
+            app.boss.talks.lock().drain(..said.len());
         }
         Ok(())
     }).await
+}
+
+/// The turns of this machine's `panes` that ended, or began, while terminumd was not there to hear it, by the mark their
+/// agent's hook left on the pane (tmux/turnmark.rs): one its hooks have spoken for since is theirs.
+pub fn marked(app: &Shared, panes: &[super::Pane]) {
+    for (pane, .., mark) in panes.iter().filter(|p| !p.3.is_empty()) {
+        let key = app.tmux.local.key(pane);
+        if app.hooks.heard(&key).is_some_and(|(_, over)| over.is_some()) || app.boss.marks.lock().insert(key.clone(), mark.clone()).as_ref() == Some(mark) {
+            continue;
+        }
+        if let Some(m) = crate::tmux::turnmark::parse(mark) {
+            let end = if m.over { End::Turn(m.turn, if m.asks { "asks" } else { "ended" }) } else { End::Begun(m.turn) };
+            over(app, Some(m.agent.into()), Some(m.session), end);
+        }
+    }
+}
+
+/// Conversation `number` is at `turn` since `at` (unix ms), which ended as `how` says.
+fn turned(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, at: i64) -> Result<(), String> {
+    tx.execute("INSERT INTO last_turns (conversation, turn, how, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4", (number, turn, how, at)).map(drop).map_err(sql)
+}
+
+/// The turn of conversation `number` ended, or (no `how`) runs unheard: said once, and nothing where a later one was heard
+/// to begin.
+fn turn_stands(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, at: i64) -> Result<(), String> {
+    let last: Option<(String, bool)> = tx.query_row("SELECT turn, how IS NOT NULL FROM last_turns WHERE conversation = ?1", [number], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    let heard = || tx.query_row("SELECT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation = ?1 AND turn = ?2)", (number, turn), |r| r.get::<_, bool>(0)).map_err(sql);
+    let stands = match &last {
+        Some((last, ended)) if last == turn => !ended && how.is_some(),
+        // one whose beginning was not heard is newer than the last heard of
+        Some(_) => !heard()?,
+        None => true,
+    };
+    if stands { turned(tx, number, turn, how, at) } else { Ok(()) }
+}
+
+/// The number of the conversation `agent` calls `session`.
+fn number(tx: &Transaction, agent: &str, session: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT id FROM conversations WHERE agent = ?1 AND session = ?2", (agent, session), |r| r.get(0)).optional().map_err(sql)
+}
+
+/// Keeps what ended in a conversation that is known; with its agent, its turn and its subagents' clocks are over.
+pub fn ended(tx: &Transaction, o: &Over) -> Result<(), String> {
+    let Some(number) = number(tx, &o.agent, &o.session)? else { return Ok(()) };
+    match &o.end {
+        End::Turn(turn, how) => turn_stands(tx, number, turn, Some(how), o.at),
+        End::Begun(turn) => turn_stands(tx, number, turn, None, o.at),
+        End::Agent => ["last_turns", "quiet_subs"].iter().try_for_each(|table| tx.execute(&format!("DELETE FROM {table} WHERE conversation = ?1"), [number]).map(drop).map_err(sql)),
+    }
 }
 
 /// Keeps where conversation `h` runs, and who began its turn.
 pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
     let life: Option<i64> = tx.query_row("SELECT l.id FROM session_lives l WHERE l.pane_key = ?1 AND l.gone = 0
         AND EXISTS (SELECT 1 FROM session_stays s WHERE s.life = l.id AND s.ended_at IS NULL)", [&h.key], |r| r.get(0)).optional().map_err(sql)?;
-    let known: Option<i64> = tx.query_row("SELECT id FROM conversations WHERE agent = ?1 AND session = ?2", (&h.agent, &h.session), |r| r.get(0)).optional().map_err(sql)?;
-    let number = match (known, life) {
+    let number = match (number(tx, &h.agent, &h.session)?, life) {
         (None, None) => return Ok(()),                       // no project's, and none knew it
         (Some(number), _) => {
             tx.execute("UPDATE conversations SET path = ?2 WHERE id = ?1 AND path <> ?2", (number, &h.path)).map_err(sql)?;
@@ -192,7 +290,9 @@ pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
         }
     };
     let last: Option<Option<i64>> = tx.query_row("SELECT life FROM conversation_runs WHERE conversation = ?1 ORDER BY id DESC LIMIT 1", [number], |r| r.get(0)).optional().map_err(sql)?;
-    if last != Some(life) {
+    // back in a pane that held another meanwhile, it is in front there again
+    let front: Option<i64> = tx.query_row("SELECT conversation FROM conversation_runs WHERE life = ?1 ORDER BY id DESC LIMIT 1", [life], |r| r.get(0)).optional().map_err(sql)?;
+    if last != Some(life) || life.is_some() && front != Some(number) {
         let from = match last {
             None if h.began == Began::Anew => 0,
             // resumed out of another pane, heard before its first prompt: what it said until then was said there
@@ -203,6 +303,7 @@ pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
     }
     if let (Some((turn, sender)), Some(_)) = (&h.turn, life) {
         tx.execute("INSERT INTO conversation_turns (conversation, turn, sender) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING", (number, turn, sender)).map_err(sql)?;
+        turned(tx, number, turn, None, h.at)?;
     }
     Ok(())
 }

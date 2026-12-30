@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::seat::{self, Seat, State};
-use super::{constitution, journal, notes};
+use super::{constitution, journal, notes, wakes};
 use crate::app::Shared;
 use crate::dispatcher::SeatMiss as Miss;
 use crate::roles::bosspast;
@@ -66,7 +66,7 @@ fn prompt(chapter: i64) -> String {
 }
 
 /// Whether `text` begins as that prompt does, whatever its chapter: terminumd's words, not the owner's.
-pub(crate) fn asks(text: &str) -> bool {
+pub(super) fn asks(text: &str) -> bool {
     let id = text.strip_prefix(OPENS).and_then(|t| t.strip_prefix(PREFIX));
     id.is_some_and(|t| t.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(THEN))
 }
@@ -76,6 +76,7 @@ pub(super) async fn give(app: &Shared, s: &Seat, server: &Server, pane: &str) ->
     let Some(owed) = s.owed.clone().filter(|o| s.state == State::On && s.heard && o.tries < TRIES && o.waited(ops::now(), AGAIN_AFTER)) else { return Ok(false) };
     let (project, chapter, words) = (s.project.clone(), owed.chapter, prompt(owed.chapter));
     let (was, before) = (s.pane.clone(), owed.clone());
+    let _still = super::typing::still(app).await;
     let go = async move { store(app, move |tx| typed(tx, &project, was.as_deref(), &before, ops::now())).await };
     let done = crate::dispatcher::type_into_seat(app, server, pane, (super::start::MARK, s.mark.as_deref().unwrap_or("")), &words, "boss.brief", go).await;
     match &done {
@@ -162,13 +163,27 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
         crate::sent::redact_json(&mut rows);
         said.push_str(&format!("\n\n{title}:\n{}", if rows == json!([]) { "none".into() } else { rows.to_string() }));
     }
+    // read again, it tells of none: what waits by then comes with its own prompt
+    let woke = if kept.again { None } else { wakes::of_brief(app, project).await? };
+    super::lives::caught_up(app).await?;
     let p = project.to_string();
-    store(app, move |tx| {
+    let told = store(app, move |tx| {
         if going(tx, &p)?.is_none_or(|c| c.0 != kept.chapter) {
             return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
         }
-        tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed' AND ?2", (kept.chapter, main)).map(drop).map_err(sql)
+        let read = tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed' AND ?2", (kept.chapter, main)).map_err(sql)? == 1;
+        match woke {
+            // what changed while they were gathered comes with a prompt instead
+            Some(facts) if read && wakes::stand(tx, &p, &facts.told)? => {
+                wakes::given(tx, &p, &facts.told, "Given to the Boss with its brief.", ops::now())?;
+                Ok(Some(facts.text))
+            }
+            _ => Ok(None),
+        }
     }).await?;
+    if let Some(facts) = told {
+        said.push_str(&format!("\n\nWhat would have woken you, and waits:\n{facts}"));
+    }
     app.boss.soon();
     Ok(said)
 }

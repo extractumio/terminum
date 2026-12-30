@@ -226,7 +226,7 @@ async fn ac330_a_search_of_a_session_that_moved_meanwhile_is_refused_whole() {
     let before = was().await.unwrap();
     assert!(super::unmoved(&b.app, "api", &json!({}), before.clone()).await.is_ok());
     // its conversation goes on in web's pane, by a hook the store has not taken yet
-    b.app.boss.talks.lock().push(lives::Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: now_ms() });
+    b.app.boss.talks.lock().push(lives::Said::Heard(lives::Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: now_ms() }));
     assert_eq!(super::unmoved(&b.app, "api", &json!({}), before).await.err().unwrap(), "%7 moved, closed or went on in another pane while it was read: ask again.");
     let before = was().await.unwrap();
     b.put(&[SEAT], &["tmux:local:t:%8", SEVEN]);

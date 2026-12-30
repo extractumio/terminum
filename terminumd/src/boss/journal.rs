@@ -23,8 +23,9 @@ const PAGE: usize = 100;
 /// What a look with nothing to do answers (AC-324).
 const ON_PLAN: &str = "on plan";
 
-/// Whose row it is; `look` and `wake` are what a look and a wake will write (AC-323, AC-324).
+/// Whose row it is; `look` is what a look will write (AC-324).
 pub(crate) const ACT: &str = "act";
+pub(super) const WAKE: &str = "wake";
 const SEAT: &str = "seat";
 
 /// A row as it is opened.
@@ -97,6 +98,7 @@ pub(super) fn seat(tx: &Transaction, project: &str, what: &str, cause: &str, at:
 pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
     tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
+    super::wakes::prune(tx, old)?;
     tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
 }
 
@@ -143,7 +145,8 @@ impl Show {
 }
 
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
-/// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start.
+/// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
+/// `waits`.
 pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
     let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
     let more = rows.len() > PAGE;
@@ -159,8 +162,10 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
         let at: i64 = r.get(1)?;
-        let outcome = text(8)?.unwrap_or_else(|| if at < up { "unknown" } else { "running" }.into());
-        Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": text(2)?, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
+        let kind = text(2)?;
+        let open = if kind.as_deref() == Some(WAKE) { "waits" } else if at < up { "unknown" } else { "running" };
+        let outcome = text(8)?.unwrap_or_else(|| open.into());
+        Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
             "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default()}))
     })
 }
@@ -189,14 +194,19 @@ pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up:
     Ok((rows, left))
 }
 
-/// The owner's remark on `project`'s row, as it is kept.
+/// The owner's remark on `project`'s row, as it is kept; it wakes the Boss (AC-323).
 pub(super) fn remark(tx: &Transaction, project: &str, row: i64, text: &str, at: i64) -> Result<Value, String> {
     let text = clean(text);
     if text.is_empty() || text.chars().count() > REMARK_MOST {
         return Err(format!("A remark: 1 to {REMARK_MOST} characters."));
     }
     let kept = tx.execute("INSERT INTO boss_remarks (row, text, at) SELECT id, ?3, ?4 FROM boss_journal WHERE id = ?1 AND project = ?2", (row, project, &text, at)).map_err(sql)?;
-    if kept == 1 { Ok(json!({"id": tx.last_insert_rowid(), "text": text, "at": at})) } else { Err("That row is gone: rows are kept 180 days.".into()) }
+    if kept == 0 {
+        return Err("That row is gone: rows are kept 180 days.".into());
+    }
+    let id = tx.last_insert_rowid();
+    super::wakes::remarked(tx, project, row, id, &text, at)?;
+    Ok(json!({"id": id, "text": text, "at": at}))
 }
 
 #[cfg(test)]

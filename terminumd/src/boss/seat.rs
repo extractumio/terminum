@@ -175,6 +175,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
             }
             // its agent still ending keeps the seat: nothing starts anew
             begin(tx, project, (was == State::Off).then_some(TURNED_ON))?;
+            super::wakes::turned_on(tx, project, ops::now())?;
             journal::seat(tx, project, "Turned on", "by the owner", ops::now())
         }
         (Some(false), State::On) => {
@@ -246,6 +247,7 @@ pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool
         return Ok(true);
     }
     ended(tx, project, at)?;
+    super::wakes::begins(tx, project, at)?;
     // the start's first conversation says why the start was made; a later one is the owner's /clear or resume
     tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at, brief)
         SELECT project, ?2, CASE WHEN ?3 THEN 'a new conversation' ELSE why END, ?4, 'owed' FROM boss_seats WHERE project = ?1", (project, session, seat.heard, at)).map_err(sql)?;

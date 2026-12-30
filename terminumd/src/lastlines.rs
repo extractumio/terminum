@@ -92,6 +92,12 @@ pub fn rows(lines: &[String], shows: impl Fn(&str) -> bool) -> Vec<Row> {
     }).collect()
 }
 
+/// The last `lines` lines of `pane` as they stand now, as plain text; or tmux's error.
+pub async fn shown(server: &Server, pane: &str, lines: usize) -> Result<String, String> {
+    let rows = server.run(format!("capture-pane -p -J -t {pane} -S -{lines}")).await.map_err(|e| e.to_string())?;
+    Ok(tail(&[rows.iter().map(|l| crate::termtext::clean(l, false)).collect()], lines))
+}
+
 /// The last `n` lines of `parts` (each a capture), in order: lines' trailing blanks and each
 /// part's trailing blank lines dropped (a screen's empty bottom).
 pub fn tail(parts: &[Vec<String>], n: usize) -> String {

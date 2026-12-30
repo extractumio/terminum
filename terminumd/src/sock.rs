@@ -148,7 +148,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         return StatusCode::NO_CONTENT.into_response();
     }
     if ev["event"] == "Heard" {
-        if let Some(n) = ev["lines"].as_u64() {
+        if let Some(n) = ev["lines"].as_u64().filter(|n| !crate::boss::wakes::heard(&app, &key, *n)) {
             crate::tasks::tell::heard(&app, &key, n);   // the lines it printed (AC-114)
         }
         return StatusCode::NO_CONTENT.into_response();
@@ -203,7 +203,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     let prompt = ev["prompt"].as_str().filter(|_| ev["event"] == "UserPromptSubmit" && whose == crate::tmux::hookstate::Whose::Main && ev["own"] != true);
     // who typed it: Dispatcher's gate, the project's Boss, a manager (send_to_session; as a human's for AC-131), else the human (AC-147)
     let sender = match prompt {
-        Some(p) if app.dispatcher.typed_it(&key, p) => crate::tasks::store::DISPATCHER,
+        Some(p) if app.dispatcher.typed_it(&key, p) || app.boss.holds(&key) && crate::boss::ours(p) => crate::tasks::store::DISPATCHER,
         Some(p) if app.sent.bosses.has(&key, p, true) => crate::inputs::BOSS,
         Some(p) if app.sent.managers.has(&key, p, true) => crate::inputs::MANAGER,
         _ => crate::tasks::store::HUMAN,
@@ -230,7 +230,9 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     }
     let remind = crate::plans::hook_event(&app, &key, &ev, whose);
     let prompt_notice = prompt.is_some() && crate::tmux::hookstate::prompt_context(&ev);
-    let (context, lines) = if prompt_notice || crate::plans::carries_context(&ev, whose) {
+    let (context, lines) = if prompt_notice && let Some((facts, n)) = crate::boss::wakes::handed(&app, &key, &ev) {
+        (Some(facts), Some(n))                         // a wake's prompt in a Boss's seat (terminum-boss.md AC-323)
+    } else if prompt_notice || crate::plans::carries_context(&ev, whose) {
         crate::tasks::tell::with_lines(&app, &key, remind, prompt_notice)
     } else {
         (remind, None)

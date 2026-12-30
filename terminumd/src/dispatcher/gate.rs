@@ -281,7 +281,7 @@ fn at_the_keys(clients: &[String], now: i64, pane: &str, quiet: Duration) -> boo
 
 /// Whether a human was at `pane`'s keys within `quiet` (AC-285's kept answer): in the page or by an agent's prompt
 /// there, as terminumd saw it, or in a tmux client attached by hand, as its server says.
-pub(super) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
+pub(crate) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
     if std::time::Instant::now().checked_sub(quiet).is_none_or(|since| app.inputs.human_since(&server.key(pane), since)) {
         return Ok(true);
     }

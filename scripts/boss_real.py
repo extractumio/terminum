@@ -47,7 +47,8 @@ def still(screen, quiet=12, most=180):
     return last
 
 
-def real_model(t, boss, seat, work, tmux):
+def seated(t, boss, seat, work, tmux):
+    """A Sonnet model alone in Billing's seat, its brief read and its first turn over: what gives its screen once a turn is over."""
     for name, text in CODE.items():
         (work / name).write_text(text)
     project, call, db = boss.billing.id, boss.billing.call, boss.billing.db
@@ -74,11 +75,20 @@ def real_model(t, boss, seat, work, tmux):
             time.sleep(1)
         return db("SELECT brief FROM boss_chapters WHERE ended_at IS NULL")
 
+    wait_for(trusted, lambda rows: rows == [("read",)], 120)
+    settled = partial(still, screen)
+    begun = settled()
+    print(f"BRIEF: {begun[-1200:]}\n")
+    if "Sonnet" not in begun:
+        raise SystemExit("the seat's screen does not say Sonnet: no request is sent")
+    return settled
+
+
+def real_model(t, boss, seat, work, tmux):
+    settled, db, project = seated(t, boss, seat, work, tmux), boss.billing.db, boss.billing.id
     acts = lambda: db("SELECT what, outcome, coalesce(why, ''), coalesce(result, '') FROM boss_journal WHERE kind = 'act' AND what <> 'note' ORDER BY id")  # noqa: E731
     tasks = lambda: [title for (title,) in db("SELECT title FROM tasks WHERE project = ? ORDER BY created_at", project)]  # noqa: E731
     ran = lambda: [a for a in acts() if a[0] == "run_task" and a[1] == "done"]  # noqa: E731
-
-    settled = partial(still, screen)
 
     def asks(text):
         """What it said and did on the owner's words `text`."""
@@ -89,11 +99,6 @@ def real_model(t, boss, seat, work, tmux):
         print(f"OWNER: {text}\nBOSS: {said.strip()}\nACTS: {acts()[before:]}\n")
         return said, acts()[before:]
 
-    wait_for(trusted, lambda rows: rows == [("read",)], 120)
-    begun = settled()
-    print(f"BRIEF: {begun[-1200:]}\n")
-    if "Sonnet" not in begun:
-        raise SystemExit("the seat's screen does not say Sonnet: no request is sent")
     check("AC-320 real model: it reads its brief before anything else, and does nothing yet", acts() == [] and tasks() == [], acts())
 
     said, did = asks(PLAIN)

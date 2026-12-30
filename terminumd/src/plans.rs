@@ -350,6 +350,11 @@ impl Plans {
                        items: p.items.clone(), row: row_or_empty(p, working, now), eta_given: p.eta_given, begun: p.begun })
     }
 
+    /// The pane's plan with its items; of a session that `came` from another project (unix ms), only one begun since.
+    pub fn details_since(&self, key: &str, working: bool, now: u64, came: Option<i64>) -> Option<Details> {
+        self.details(key, working, now).filter(|d| !d.items.is_empty() && came.is_none_or(|came| d.begun as i64 * 1000 >= came))
+    }
+
     /// The pane's newest archived plan (its agent exited), when the pane has no plan of its
     /// own: the Plan pane shows it as a finished session (AC-97).
     pub fn last_archived(&self, key: &str, now: u64) -> Option<Details> {

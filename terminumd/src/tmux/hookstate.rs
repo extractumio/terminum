@@ -12,7 +12,7 @@
 //! to end makes none. Codex has no
 //! failure event and no question event: its done and its questions are the screen's.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -46,8 +46,11 @@ struct Rec {
     state: Option<State>,
     tool: String,
     why: String,
-    subs: BTreeSet<String>,
+    /// its subagents counted now, by their IDs
+    subs: BTreeMap<String, subs::Sub>,
     at: Instant,
+    /// the main agent's own last event
+    main_at: Instant,
     turn: String,
     stopped: Option<String>,
     command: Option<String>,
@@ -163,7 +166,7 @@ fn s(ev: &Value, k: &str) -> String {
 
 /// Subagent `sub` ended: the last after its turn's Stop ends the turn, whatever a background one last asked.
 fn sub_ended(r: &mut Rec, sub: &str) {
-    if r.subs.remove(sub) && r.stopped.is_some() && r.subs.is_empty() {
+    if r.subs.remove(sub).is_some() && r.stopped.is_some() && r.subs.is_empty() {
         r.state = Some(State::Done);
         (r.ended, r.counted) = (true, true);
     }
@@ -232,7 +235,7 @@ impl Hooks {
             return Some(false);
         }
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
-            why: String::new(), subs: BTreeSet::new(), at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
+            why: String::new(), subs: BTreeMap::new(), at: now, main_at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
             start_cwd: String::new(), launch: None, front: None });
         if let Some(began) = began {
             (r.turn, r.start_cwd, r.launch) = began;
@@ -251,6 +254,7 @@ impl Hooks {
         if *whose == Whose::Stale && r.turn != turn {
             return Some(false);
         }
+        r.spoke(&s(ev, "sub"), &name, now);
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
         if main_cwd && name == "SessionStart" && r.start_cwd.is_empty() {
@@ -319,7 +323,7 @@ impl Hooks {
             // a subagent's failure is its own: the agent goes on; it ends as a SubagentStop does
             "StopFailure" if !s(ev, "sub").is_empty() => sub_ended(r, &s(ev, "sub")),
             "StopFailure" => { end(r, State::Failed); r.why = s(ev, "error"); }
-            "SubagentStart" if !stopped => { r.subs.insert(s(ev, "sub")); working(r); }
+            "SubagentStart" if !stopped => { r.subs.insert(s(ev, "sub"), subs::Sub::new(&s(ev, "subtype"), now)); working(r); }
             "SubagentStop" => sub_ended(r, &s(ev, "sub")),
             // the main agent's context compacted (a subagent's is its own): its session counts one more (AC-293)
             "PostCompact" if s(ev, "sub").is_empty() && !session.is_empty() => {
@@ -485,6 +489,8 @@ impl Hooks {
 #[path = "hookstate_front.rs"]
 mod front;
 pub(crate) use front::asks_in_dialog;
+#[path = "hookstate_subs.rs"]
+pub(crate) mod subs;
 
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
