@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """A full run on a quiet machine (spec AC-146). Before a release's full run, and before a task's first
-timed check, the load average is looked at: over the limit it waits, a look each minute, and once the
-load is low it starts 3 minutes later, those minutes looked at too. After 15 minutes a release gives up;
+timed check, the machine is looked at (gauge): over the limit it waits, a look each minute, and once it is
+quiet it starts 3 minutes later, those minutes looked at too. After 15 minutes a release gives up;
 a task skips its timed checks, saying so at the end in red. While a full run (a release's, a rehearsal's or `make check`'s, about
-70 minutes) holds its turn, a task skips them at once: a 15-minute wait would seldom see it end. TM_GATE_LOAD sets the limit (the cores' count: above a working day's load, below a build's).
+70 minutes) holds its turn, a task skips them at once: a 15-minute wait would seldom see it end.
+A look on Linux does a second of CPU work and judges how long it took: in a workspace on a shared host the load average
+is the whole host's, and the cgroup's cpu.pressure stays low while an idle workspace is given no CPU. On a Mac it judges
+the load average, at most the cores' count (above a working day's load, below a build's); TM_GATE_LOAD sets a limit
+of the load average anywhere.
 While a task's gate waits, no tree's cargo step starts a build (holds_back): the builds running end, so the load the
 heavy-build slots make falls; a cargo step waits so 15 minutes at most.
 
@@ -24,32 +28,45 @@ HOLD_S = 180
 LIMIT_S = 900
 MINUTES = f"for {LIMIT_S // 60} minutes"   # how long a gate that gave up waited
 BUSY = 75
+WORK_S = 1.3   # above an ordinary build's 1.0-1.3, below 1.5, where the CPUs run short: spec §9, the gate's figure
 GATES = "terminum-gate.waits"   # held shared by each task's gate while it waits
 
 
-def limit():
+def second_of_work():
+    """How long a second of CPU work takes now, in seconds: 1 on a free CPU, more by all that keeps CPUs from this
+    process: its workspace's own work past the CPUs it may use, or a busy host."""
+    began, spent = time.perf_counter(), time.thread_time()
+    while (worked := time.thread_time() - spent) < 1:
+        pass
+    return (time.perf_counter() - began) / worked
+
+
+def gauge():
+    """What a look judges, as (words, unit, the figure now, the most on a quiet machine)."""
     try:
-        return float(os.environ["TM_GATE_LOAD"])
+        top = float(os.environ["TM_GATE_LOAD"])
     except (KeyError, ValueError):
-        return os.cpu_count() or 2
+        if sys.platform == "linux":   # a workspace's or a container's load average may be its whole host's
+            return "1 s of CPU work takes", " s", second_of_work(), WORK_S
+        top = os.cpu_count() or 2
+    return "load", "", os.getloadavg()[0], top
 
 
 def fmt(number):
     return f"{number:.1f}".removesuffix(".0")
 
 
-def wait(busy=lambda: None, load=lambda: os.getloadavg()[0], say=print, clock=time.monotonic, sleep=time.sleep):
+def wait(busy=lambda: None, gauge=gauge, say=print, clock=time.monotonic, sleep=time.sleep):
     """None once the machine is quiet, else why it was still busy after LIMIT_S (MINUTES). busy(): why the machine
-    is busy besides its load (a release, another full run), or None."""
-    top = limit()
-
+    is busy besides what gauge() tells (a release, another full run), or None."""
     def look():
-        now = load()
-        return now, busy() or (f"load {fmt(now)} over {fmt(top)}" if now > top else None)
+        words, unit, now, top = gauge()
+        now, seen = round(now, 1), f"{words} {fmt(now)}{unit}"   # judged as said
+        return f"{seen}, at most {fmt(top)}{unit}", busy() or (f"{seen} over {fmt(top)}{unit}" if now > top else None)
 
-    now, why = look()
+    seen, why = look()
     if why is None:
-        say(f"gate: load {fmt(now)}, at most {fmt(top)}: starting")
+        say(f"gate: {seen}: starting")
         return None
     say(f"gate: {why}: waiting, a look each minute, {LIMIT_S // 60} minutes at most")
     began, quiet = clock(), None
@@ -57,7 +74,7 @@ def wait(busy=lambda: None, load=lambda: os.getloadavg()[0], say=print, clock=ti
         if quiet is None and clock() - began >= LIMIT_S:   # once quiet, its 3 minutes may end past the 15
             return why
         sleep(LOOK_S)
-        now, why = look()
+        seen, why = look()
         if why:
             quiet = None
             say(f"gate: {why}: still waiting")
@@ -65,9 +82,9 @@ def wait(busy=lambda: None, load=lambda: os.getloadavg()[0], say=print, clock=ti
         if quiet is None:
             quiet = clock()
         if clock() - quiet >= HOLD_S:
-            say(f"gate: load {fmt(now)}, at most {fmt(top)} for {HOLD_S // 60} minutes: starting")
+            say(f"gate: {seen} for {HOLD_S // 60} minutes: starting")
             return None
-        say(f"gate: load {fmt(now)}, at most {fmt(top)}: starting once it stays so for {HOLD_S // 60} minutes")
+        say(f"gate: {seen}: starting once it stays so for {HOLD_S // 60} minutes")
 
 
 class Turn(TreeTurn):
