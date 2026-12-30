@@ -88,9 +88,9 @@ def main():
         env = {**t.env, "TMUX": f"{sock},1,0", "TMUX_PANE": pane}
         took = []
 
-        def hook(agent, ev, pane_env=None):
+        def hook(agent, ev, pane_env=None, flag=()):
             start = time.monotonic()
-            p = subprocess.run([BIN, "hook", agent], input=json.dumps(ev), capture_output=True, text=True, env={**env, **(pane_env or {})})
+            p = subprocess.run([BIN, "hook", agent, *flag], input=json.dumps(ev), capture_output=True, text=True, env={**env, **(pane_env or {})})
             took.append(time.monotonic() - start)
             return p
 
@@ -344,8 +344,13 @@ def main():
         asked("codex", "ask", "a2")
         r = seen(pane, lambda r: r["state"] == "working" and not r.get("turnOver"))
         check("AC-39 the next prompt answers it", r is not None, r)
-        hook("codex", {"hook_event_name": "PreToolUse", "session_id": "ask", "turn_id": "a2", "tool_name": "request_user_input_async",
-                       "tool_input": {"questions": [{"title": "Mask them", "options": ["Yes", "No"]}]}})
+        asks = {"hook_event_name": "PreToolUse", "session_id": "ask", "turn_id": "a2", "tool_name": "request_user_input_async",
+                "tool_input": {"questions": [{"title": "Mask them", "options": ["Yes", "No"]}]}}
+        p = hook("codex", asks, flag=["--ask-mark"])
+        got = tmux("display", "-p", "-t", pane, "#{@terminum-turn}").strip(), p.stdout, p.returncode, seen(pane, lambda r: r.get("why"), 1)
+        check("AC-322 the hook Codex waits for marks its question, prints nothing and sends nothing", got == ("codex ask a2 asking", "", 0, None), got)
+        hook("codex", asks)
+        check("AC-39 the hook of every tool sends it", seen(pane, lambda r: r.get("why") == "Mask them", 3) is not None)
         hook("codex", {"hook_event_name": "PostToolUse", "session_id": "ask", "turn_id": "a2", "tool_name": "request_user_input_async", "tool_input": {}})
         check("AC-39 Codex's async question lets its turn go on", seen(pane, lambda r: r["state"] == "working", 3) is not None)
         hook("codex", {"hook_event_name": "Stop", "session_id": "ask", "turn_id": "a2", "last_assistant_message": "Done."})

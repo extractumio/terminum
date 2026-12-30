@@ -291,7 +291,7 @@ impl Hooks {
             }
             "PreToolUse" if !stopped => {
                 let tool = s(ev, "tool");
-                if asks_beside(&tool) {   // it answers at once, the question stands
+                if asks_beside(&tool) && *whose == Whose::Main {   // it answers at once, the question stands
                     r.asked = true;
                     r.why = s(ev, "message");
                 } else if asks_in_dialog(&tool) {

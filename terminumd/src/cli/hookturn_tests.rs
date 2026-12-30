@@ -159,14 +159,13 @@ fn ac322_the_hook_codex_waits_for_marks_its_question_whatever_the_mark() {
     sub["sub"] = json!("a1");
     keep(&sub, At::Held);
     assert_eq!(pane.mark(), "codex s1 t3 asking");
-    // a Codex that does not run that hook: the one of every tool finds no mark too, and one of a turn before changes nothing
-    pane.say("codex", "UserPromptSubmit", "s1", "t4");
-    unread();
-    ask("t4", At::First);
-    assert_eq!(pane.mark(), "codex s1 t4 asking");
+    // the hook of every tool, come in a later turn, changes neither that turn's mark nor its missing one
     pane.say("codex", "UserPromptSubmit", "s1", "t5");
-    ask("t4", At::First);
+    ask("t3", At::First);
     assert_eq!(pane.mark(), "codex s1 t5 working");
+    unread();
+    ask("t3", At::First);
+    assert_eq!(pane.mark(), "");
 }
 
 /// AC-39, terminum-boss.md AC-323: a Codex's Stop says by the mark that its turn asked, which a terminumd started since
@@ -191,8 +190,14 @@ fn ac39_ac323_a_stop_says_the_question_its_pane_is_marked_with() {
     let mut others = vec![stop("t2"), stop(""), pane.event("codex", "StopFailure", "s1", "t1"), pane.event("claude", "Stop", "s1", "t1"), stop("t1")];
     others[4]["sub"] = json!("a1");
     assert!(others.iter().all(|ev| !leaves_question(ev)));
-    // the turn after it asked nothing
+    // of two terminums' hooks for one end the later finds it marked; not one of a turn that went on after an end
     pane.say("codex", "Stop", "s1", "t1");
+    assert_eq!(pane.mark(), "codex s1 t1 asked");
+    assert!(leaves_question(&stop("t1")));
+    let mut on = stop("t1");
+    on["stop_active"] = json!(true);
+    assert!(!leaves_question(&on));
+    // the turn after it asked nothing
     pane.say("codex", "UserPromptSubmit", "s1", "t2");
     assert!(!leaves_question(&stop("t2")));
 }

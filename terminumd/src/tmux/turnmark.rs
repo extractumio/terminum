@@ -78,8 +78,7 @@ pub fn in_doubt() -> (String, String) {
     (format!("#{{||:{},{}}}", says(ASKING), says(ASKED)), format!("#{{s/ {ASKED}$/ {ASKING}/:{OPTION}}}"))
 }
 
-/// The tmux format that is true while the pane's mark is exactly `value`, one that `value` made or `parse` took, or, "",
-/// while it carries none.
+/// The tmux format that is true while the pane's mark is exactly `value`, one that `value` made or `parse` took.
 pub fn is(value: &str) -> String {
     format!("#{{==:#{{{OPTION}}},{value}}}")
 }

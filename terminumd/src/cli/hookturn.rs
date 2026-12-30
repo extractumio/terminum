@@ -64,14 +64,13 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
         },
         ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
         // it answers at once and the turn goes on: the question stands beside it. Codex waits for this hook, so the turn it
-        // names is the one at work, whatever mark tmux holds
+        // names is the one at work, whatever mark tmux holds, and also where an event the hook could not read took it
         ("PreToolUse", At::Held) if asks_beside(s("tool")) => set(&turnmark::asking(&turnmark::value(agent, session, turn, false)?)),
-        // and in the background, for a Codex that does not run that one: it may come after its turn's end or the next
-        // prompt. With no mark, an event the hook could not read took it
+        // and in the background, for a Codex that does not run that one: it may come after its turn's end, or in a later turn,
+        // whose mark or missing mark it leaves
         ("PreToolUse", At::First) if asks_beside(s("tool")) => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
-            let asking = turnmark::asking(&working);
-            [from(&working, &asking), words(&[";"]), from("", &asking), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
+            [from(&working, &turnmark::asking(&working)), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
         }
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {
@@ -96,14 +95,17 @@ pub(super) fn keep(ev: &Value, at: At) {
 }
 
 /// Whether the turn that `ev`, the main agent's Stop, ends leaves a question Codex asked beside it, by its pane's mark:
-/// asked of tmux for Codex alone, which has such a tool.
+/// asked of tmux for Codex alone, which has such a tool. `asked`: another terminum's hook marked this same end first (a
+/// Mac's on a host beside the host's own); of a turn that went on after an end, that mark is the end's before.
 pub(super) fn leaves_question(ev: &Value) -> bool {
     let s = |k: &str| ev[k].as_str().unwrap_or("");
     if s("agent") != "codex" || s("event") != "Stop" || !s("sub").is_empty() || ev["asks"] == true {
         return false;
     }
     let Some(working) = turnmark::value("codex", s("session"), s("turn"), false) else { return false };
-    tmux(s("socket_path"), &words(&["display-message", "-p", "-t", s("pane"), &turnmark::is(&turnmark::asking(&working))])).trim() == "1"
+    let (asking, asked) = (turnmark::asking(&working), turnmark::asked(&working));
+    let mark = tmux(s("socket_path"), &words(&["display-message", "-p", "-t", s("pane"), &format!("#{{{OPTION}}}")]));
+    mark.trim() == asking || mark.trim() == asked && ev["stop_active"] != true
 }
 
 /// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
