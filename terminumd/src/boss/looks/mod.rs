@@ -146,7 +146,7 @@ async fn drafted(server: &Server, pane: &str) -> Result<bool, String> {
 /// either.
 async fn miss(app: &Shared, s: &Seat, server: &Server, pane: &str) -> Result<bool, String> {
     let _still = super::typing::still(app).await;
-    let _held = server.typing(pane).lock_owned().await;
+    let queue = server.typing(pane).lock_owned().await;
     let (true, Some(place)) = (!human_at(app, server, pane, HANDS_OFF).await.unwrap_or(true), app.tmux.resolve(&server.key(pane))) else { return Ok(false) };
     if drafted(server, pane).await? {
         return Ok(false);
@@ -156,6 +156,7 @@ async fn miss(app: &Shared, s: &Seat, server: &Server, pane: &str) -> Result<boo
         // kept with the start it makes: one that cannot be made is a failed start, as any (AC-318)
         let mut was = s.clone();
         was.missed = Some(Missed::Restarted);
+        super::chapters::keep(app, &s.project, queue, None);
         super::again(app, &was, Some(place), &none_since(s.digest, ops::now()).to_lowercase(), None).await?;
         return Ok(true);
     }
@@ -180,10 +181,15 @@ fn reported(tx: &Transaction, was: &Seat, at: i64) -> Result<bool, String> {
     Ok(true)
 }
 
-/// "No look since 10:15", with its day where that is not today.
+/// "No look since 10:15".
 fn none_since(digest: i64, now: i64) -> String {
-    let (then, today) = (stamp(digest), stamp(now));
-    format!("No look since {}", match then.split_once(' ') { Some((day, time)) if today.starts_with(day) => time, _ => &then })
+    format!("No look since {}", clock(digest, now))
+}
+
+/// "10:15", with its day where that is not today.
+pub(super) fn clock(at: i64, now: i64) -> String {
+    let (then, today) = (stamp(at), stamp(now));
+    match then.split_once(' ') { Some((day, time)) if today.starts_with(day) => time.into(), _ => then }
 }
 
 /// What the row of the seat `s` says, with what is to be said of its looks before `says`; `draft`: one is held back.

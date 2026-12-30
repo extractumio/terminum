@@ -6,8 +6,9 @@ import { askConfirm } from "./dialogs.js";
 import { api } from "./kanbanutil.js";
 import { when } from "./listparts.js";
 
-/** What a chapter says in the list: when it ran and why it began. */
-export const chapterLine = (c) => `${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}`;
+/** What a chapter says in the list: its number, by which the Boss's tools name it too, when it ran, why it began, and the
+ *  note it left the next one (AC-325). */
+export const chapterLine = (c) => `${c.number} · ${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}${c.note ? `\n${c.note}` : ""}`;
 export const NO_CHAPTERS = "No chapter yet: the first begins when its agent starts.";
 
 /** The Boss panel of a project (bosspanel.js). */
@@ -26,12 +27,12 @@ export function bossMenu({ list, projects, menu, showText, say }) {
     off: (p) => tried(() => api(bossUrl(p.id), { method: "PUT", body: { on: false } })),
     // a Boss that does not start has nothing to lose; one that runs is asked about, as closing a pane is
     restart: (p) => tried(async () => {
-      if (p.boss.state === "on" && !await askConfirm(`Restart the Boss of ${p.name}? Its agent ends at once and a new conversation begins. The old one stays under Past chapters by its dates alone.`, "Restart")) return;
+      if (p.boss.state === "on" && !await askConfirm(`Restart the Boss of ${p.name}? Its agent ends at once and a new conversation begins. The old one stays under Past chapters.`, "Restart")) return;
       await api(`${bossUrl(p.id)}/restart`, { method: "POST" });
     }),
     chapters: (p) => tried(async () => {
       const { chapters } = await api(bossUrl(p.id));
-      showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n") || NO_CHAPTERS);
+      showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n\n") || NO_CHAPTERS);
     }),
   };
 

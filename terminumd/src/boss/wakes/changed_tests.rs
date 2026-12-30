@@ -214,7 +214,9 @@ async fn ac323_two_that_read_the_brief_at_once_are_told_once() {
     }).unwrap();
     let (one, two) = tokio::join!(brief::read(&app, "b", &id, true), brief::read(&app, "b", &id, true));
     let told = [one.unwrap(), two.unwrap()].iter().filter(|b| b.contains("\nNever pay twice")).count();
-    assert_eq!((told, app.tasks.with(states).unwrap()), (1, vec!["given".to_string()]));
+    assert_eq!((told, app.tasks.with(states).unwrap()), (1, vec!["waiting".to_string()]), "until it went on after the answer");
+    brief::went_on(&app, "b", Some("boss")).unwrap().await.unwrap();
+    assert_eq!(app.tasks.with(states).unwrap(), ["given"]);
 }
 
 #[tokio::test]

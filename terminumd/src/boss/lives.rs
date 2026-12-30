@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
-use super::led;
+use super::{chapters, led};
 use crate::app::Shared;
 use crate::http::off;
 use crate::tasks::ops::{rows, sql};
@@ -170,6 +170,8 @@ pub enum Said {
     Over(Over),
     /// a human's prompt went into this conversation, in this pane, then (unix ms)
     Prompted(String, String, i64),
+    /// a seat's own agent, of the conversation there
+    Seat(chapters::Heard),
 }
 
 /// A main agent's hook that names its conversation and its transcript: kept in the order the hooks came. `sender`: whose
@@ -209,7 +211,7 @@ fn over(app: &Shared, agent: Option<String>, session: Option<String>, end: End) 
     }
 }
 
-fn push(app: &Shared, said: Said) {
+pub(super) fn push(app: &Shared, said: Said) {
     app.boss.talks.lock().push(said);
     let app = app.clone();
     tokio::spawn(async move { caught_up(&app).await });
@@ -224,13 +226,19 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
         let _turn = app.boss.hearing.lock();
         let said = app.boss.talks.lock().clone();
         if !said.is_empty() {
+            let mut seats = Vec::new();
             let kept = |tx: &Transaction| said.iter().try_for_each(|s| match s {
+                Said::Seat(h) => chapters::of_hook(tx, h).map(|did| if did { seats.push(h) }),
                 Said::Heard(h) => heard(tx, h),
                 Said::Over(o) => ended(tx, o),
                 Said::Prompted(session, key, at) => led::prompted(tx, led::Place { conversation: Some(session), pane: Some(key) }, *at),
             });
             app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
             app.boss.talks.lock().drain(..said.len());
+            seats.iter().filter(|h| h.said == chapters::Said::Taken).for_each(|h| chapters::gone(&app, &h.project));
+            if !seats.is_empty() {
+                app.boss.soon();
+            }
         }
         Ok(())
     }).await

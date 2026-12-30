@@ -31,6 +31,7 @@ pub(in crate::boss) fn billing(tag: &str) -> Shared {
         seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", NOW - 8000)?;
         seat::heard(tx, SEAT, "boss", NOW - 8000)?;
         tx.execute("UPDATE boss_chapters SET brief = 'read'", []).map_err(sql)?;
+        tx.execute("UPDATE boss_seats SET begins_at = NULL", []).map_err(sql)?;
         turned_on(tx, "b", NOW - 8000)?;
         prompts(tx, SEVEN, "one", "p1", NOW - 7000)
     }).unwrap();

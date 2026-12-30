@@ -107,7 +107,7 @@ async fn exchange(app: &Shared, key: &str, chapter: usize, source: &Source, turn
     }
     let you = match rows.iter().rfind(|r| r.kind == Kind::Answer) { Some(row) => whole(app, key, source, row).await?, None => (turn.words.clone(), 0) };
     let id = Place { byte: turn.byte, ..Place::default() }.id(source.number);
-    Ok(kept(json!({"when": when(turn.at), "chapter": chapter, "turn": id, "owner": first(&owner.join("\n"), size), "you": first(&you.0, you.1)})))
+    Ok(kept(json!({"when": when(turn.at), "chapter": chapter, "turn": id, "owner": first(&owner.join("\n"), size), "you": first(&you.0, you.1), "unfinished": turn.open})))
 }
 
 /// A row's text as far as a brief gives one, and how many characters it has in all.

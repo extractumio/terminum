@@ -40,6 +40,13 @@ pub(crate) struct Offer {
     pub(super) handed: Option<String>,
 }
 
+impl Offer {
+    /// When it was made, in unix milliseconds.
+    pub(in crate::boss) fn asked_at(&self) -> i64 {
+        self.number as i64
+    }
+}
+
 /// Whether `prompt` is the words a wake types, whoever pressed Enter on them.
 pub(in crate::boss) fn ours(prompt: &str) -> bool {
     same_prompt(WORDS, prompt)
@@ -75,6 +82,9 @@ pub(in crate::boss) async fn give(app: &Shared, s: &Seat, server: &Server, pane:
     let look = ready && look.is_some() && waited(s.looked.0, s.looked.1, ops::now());
     if !woken && !look {
         return Ok(false);
+    }
+    if !woken && crate::boss::chapters::instead_of_a_look(app, s, server, pane).await? {
+        return Ok(true);
     }
     let facts = match if woken { gathered(app, s, wakes, facts::OF_A_PROMPT).await? } else { None } {
         None if look => digest(app, s, true, facts::OF_A_PROMPT).await?,
@@ -115,7 +125,7 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
         app.boss.offers.lock().insert(key.clone(), offer);
         Ok(())
     };
-    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, go).await;
+    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, false, go).await;
     match &done {
         Ok(()) => tracing::info!(event = component, project = %s.project, wakes = told.wakes.len(), "typed"),
         Err(Miss { why, took: None }) => tracing::debug!(event = component, project = %s.project, why, "not yet"),

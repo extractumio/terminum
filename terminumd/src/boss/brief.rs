@@ -3,11 +3,13 @@
 //! owner's constitution, then its own records. A chapter owes it from its beginning until the Boss read it (get_brief);
 //! until then its prompt, fixed words with the brief's ID, is typed into the seat at a quiet moment.
 
+use std::collections::hash_map::Entry;
+
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::seat::{self, Seat, State};
-use super::{cards, constitution, journal, notes, wakes};
+use super::{chapters, constitution, journal, notes, wakes};
 use crate::app::Shared;
 use crate::dispatcher::SeatMiss as Miss;
 use crate::roles::bosspast;
@@ -78,7 +80,8 @@ pub(super) async fn give(app: &Shared, s: &Seat, server: &Server, pane: &str) ->
     let (was, before) = (s.pane.clone(), owed.clone());
     let _still = super::typing::still(app).await;
     let go = async move { store(app, move |tx| typed(tx, &project, was.as_deref(), &before, ops::now())).await };
-    let done = crate::dispatcher::type_into_seat(app, server, pane, (super::start::MARK, s.mark.as_deref().unwrap_or("")), &words, "boss.brief", go).await;
+    let held = chapters::held(app, &s.project);
+    let done = crate::dispatcher::type_into_seat(app, server, pane, (super::start::MARK, s.mark.as_deref().unwrap_or("")), &words, "boss.brief", held, go).await;
     match &done {
         Ok(()) => tracing::info!(event = "boss.brief", project = %s.project, chapter, "typed"),
         // looked at again in some seconds: its agent at work, a draft in its box
@@ -107,10 +110,9 @@ fn not_typed(tx: &Transaction, owed: &Owed) -> Result<(), String> {
     tx.execute("UPDATE boss_chapters SET brief_tries = ?2 WHERE id = ?1 AND brief_tries = ?2 + 1", (owed.chapter, owed.tries)).map(drop).map_err(sql)
 }
 
-/// The project's chapter that goes on: its row, its number, when it began, why.
-fn going(tx: &Transaction, project: &str) -> Result<Option<(i64, i64, i64, String)>, String> {
-    tx.query_row("SELECT id, (SELECT count(*) FROM boss_chapters b WHERE b.project = c.project AND b.id <= c.id), began_at, cause FROM boss_chapters c
-        WHERE project = ?1 AND ended_at IS NULL", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(sql)
+/// The project's chapter that goes on: its row, when it began, why.
+fn going(tx: &Transaction, project: &str) -> Result<Option<(i64, i64, String)>, String> {
+    tx.query_row("SELECT id, began_at, cause FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)
 }
 
 /// What a landing on the target does, as the owner answered (AC-318): the rules of a go-ahead go by it.
@@ -132,11 +134,11 @@ struct Kept {
 }
 
 fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<Kept, String> {
-    let (chapter, number, began, cause) = going(tx, project)?.ok_or("No conversation of the Boss goes on: it has no brief.")?;
+    let (chapter, began, cause) = going(tx, project)?.ok_or("No conversation of the Boss goes on: it has no brief.")?;
     if id != format!("{PREFIX}{chapter}") {
         return Err(format!("That is not this conversation's brief: yours is {PREFIX}{chapter}."));
     }
-    let name = ops::project_place(tx, project)?.0;
+    let (name, number) = (ops::project_place(tx, project)?.0, seat::number(tx, project, chapter)?);
     let landing = production(seat::of(tx, project)?.and_then(|s| s.production));
     let first = format!("You are {name}'s Boss. This is conversation {number} at its seat, begun {} ({cause}). It is {} now. {landing}\n\n\
         Your constitution, the owner's text. It stands above everything else you read.\n\n{}\n\n---\n\n", stamp(began), stamp(now), constitution::whole(tx, project)?);
@@ -144,19 +146,67 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
     let older = if left > 0 { format!(", its {left} oldest rows left out") } else { String::new() };
     let again = tx.query_row("SELECT brief IS 'read' FROM boss_chapters WHERE id = ?1", [chapter], |r| r.get(0)).map_err(sql)?;
     Ok(Kept { chapter, again, first, records: vec![
+        ("The note your conversation before this one left you".into(), chapters::before(tx, project, chapter)?.into_iter().map(Value::from).collect()),
         ("Your working state, the notes you kept, the oldest first".into(), notes::list(tx, project)?),
-        ("Your questions to the owner that wait for their answer, the oldest first".into(), cards::open(tx, project)?),
         (format!("Your journal's last day, the oldest row first{older}"), rows),
     ] })
 }
 
-/// The brief `id` of `project`'s Boss, whole; read, it is owed no more, and can be read again while its chapter goes on.
-/// The constitution stands as the owner wrote it; the records leave out secrets by their shape, as every answer of the
-/// Boss's tools does. `main`: the chapter's own conversation asks; another's reading leaves it owed.
+/// A brief that was answered, until the conversation goes on after the answer: only then did it reach the Boss.
+pub(super) struct Answered {
+    chapter: i64,
+    conversation: String,
+    /// the wakes whose facts it told
+    told: Option<wakes::Told>,
+}
+
+/// A hook of the seat's own main agent: anything it does after a brief's answer says that it has it, but a prompt or a
+/// call that failed, which say that the turn, or the call, was cut: then the brief is asked for again.
+pub(crate) fn hook(app: &Shared, project: &str, ev: &Value) {
+    match ev["event"].as_str().unwrap_or_default() {
+        "SessionStart" | "SessionEnd" | "UserPromptSubmit" | "PostToolUseFailure" => drop(app.boss.answered.lock().remove(project)),
+        "Notification" => {}                           // it waits: nothing came of the answer yet
+        _ => drop(went_on(app, project, ev["session"].as_str())),
+    }
+}
+
+/// `project`'s Boss goes on, in `conversation` where that is known: the brief it was answered is read, and what the brief
+/// told of its wakes is given, once the task it gives is through.
+pub(crate) fn went_on(app: &Shared, project: &str, conversation: Option<&str>) -> Option<tokio::task::JoinHandle<()>> {
+    let mut all = app.boss.answered.lock();
+    if !all.get(project).is_some_and(|a| conversation.is_none_or(|c| c == a.conversation)) {
+        return None;
+    }
+    let answered = all.remove(project)?;
+    let (app, project) = (app.clone(), project.to_string());
+    Some(tokio::spawn(async move {
+        match store(&app, move |tx| arrived(tx, &project, &answered, ops::now())).await {
+            Ok(()) => app.boss.soon(),
+            Err(error) => tracing::warn!(event = "boss.brief", %error),      // owed still: it is asked for again
+        }
+    }))
+}
+
+/// The brief `answered` reached the Boss.
+fn arrived(tx: &Transaction, project: &str, answered: &Answered, at: i64) -> Result<(), String> {
+    let read = tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed'", [answered.chapter]).map_err(sql)? == 1;
+    match &answered.told {
+        Some(told) if read => wakes::given(tx, project, told, "Given to the Boss with its brief.", at),
+        _ => Ok(()),
+    }
+}
+
+/// The brief `id` of `project`'s Boss, whole; once the Boss went on after the answer it is owed no more (`went_on`), and
+/// can be read again while its chapter goes on. The constitution stands as the owner wrote it; the records leave out
+/// secrets by their shape, as every answer of the Boss's tools does. `main`: the chapter's own conversation asks; another's
+/// reading leaves it owed.
 pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> Result<String, String> {
     let (p, id, up) = (project.to_string(), id.to_string(), ops::now() - app.files.started.elapsed().as_secs() as i64);
     let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
     let (past, unread) = bosspast::exchanges(app, project, kept.again, bosspast::LONGEST).await?;
+    let (p, chapter, asked) = (project.to_string(), kept.chapter, past.clone());
+    let open = store(app, move |tx| chapters::open::list(tx, &p, chapter, &asked)).await?;
+    kept.records.insert(1, ("What is open, as terminum holds it: prompts of the owner's whose turn did not end, notes with a time, wakes, your questions to the owner that wait for their answer, acts whose result is not known".into(), open));
     kept.records.push((format!("Your last exchanges with the owner, the oldest first{unread}"), past));
     let mut said = format!("{}{RECORDS}", kept.first);
     for (title, rows) in kept.records {
@@ -168,24 +218,29 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
     let woke = if kept.again { None } else { wakes::of_brief(app, project).await? };
     super::lives::caught_up(app).await?;
     let p = project.to_string();
-    let told = store(app, move |tx| {
+    let (mut facts, answered) = store(app, move |tx| {
         if going(tx, &p)?.is_none_or(|c| c.0 != kept.chapter) {
             return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
         }
-        let read = tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed' AND ?2", (kept.chapter, main)).map_err(sql)? == 1;
-        match woke {
-            // what changed while they were gathered comes with a prompt instead
-            Some(facts) if read && wakes::stand(tx, &p, &facts.told)? => {
-                wakes::given(tx, &p, &facts.told, "Given to the Boss with its brief.", ops::now())?;
-                Ok(Some(facts.text))
-            }
-            _ => Ok(None),
+        if !main || kept.again {
+            return Ok((None, None));
         }
+        // what changed while they were gathered comes with a prompt instead
+        let facts = match woke { Some(facts) if wakes::stand(tx, &p, &facts.told)? => Some(facts), _ => None };
+        let conversation = seat::talk(tx, &p)?.unwrap_or_default();
+        Ok((facts.as_ref().map(|f| f.text.clone()), Some(Answered { chapter: kept.chapter, conversation, told: facts.map(|f| f.told) })))
     }).await?;
-    if let Some(facts) = told {
+    if let Some(answered) = answered {
+        // two asked for at once: the one answered first tells of the wakes, and both arrive or neither
+        match app.boss.answered.lock().entry(project.to_string()) {
+            Entry::Occupied(was) if was.get().chapter == answered.chapter => facts = None,
+            Entry::Occupied(mut was) => drop(was.insert(answered)),
+            Entry::Vacant(place) => drop(place.insert(answered)),
+        }
+    }
+    if let Some(facts) = facts {
         said.push_str(&format!("\n\nWhat would have woken you, and waits:\n{facts}"));
     }
-    app.boss.soon();
     Ok(said)
 }
 

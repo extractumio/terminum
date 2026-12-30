@@ -7,6 +7,7 @@ pub(crate) mod answers;
 mod api;
 pub(crate) mod brief;
 pub(crate) mod cards;
+pub(crate) mod chapters;
 mod constitution;
 pub(crate) mod journal;
 pub(crate) mod kept;
@@ -14,6 +15,7 @@ pub(crate) mod led;
 pub(crate) mod lives;
 mod looks;
 pub(crate) mod notes;
+mod row;
 pub(crate) mod seat;
 pub(crate) mod start;
 mod texts;
@@ -28,11 +30,12 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rusqlite::Transaction;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::Notify;
 
 pub use api::routes;
 
+use self::row::row;
 use self::seat::{Seat, State};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
@@ -46,7 +49,7 @@ use crate::tmux::Server;
 
 /// Whether `prompt` is words terminumd types into a seat, whoever pressed Enter on them.
 pub(crate) fn ours(prompt: &str) -> bool {
-    brief::asks(prompt) || wakes::ours(prompt) || crate::dispatcher::same_prompt(looks::WORDS, prompt)
+    brief::asks(prompt) || chapters::ours(prompt) || wakes::ours(prompt) || crate::dispatcher::same_prompt(looks::WORDS, prompt)
 }
 
 /// What a seat's pane answers every caller and the page that would type into it or close it (AC-318).
@@ -91,6 +94,10 @@ pub struct Boss {
     looks: Mutex<HashMap<String, wakes::Looked>>,
     /// the clock of each seat's next look, by project (AC-324)
     clocks: Mutex<HashMap<String, looks::Clock>>,
+    /// the conversations of the seats that end and begin (AC-325)
+    chapters: chapters::Chapters,
+    /// the briefs answered whose conversation did not go on yet, by project (AC-320)
+    answered: Mutex<HashMap<String, brief::Answered>>,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
     marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
@@ -144,27 +151,12 @@ impl Boss {
         *self.panes.lock() = seats.iter().filter(|s| s.state != State::Off).filter_map(|s| s.pane.clone().map(|key| (key, s.project.clone()))).collect();
         let (asking, clocks) = (self.asking.lock(), self.clocks.lock());
         let rows: HashMap<String, Value> = seats.iter().filter(|s| s.state != State::Off || s.started > 0)
-            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project), clocks.get(&s.project).is_some_and(|c| c.draft)))).collect();
+            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project), clocks.get(&s.project).is_some_and(|c| c.draft), self.chapters.long(s)))).collect();
         let mut held = self.rows.lock();
         let changed = *held != rows;
         *held = rows;
         changed
     }
-}
-
-/// The seat's row: its state, its pane and terminumd's words (AC-318). `stopped`: on, but its agent does not start;
-/// `draft`: the owner's draft holds its look back.
-fn row(s: &Seat, asks: bool, draft: bool) -> Value {
-    let (state, says) = match (s.state, &s.cause) {
-        (State::Off, _) => ("off", "Boss is off".to_string()),
-        (State::Ending, _) => ("ending", "Boss is off · its agent is ending".into()),
-        (State::On, Some(cause)) => ("stopped", format!("The Boss does not start: {cause}")),
-        (State::On, None) if asks && !s.heard => ("on", "The Boss's agent asks something before it starts: answer in its terminal".into()),
-        (State::On, None) if !s.heard || s.again.is_some() => ("on", "The Boss is starting".into()),
-        (State::On, None) if s.owed.as_ref().is_some_and(|o| o.unread(ops::now())) => ("on", "The Boss has not read its brief: press Restart".into()),
-        (State::On, None) => ("on", String::new()),
-    };
-    json!({"state": state, "key": s.pane, "says": looks::said(s, draft, says)})
 }
 
 /// What tmux says of a seat's pane.
@@ -301,10 +293,20 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
     if !matches!(due, Due::Nothing | Due::Silent | Due::Quit) {      // those two come again at each look
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
     }
+    if chapters::watch(app, s, seen, place.as_ref(), due == Due::Nothing).await? {
+        app.boss.soon();                               // what else is due comes in the next look
+        return Ok(true);
+    }
     if due == Due::Nothing {
         let wakes = if s.state == State::On { wakes::find(app, s).await? } else { Vec::new() };
         let Some((server, pane)) = place else { return Ok(false) };
-        return Ok(looks::read(app, s).await? || brief::give(app, s, &server, &pane).await? || wakes::give(app, s, &server, &pane, wakes).await?);
+        if looks::read(app, s).await? {
+            return Ok(true);
+        }
+        if s.state == State::On && let Some(did) = chapters::step(app, s, &server, &pane).await? {
+            return Ok(did);
+        }
+        return Ok(brief::give(app, s, &server, &pane).await? || wakes::give(app, s, &server, &pane, wakes).await?);
     }
     match (due, place) {
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,
@@ -336,6 +338,7 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
 /// critical report (AC-318). Nor when that start did not fail after all.
 async fn again(app: &Shared, s: &Seat, place: Option<start::Place>, why: &str, failed: Option<String>) -> Result<(), String> {
     app.boss.asking.lock().remove(&s.project);
+    chapters::started(app, &s.project).await?;
     let counted = app.boss.counted.lock().get(&s.project) == Some(&s.started);
     if let Some(cause) = failed.filter(|_| !counted) {
         let stops = fails(app, s, place.as_ref(), cause).await?;
@@ -433,19 +436,11 @@ async fn may_quit(app: &Shared, s: &Seat, server: &Server, pane: &str, key: &str
 }
 
 /// A hook of a seat's own agent: its session's start or a prompt says the start went well, and names the conversation
-/// (AC-318).
+/// (AC-318); any says whether what it was given arrived (AC-320).
 pub fn heard(app: &Shared, key: &str, ev: &Value) {
-    if !matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) || !app.boss.holds(key) {
-        return;
-    }
-    let (a, key, session) = (app.clone(), key.to_string(), ev["session"].as_str().unwrap_or("").to_string());
-    tokio::spawn(async move {
-        match store(&a, move |tx| seat::heard(tx, &key, &session, ops::now())).await {
-            Ok(true) => a.boss.soon(),
-            Ok(false) => {}
-            Err(error) => tracing::warn!(event = "boss.heard", %error),
-        }
-    });
+    let Some(project) = app.boss.panes.lock().get(key).cloned() else { return };
+    brief::hook(app, &project, ev);
+    chapters::hook(app, &project, key, ev);
 }
 
 /// A tmux server was restored (AC-15; `made`: a pane's old ID, the ID of the one made in its place). A seat whose pane

@@ -12,7 +12,7 @@ use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::answers::{self, Answer};
 use crate::boss::led::Place;
-use crate::boss::{brief, cards, notes};
+use crate::boss::{brief, cards, chapters, notes};
 use crate::boss::seat::{self, Seat, State};
 use crate::dispatcher::MAY_STAND;
 use crate::tasks::agents;
@@ -108,6 +108,9 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
 /// is one, else here once it is answered: a terminumd that ends between leaves a row that says no end was recorded.
 async fn answered(app: &Shared, call: Call) -> Result<String, String> {
     let _turn = if call.tool == RUN { Some(app.boss.turn(&call.project).await) } else { None };
+    if !call.other && call.tool != BRIEF {
+        drop(brief::went_on(app, &call.project, None));    // it calls another: what it was answered before arrived
+    }
     let (c, session) = (call.clone(), session_named(app, &call).await);
     let (judged, row, before) = store(app, move |tx| {
         let judged = may_reach(tx, &c);
@@ -122,6 +125,7 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         "search_history" => bossfind::search(app, &actor, &args).await,
         BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?, !call.other).await,
         NOTE if args["session"].is_string() => bossknows::note(app, &actor, &args, row).await,
+        NOTE if args["chapter"].is_string() => chapters::note(app, &call.project, &args, row).await,
         NOTE => notes::note(app, &call.project, &args, row).await,
         ASK => cards::ask(app, &call.project, &args, row).await,
         RUN => super::tasks::run_by(app, &actor, &args, Answer::of(&args, row.unwrap_or_default())).await,

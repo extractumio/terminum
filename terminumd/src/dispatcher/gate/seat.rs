@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::{human_at, other, paste_and_enter, Target};
+use super::{by_hand, human_at, other, paste_and_enter, Target};
 use crate::app::Shared;
 use crate::inputs::Who;
 use crate::tmux::Server;
@@ -27,15 +27,18 @@ impl From<String> for Miss {
     }
 }
 
-/// Types `text` into the seat's `pane`, which carries `mark` (a tmux option and its value), while its agent is idle in front and its box empty. `go` is
-/// asked last before the paste: whether the words still go. A human's keys from a page wait behind them on the pane's
-/// typing queue; one at a terminal attached by hand keeps the paste, and then the Enter, from going.
-pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (&str, &str), text: &str, component: &'static str, go: impl Future<Output = Result<(), String>> + Send) -> Result<(), Miss> {
+/// Types `text` into the seat's `pane`, which carries `mark` (a tmux option and its value), while its agent is idle in
+/// front and its box empty. `go` is asked last before the paste: whether the words still go. `held`: the caller holds the
+/// pane's typing queue, for these words and what follows them (boss/chapters), and a human's keys from a page wait in it;
+/// else the queue is taken here, and such a key keeps the paste, and then the Enter, from going, as one at a terminal
+/// attached by hand always does.
+pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (&str, &str), text: &str, component: &'static str, held: bool, go: impl Future<Output = Result<(), String>> + Send) -> Result<(), Miss> {
     let key = server.key(pane);
-    let _held = server.typing(pane).lock_owned().await;
+    let _queue = if held { None } else { Some(server.typing(pane).lock_owned().await) };
     let began = std::time::Instant::now();
     let nobody = |_| async move {
-        match human_at(app, server, pane, began.elapsed() + JUST).await {
+        let quiet = began.elapsed() + JUST;
+        match if held { by_hand(server, pane, quiet).await } else { human_at(app, server, pane, quiet).await } {
             Ok(false) => Ok(()),
             Ok(true) => Err(other(TYPED)),
             Err(e) => Err(other(e)),

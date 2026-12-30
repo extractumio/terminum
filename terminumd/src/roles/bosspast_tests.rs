@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::super::boss::{run, Call};
 use super::super::bossread::tests::{Billing, SEAT, THREE};
-use crate::boss::seat;
+use crate::boss::{brief, seat};
 use crate::tasks::ops::sql;
 use crate::transcript::tests::{calls, prompt, result, says, NOON, ONE, TWO};
 
@@ -27,6 +27,17 @@ impl Billing {
 
     async fn brief(&self, n: i64) -> String {
         self.call("get_brief", json!({"id": format!("brief_{n}")})).await.unwrap()
+    }
+
+    fn owed(&self) -> bool {
+        self.app.tasks.with(|tx| seat::of(tx, "api")).unwrap().unwrap().owed.is_some()
+    }
+
+    /// The Boss goes on after what it was answered, if it was answered its brief.
+    async fn goes_on(&self) {
+        if let Some(stored) = brief::went_on(&self.app, "api", None) {
+            stored.await.unwrap();
+        }
     }
 }
 
@@ -63,7 +74,8 @@ async fn ac320_the_brief_is_the_constitution_whole_then_the_records_in_their_ord
     let past = record(&said, PAST);
     assert_eq!((past.as_array().unwrap().len(), past[0]["owner"].as_str(), past[0]["you"].as_str(), past[0]["chapter"].as_u64()), (1, Some("What of BILL-40? API_TOKEN=[redacted]"), Some("It is green."), Some(1)));
     // read: owed no more, and read again as often as it is asked for
-    assert!(b.app.tasks.with(|tx| seat::of(tx, "api")).unwrap().unwrap().owed.is_none());
+    b.goes_on().await;
+    assert!(!b.owed());
     assert_eq!(b.brief(1).await.len(), said.len());
     assert_eq!(b.call("get_brief", json!({"id": "brief_9"})).await.unwrap_err(), "That is not this conversation's brief: yours is brief_1.");
     assert_eq!(b.call("get_brief", json!({})).await.unwrap_err(), "id is required");
@@ -129,6 +141,7 @@ async fn ac320_read_again_the_brief_says_what_it_lost_of_the_conversation_that_g
     b.chapter(ONE, 1);
     b.turn(ONE, 100, "human", "Keep v1", "Kept.");
     assert_eq!(record(&b.brief(1).await, PAST)[0]["owner"], "Keep v1");
+    b.goes_on().await;
     std::fs::remove_file(b.lab.claude(ONE)).unwrap();
     assert!(b.brief(1).await.contains(&format!("{PAST}, the oldest first; chapters 1 could not be read, or not to the end: get_history says why:\nnone")));
 }
@@ -137,11 +150,32 @@ async fn ac320_read_again_the_brief_says_what_it_lost_of_the_conversation_that_g
 async fn ac320_read_from_another_conversation_the_brief_is_owed_still() {
     let b = Billing::new("brief-other");
     b.chapter(ONE, 1);
-    let owed = || b.app.tasks.with(|tx| seat::of(tx, "api")).unwrap().unwrap().owed.is_some();
     let other = Call { key: SEAT.into(), project: "api".into(), other: true, tool: "get_brief".into(), args: json!({"id": "brief_1"}), why: None };
-    assert!(run(&b.app, other).await.unwrap().contains("# Standing rules") && owed());
+    assert!(run(&b.app, other).await.unwrap().contains("# Standing rules"));
+    b.goes_on().await;
+    assert!(b.owed());
     b.brief(1).await;
-    assert!(!owed());
+    b.goes_on().await;
+    assert!(!b.owed());
+}
+
+#[tokio::test]
+async fn ac320_a_brief_whose_answer_was_cut_is_owed_still() {
+    let b = Billing::new("brief-cut");
+    b.chapter(ONE, 1);
+    let hook = |event: &str| brief::hook(&b.app, "api", &json!({"event": event, "session": ONE}));
+    // the call failed on its way back, the owner's Esc cut the turn, a hook of a conversation that is no more came late
+    for event in ["PostToolUseFailure", "UserPromptSubmit"] {
+        b.brief(1).await;
+        hook(event);
+        b.goes_on().await;
+        assert!(b.owed(), "{event}");
+    }
+    b.brief(1).await;
+    assert!(brief::went_on(&b.app, "api", Some(TWO)).is_none() && b.owed());
+    hook("Notification");
+    b.goes_on().await;
+    assert!(!b.owed(), "it went on");
 }
 
 #[tokio::test]

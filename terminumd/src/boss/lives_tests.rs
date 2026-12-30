@@ -267,7 +267,7 @@ async fn ac330_a_hook_the_store_could_not_keep_is_kept_by_the_next() {
     renamed("conversations", "elsewhere");
     assert!(caught_up(&app).await.is_err());
     app.boss.talks.lock().push(h("second"));
-    assert_eq!(app.boss.talks.lock().iter().map(|s| match s { Said::Heard(h) => h.session.clone(), Said::Over(o) => o.session.clone(), Said::Prompted(session, ..) => session.clone() }).collect::<Vec<_>>(), ["first", "second"]);
+    assert_eq!(app.boss.talks.lock().iter().map(|s| match s { Said::Heard(h) => h.session.clone(), Said::Over(o) => o.session.clone(), Said::Prompted(session, ..) => session.clone(), Said::Seat(h) => h.session.clone() }).collect::<Vec<_>>(), ["first", "second"]);
     renamed("elsewhere", "conversations");
     assert!(caught_up(&app).await.is_ok() && app.boss.talks.lock().is_empty());
 }

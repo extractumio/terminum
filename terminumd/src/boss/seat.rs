@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{brief, journal, looks};
+use super::{brief, chapters, journal, looks};
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::DEFAULT_PROJECT;
@@ -75,9 +75,15 @@ pub struct Seat {
     pub look: Option<i64>,
     /// the brief its conversation has not read yet (AC-320)
     pub owed: Option<brief::Owed>,
+    /// the conversation that goes on (AC-325)
+    pub chapter: Option<chapters::Chapter>,
+    /// a new one is on its way
+    pub begins: Option<chapters::Begins>,
+    /// since when one was that a terminumd's end cut short
+    pub cut: Option<i64>,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look_tries, look_typed_at";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look_tries, look_typed_at, begins_at, begins_why IS NOT NULL, cut_at";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -88,13 +94,14 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
-        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), looked: (r.get(14)?, r.get(15)?), owed: brief::Owed::of(r.get(16)?), look: r.get(17)?,
+        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), looked: (r.get(14)?, r.get(15)?), begins: r.get::<_, Option<i64>>(16)?.zip(r.get(17)?).map(|(at, cleared)| chapters::Begins { at, cleared }), cut: r.get(18)?,
+        owed: brief::Owed::of(r.get(19)?), look: r.get(20)?, chapter: chapters::Chapter::of(r.get(21)?),
     })
 }
 
 /// The read of the seats `which` names, as of_row takes them.
 fn select(which: &str) -> String {
-    format!("SELECT {COLUMNS}, {}, {} FROM boss_seats {which}", brief::COLUMN, looks::OPEN)
+    format!("SELECT {COLUMNS}, {}, {}, {} FROM boss_seats {which}", brief::COLUMN, looks::OPEN, chapters::COLUMN)
 }
 
 pub fn all(tx: &Transaction) -> Result<Vec<Seat>, String> {
@@ -228,7 +235,7 @@ pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[St
     if still(tx, was)?.is_none() {
         return Ok(None);
     }
-    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL, look_tries = 0, missed = ?7 WHERE project = ?1",
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL, look_tries = 0, missed = ?7, begins_at = ?6 WHERE project = ?1",
         (&was.project, key, mark, json!(words).to_string(), why, at, was.missed.map(looks::Missed::word))).map_err(sql)?;
     ended(tx, &was.project, at)?;
     journal::coming(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at).map(Some)
@@ -263,9 +270,10 @@ pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool
     }
     ended(tx, project, at)?;
     super::wakes::begins(tx, project, at)?;
-    // the start's first conversation says why the start was made; a later one is the owner's /clear or resume
+    // the start's first conversation says why the start was made; a later one is terminumd's /clear, which says why, or the
+    // owner's, or a resume
     tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at, brief)
-        SELECT project, ?2, CASE WHEN ?3 THEN 'a new conversation' ELSE why END, ?4, 'owed' FROM boss_seats WHERE project = ?1", (project, session, seat.heard, at)).map_err(sql)?;
+        SELECT project, ?2, CASE WHEN ?3 THEN coalesce(begins_why, 'a new conversation') ELSE why END, ?4, 'owed' FROM boss_seats WHERE project = ?1", (project, session, seat.heard, at)).map_err(sql)?;
     Ok(true)
 }
 
@@ -316,8 +324,14 @@ pub fn stays_here(tx: &Transaction, project: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The project's conversations at its seat, newest first.
+/// The project's conversations at its seat, newest first, each by its number, the first being 1, with the note it left.
 pub fn chapters(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
-    ops::rows(tx, "SELECT session, cause, began_at, ended_at FROM boss_chapters WHERE project = ?1 ORDER BY id DESC LIMIT ?2", (project, CHAPTERS),
-        |r| Ok(json!({"session": r.get::<_, String>(0)?, "cause": r.get::<_, String>(1)?, "began_at": r.get::<_, i64>(2)?, "ended_at": r.get::<_, Option<i64>>(3)?})))
+    ops::rows(tx, "SELECT session, cause, began_at, ended_at, note, row_number() OVER (ORDER BY id) FROM boss_chapters WHERE project = ?1 ORDER BY id DESC LIMIT ?2", (project, CHAPTERS),
+        |r| Ok(json!({"session": r.get::<_, String>(0)?, "cause": r.get::<_, String>(1)?, "began_at": r.get::<_, i64>(2)?, "ended_at": r.get::<_, Option<i64>>(3)?,
+            "note": r.get::<_, Option<String>>(4)?, "number": r.get::<_, i64>(5)?})))
+}
+
+/// The number of `project`'s `chapter` among its conversations, the first being 1.
+pub(super) fn number(tx: &Transaction, project: &str, chapter: i64) -> Result<i64, String> {
+    tx.query_row("SELECT count(*) FROM boss_chapters WHERE project = ?1 AND id <= ?2", (project, chapter), |r| r.get(0)).map_err(sql)
 }

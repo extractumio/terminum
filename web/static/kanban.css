@@ -325,6 +325,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 /* a project's integration (terminum-integration.md AC-186): what happens to a red batch, one group of fields */
 .integrationgroup { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0; border: 0; }   /* a dialog's rows' own gap, inside a group; a fieldset too */
 .integrationgroup[hidden] { display: none; }
+.bosschapter { white-space: pre-line; overflow-wrap: anywhere; }   /* a Boss's past chapter, its note under it (terminum-boss.md AC-325) */
 .integrationred { margin: var(--sp-2) 0 0; padding: 0; border: 0; }
 #integrationruns { margin: var(--sp-2) 0 0; padding-left: var(--sp-4); }
 

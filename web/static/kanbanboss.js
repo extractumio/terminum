@@ -53,7 +53,7 @@ export function bossWindow(box) {
     lands.classList.toggle("bad", v.production !== false && !v.integration);
     const fit = v.agents.filter((a) => a.fits);
     fillSelect(agent, [...(v.agent ? [] : [["", fit.length ? "Choose an agent" : "No Claude Code agent in this project"]]), ...fit.map((a) => [a.id, a.name])], v.agent ?? "");
-    list.replaceChildren(...(v.chapters.length ? v.chapters.map((c) => el("li", null, chapterLine(c))) : [el("li", null, NO_CHAPTERS)]));
+    list.replaceChildren(...(v.chapters.length ? v.chapters.map((c) => el("li", "bosschapter", chapterLine(c))) : [el("li", null, NO_CHAPTERS)]));
     key.textContent = v.on ? "Turn off" : "Turn on";
     key.classList.toggle("primary", !v.on);
     key.hidden = panel.hidden || (!!v.refused && !v.on);  // one that is on can always be turned off

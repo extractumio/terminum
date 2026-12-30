@@ -87,6 +87,9 @@ pub struct Turn {
     pub subagents: BTreeMap<String, String>,
     pub items: u32,
     pub ended: bool,
+    /// its file says no end of it, whatever its agent's hooks said: the last one alone can be so
+    #[serde(default)]
+    pub open: bool,
     pub cut: bool,
     /// it was read before, and this is what was added since: how many items, whose counts alone it gives
     pub added: u32,
@@ -310,6 +313,7 @@ impl<'a> Conversation<'a> {
         }
         if let Some((last, before)) = main.turns.split_last_mut() {
             before.iter_mut().for_each(|t| t.ended = true);
+            last.open = !half && !last.ended;
             last.ended = half || match running {
                 Some("") => last.ended,
                 Some(turn) => turn != last.own,
