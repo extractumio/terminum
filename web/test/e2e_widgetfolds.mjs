@@ -68,6 +68,28 @@ export async function webWidgetFolds(browser, name = "") {
   check(`${at} … no page errors with folds`, !fo.errors.length, JSON.stringify(fo.errors));
   await fo.page.close();
 
+  // text selected as the history comes anew (the pane got taller): the folds stay as drawn until it is let go, those told meanwhile kept
+  const lines = (n) => Array.from({ length: n }, (_, i) => line(`row ${i}`));
+  const paused = await open(browser, { history: lines(12), screen: ["words to select"], folds: [{ n: 1, to: 3, label: "⋯ 3 similar lines" }] });
+  const folds = () => paused.page.evaluate(() => ({ labels: [...document.querySelectorAll("#hist .ln.wg-fold")].map((h) => h.shadowRoot.querySelector('[data-act="fold"]').textContent),
+    hidden: document.querySelectorAll("#hist .ln.wg-hid").length, rows: document.querySelectorAll("#hist .ln").length, top: Math.round(document.querySelector("#screen .ln").getBoundingClientRect().top) }));
+  await paused.page.waitForFunction(() => document.querySelector("#hist .ln.wg-fold"), null, { timeout: 5000 }).catch(() => {});
+  const was = await folds();
+  await paused.page.evaluate(() => getSelection().selectAllChildren(document.querySelector("#screen .ln")));
+  paused.say({ t: "hist", mode: "reset", sid: "S1", first: 0, oldest: 0, truncated: false, lines: lines(11), folds: [{ n: 1, to: 3, label: "⋯ 3 similar lines" }] });
+  paused.say({ t: "screen", sid: "S1", full: true, n: 3, cols: 80, rows: 3, ch: ["row 11", "words to select", "$ "].map((x, i) => [i, line(x)]) });
+  paused.say({ t: "folds", sid: "S1", items: [{ n: 6, to: 9, label: "⋯ 4 similar lines" }] });
+  await paused.page.waitForFunction(() => !document.getElementById("paused").hidden, null, { timeout: 5000 }).catch(() => {});
+  await paused.page.waitForTimeout(200);
+  const during = await folds();
+  await paused.page.evaluate(() => getSelection().removeAllRanges());
+  await paused.page.waitForFunction(() => document.querySelectorAll("#hist .ln.wg-fold").length === 2, null, { timeout: 5000 }).catch(() => {});
+  const then = await folds();
+  check(`${at} text selected as the history comes anew: its folds and rows stay as they are, then the new ones with those told meanwhile`,
+    was.labels.length === 1 && JSON.stringify(during) === JSON.stringify(was) && then.labels.join() === "⋯ 3 similar lines,⋯ 4 similar lines" && then.rows === 11, JSON.stringify({ was, during, then }));
+  check(`${at} … no page errors (folds under a selection)`, !paused.errors.length, JSON.stringify(paused.errors));
+  await paused.page.close();
+
   // lines the bridge cannot send say why; a cleared scrollback takes its folds along
   const gone = await open(browser, { history: ["a", "b", "c", "d", "e"].map((t) => line(t)), screen: [],
     folds: [{ n: 1, to: 3, label: "⋯ 3 similar lines", fail: true }] });

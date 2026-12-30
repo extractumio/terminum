@@ -190,6 +190,7 @@ const widgets = new Widgets({ view, files: shownFiles, openPath: (value) => open
 // none over a full-screen program, nor when settings.json turned them off
 const widgetsOn = () => !sizing.fullscreen() && settings.page().widgets !== false;
 view.onRows = (full, keep) => { if (widgetsOn()) (keep ? widgets.keepPlace(() => widgets.update(full)) : widgets.update(full)); };
+view.onAnew = (m) => { widgets.folds.reset(); widgets.folds.add(m.folds); };   // another pane, or its scrollback cleared
 view.onReset = () => { widgets.reset(); shownFiles.forget(); };
 // Bookmarks of a selection, with a note, kept on the Mac (AC-57)
 const alive = (id) => findItem(st.groups, id)?.item.title ?? null;
@@ -281,10 +282,8 @@ function deliver(m) {
   switch (m.t) {
     case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(listed(m.groups, st.sid)); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
-    case "hist":                                    // a reset: another pane, or its scrollback cleared
-      if (m.mode === "reset") widgets.folds.reset();
-      widgets.folds.add(m.folds); view.onHist(m); break;
-    case "folds": widgets.folds.add(m.items); widgets.keepPlace(() => widgets.update(false, true)); break;   // lines that scrolled off
+    case "hist": view.onHist(m); break;
+    case "folds": if (view.foldsWait(m.items)) break; widgets.folds.add(m.items); widgets.keepPlace(() => widgets.update(false, true)); break;   // lines that scrolled off
     case "screen": if ("folds" in m) widgets.folds.screen(m.folds); view.onScreen(m); sizing.sync(); break;
     case "sized": sizing.onSized(m); break;
     case "copied": sizing.onCopied(m); break;   // what a full-screen program copied after our release (AC-06)

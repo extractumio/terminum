@@ -323,6 +323,36 @@ export async function webTerm(browser) {
   });
   check("AC-31 web: the rows that scrolled wait for the screen after them, only theirs, or 100 ms; at once when terminumd says none follows, past 100 ms when it says one does; frozen they queue in order; older lines pass; a new history drops them",
     Object.values(due).every(Boolean) && Object.keys(due).length === 14, JSON.stringify(due));
+  // a history anew and its screen (as switchgate.js hands them on) are looked at once, both in place, whatever kept the view still
+  const anew = await run(async () => {
+    const out = {}, looks = [], frames = () => new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+    const row = (x) => ({ r: [[x, null, null, 0]], e: true });
+    const both = (n) => { t.view.onHist({ mode: "reset", first: 0, oldest: 0, truncated: false, screen: true, lines: [row(`hist ${n}`)] }); t.view.onScreen({ full: true, n: 1, cols: 80, rows: 1, ch: [[0, row(`screen ${n}`)]] }); };
+    const texts = () => [...document.querySelectorAll("#hist .ln, #screen .ln")].map((el) => el.textContent).join();
+    const seen = (n) => looks.splice(0).join("|") === `true hist ${n},screen ${n}` && texts() === `hist ${n},screen ${n}`;
+    await frames();
+    t.view.onRows = (full) => looks.push(`${full} ${texts()}`);
+    both(1);
+    out.atOnce = seen(1);
+    await frames();
+    out.once = !looks.length;
+    const term = document.getElementById("term"), select = () => getSelection().selectAllChildren(document.querySelector("#screen .ln"));
+    select(); both(2);
+    out.selected = texts() === "hist 1,screen 1" && !looks.length;
+    getSelection().removeAllRanges();
+    t.view.flush();                                  // its frame may come before "selectionchange"
+    out.letGo = seen(2);
+    await frames();
+    out.letGoOnce = !looks.length;
+    term.hidden = true; both(3);
+    out.hidden = texts() === "hist 2,screen 2" && !looks.length;
+    term.hidden = false; t.view.resume();
+    out.shown = seen(3);
+    t.view.onRows = null;
+    return out;
+  });
+  check("AC-02 web: a history anew is drawn with its screen, looked at once with both in place: at once, after a selection (its frame before the browser's word that it went), and when shown again",
+    Object.values(anew).every(Boolean) && Object.keys(anew).length === 7, JSON.stringify(anew));
   check("AC-52 web: no page errors", !errors.length, errors.join("; "));
   await page.close();
 }

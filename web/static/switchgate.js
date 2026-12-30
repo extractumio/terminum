@@ -30,7 +30,7 @@ export function switchGate({ release, later = setTimeout, cancel = clearTimeout 
     /** True when `m` waits (the new pane's, or a new history's); its first frame ends the wait. */
     take(m) {
       if (!held && m.sid && m.t === "hist" && m.mode === "reset") start(m.sid, () => {});
-      if (!held || !m.sid || m.sid !== held.sid) return false;
+      if (!held || !m.sid || m.sid !== held.sid || (m.t === "error" && m.ref)) return false;   // a request's own error is no frame's
       if (m.t === "screen") for (const h of held.queue) if (h.mode === "reset") h.screen = true;   // term.js draws them together
       held.queue.push(m);
       if (m.t === "screen" || (m.t === "error" && m.msg)) open();       // an empty one: tmux is back

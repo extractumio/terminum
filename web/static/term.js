@@ -30,8 +30,8 @@ const cursorLast = (data) => { const [t, , , f] = data.r.at(-1) ?? []; return !!
 export class TermView {
   /** keep: the most history lines on the page while it follows the output (older ones load
    *  again on scrolling up). onRows(full, keep) after the rows changed (keep: the reader's place is
-   *  the widgets' to keep) and onReset (set by the page):
-   *  the output widgets (widgets.js). */
+   *  the widgets' to keep), onAnew(m) as a history that came anew takes the place of the last one, and
+   *  onReset (set by the page): the output widgets (widgets.js). */
   constructor({ term, hist, screen, note, bottomBtn, paused, send, notify = () => {}, keep = Infinity }) {
     Object.assign(this, { term, histEl: hist, screenEl: screen, note, bottomBtn, paused, send, notify, keep });
     this.pages = new Requests(send);
@@ -100,12 +100,25 @@ export class TermView {
     if (show && this.paused.hidden) this.paused.style.top = `${this.term.offsetTop + 8}px`;   // under the header, whatever its height
     this.paused.hidden = !show;
     if (frozen || this.term.hidden) return;
-    const q = this.queued; this.queued = [];
-    for (const m of q) this.applyHist(m);
+    const q = this.drain();
     if (this.pending) this.flush();
     else if (q.some((m) => m.mode === "append")) this.keepBottom(() => this.onRows?.(false));
     const w = this.thawers; this.thawers = [];
     for (const fn of w) setTimeout(fn);      // each in a task of its own, after the page caught up
+  }
+
+  /** The history messages that waited for a frozen or hidden view, put in place. */
+  drain() {
+    const q = this.queued; this.queued = [];
+    for (const m of q) this.applyHist(m);
+    return q;
+  }
+
+  /** Folds told while a history anew waits (frozen, hidden) are of its lines: they go with it. True then. */
+  foldsWait(items) {
+    const anew = this.queued.find((m) => m.mode === "reset");
+    if (anew) anew.folds = [...(anew.folds ?? []), ...(items ?? [])];
+    return !!anew;
   }
 
   /** Frozen while held, with or without a selection: touchcopy.js takes a selection away a
@@ -231,7 +244,7 @@ export class TermView {
     if (!this.theme) return;
     if (m.mode === "reset") { this.pages.cancel(); clearTimeout(this.dueTimer); this.dueTimer = null; this.met = []; this.due = []; this.queued = []; }
     // frozen, or behind Files or View on a phone: drawn when the terminal shows again (resume)
-    if (this.frozen() || (this.term.hidden && m.mode !== "reset")) { this.dueToQueue(); this.queued = queueHist(this.queued, m); this.resume(); return; }
+    if (this.frozen() || this.term.hidden) { this.dueToQueue(); this.queued = queueHist(this.queued, m); this.resume(); return; }
     // the rows that scrolled come before the screen without them: both go in one frame, as a scan of
     // the rows in both would settle past its place, and a row just scrolled would show as it is
     // for a frame over the widget it is part of (widgets.js, AC-31)
@@ -291,8 +304,9 @@ export class TermView {
     if (m.mode !== "prepend") this.top = m.first + m.lines.length;
     if (m.mode === "reset") {
       this.hist = rows;
+      this.onAnew?.(m);
       // its screen comes with it (switchgate.js): the rows are looked at with both in place, never over the last one (AC-31)
-      this.anew = !!m.screen && !this.term.hidden;
+      this.anew = !!m.screen;
       this.rescan ||= this.anew;
       this.keepBottom(() => { this.relinkAll(); if (!this.anew) this.onRows?.(true); });   // relinkAll puts the lines in place
     } else if (m.mode === "append") {
@@ -375,9 +389,11 @@ export class TermView {
     this.raf = null;
     if (this.term.hidden) return;                  // kept in pending: resume() draws it when shown
     if (this.frozen()) { this.resume(); return; }
-    const p = this.pending; this.pending = null; this.anew = false;
+    const p = this.pending; this.pending = null;
     if (!p || !this.theme) return;
+    this.drain();                                  // no longer frozen, resume() not called yet: the history before its screen
     this.applyMet();
+    this.anew = false;
     this.keepBottom(() => {
       if (p.full) { this.screen = []; this.screenEl.replaceChildren(); }
       while (this.screen.length > p.n) this.screen.pop().el.remove();

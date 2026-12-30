@@ -64,6 +64,15 @@ test("the shown pane's history anew waits for its screen, told it comes; rows th
   assert.equal(g.take({ t: "screen", sid: "A", n: 3 }), false);
 });
 
+test("a request's own error passes: it is no frame, and does not end the wait", () => {
+  const { g, out } = gate();
+  g.take({ t: "hist", mode: "reset", sid: "A", n: 1 });
+  assert.equal(g.take({ t: "error", sid: "A", ref: "older-1", msg: "tmux did not answer" }), false);
+  assert.deepEqual(out.released, []);
+  g.take({ t: "screen", sid: "A", n: 2 });
+  assert.deepEqual(out.released, [[1, 2]]);
+});
+
 test("a history anew with no screen in 1.5 s goes alone, not told of one", () => {
   const { g, out } = gate(), anew = { t: "hist", mode: "reset", sid: "A", n: 1 };
   g.take(anew);

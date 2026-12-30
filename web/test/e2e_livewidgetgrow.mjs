@@ -61,8 +61,11 @@ async function tallerPane(page, { tmux, pane, script, doc, lines }) {
     for (let i = 0; i < 4; i++) {
       for (const h of [height - 40, height]) {
         await page.setViewportSize({ width, height: h });
-        await until(() => (h === height ? rows() === full : rows() < full));
+        if (!await until(() => (h === height ? rows() === full : rows() < full))) throw new Error(`AC-31 live: the pane did not follow the window (${rows()} rows of ${full})`);
         seen.push(history());
+        const want = [history(), rows()];          // on the page too, not only in tmux
+        if (!await until(() => page.evaluate((w) => ["#hist", "#screen"].every((id, i) => document.querySelectorAll(`${id} .ln`).length === w[i]), want)))
+          throw new Error(`AC-31 live: the page did not take the pane's new height (${want.join(" and ")} rows)`);
         await page.waitForTimeout(400);            // past the 250 ms a document once lost took to be drawn again
       }
     }
