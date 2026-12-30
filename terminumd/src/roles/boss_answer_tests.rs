@@ -190,6 +190,11 @@ async fn ac326_the_owner_s_word_against_an_answer_stops_the_boss_there_for_a_day
         }).unwrap();
         let act = |id: String| { let app = app.clone(); async move { call(&app, "add_comment", json!({"id": id, "text": "x"}), FOR).await } };
         act(task.clone()).await.unwrap();
+        // a call on a card about it is off with it (AC-333)
+        for id in [&task, &other] {
+            let archive = json!({"tool": "update_task", "arguments": {"id": id, "archive": "yes", "reason": "Done with."}});
+            call(&app, "ask_owner", json!({"about": "a", "why_you": "b", "recommended": "c", "act": archive}), None).await.unwrap();
+        }
         app.tasks.with(|tx| match how {
             "marked wrong" => answers::wrong(tx, "api", row, ops::now()),
             "reopened by the owner" => ops::move_to(tx, HUMAN, &task, "TODO", ops::now()),
@@ -202,6 +207,8 @@ async fn ac326_the_owner_s_word_against_an_answer_stops_the_boss_there_for_a_day
         assert_eq!(woke, 1, "it hears of it");
         let left: (Vec<String>, Vec<String>) = app.tasks.with(|tx| Ok((ops::rows(tx, "SELECT pane_key FROM boss_texts", [], |r| r.get(0))?, waits::all(tx)?.into_iter().map(|w| ops::get(tx, &w.task).unwrap().id).collect()))).unwrap();
         assert_eq!(left, (vec!["tmux:local:t:%7".to_string()], vec![other.clone()]), "only what is of another task and session goes on");
+        let cards: Vec<Option<String>> = app.tasks.with(|tx| ops::rows(tx, "SELECT how FROM boss_cards ORDER BY id", [], |r| r.get(0))).unwrap();
+        assert_eq!(cards, [Some("called off".to_string()), None], "{how}");
         // every act on the task, and any word into that session or conversation
         assert_eq!(act(task.clone()).await.unwrap_err(), DECIDED);
         for (tool, args) in [("update_task", json!({"id": task, "severity": "P1", "reason": "x"})), ("run_task", json!({"id": task})),

@@ -100,6 +100,24 @@ async fn ac333_no_word_changes_or_deletes_the_agent_that_holds_the_seat() {
     assert_eq!(judged("update_agent", json!({"agent": "Opus"})).unwrap_err(), HOLDS_THE_SEAT);
 }
 
+/// What the signed-in page alone changes has no tool, and no field of one, on any word.
+#[tokio::test]
+async fn ac333_no_word_reaches_what_only_the_page_changes() {
+    let (app, _) = seated("turn-page");
+    let kept = || app.tasks.with(|tx| tx.query_row("SELECT (SELECT json_group_array(json_array(p.id, p.name, p.dir, p.language)) FROM projects p) || (SELECT json_array(production, state, agent) FROM boss_seats)", [], |r| r.get::<_, String>(0)).map_err(sql));
+    let before = kept();
+    for field in ["integration", "publish", "after", "auto", "auto_dispatch", "severities", "production", "constitution", "on", "agent", "dir", "name"] {
+        for word in [Word::Turn, Word::Confirm] {
+            let said = on(&app, word, false, "update_project_setup", json!({(field): "x"}), FOR).await.unwrap_err();
+            assert!(said.contains(field) || said.starts_with("Name a field"), "{field}: {said}");
+        }
+    }
+    for tool in ["set_constitution", "update_constitution", "set_production", "integrate", "release", "release_hold", "set_integration", "set_auto_dispatch", "update_auto_dispatch"] {
+        assert!(on(&app, Word::Turn, false, tool, json!({}), FOR).await.unwrap_err().starts_with("No tool is named"), "{tool}");
+    }
+    assert_eq!(kept(), before);
+}
+
 #[tokio::test]
 async fn ac333_an_agent_s_command_and_limits_need_a_confirm_in_the_owner_s_turn_too() {
     let (app, _) = seated("turn-confirm");
