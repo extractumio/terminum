@@ -175,7 +175,7 @@ async function thePanel(browser, name, size, device) {
     await mark();
     await page.click("#bossagain");
     check(`AC-321 ${at} a remark begun is there after a refresh`, await anew() && await field.inputValue() === "Ask me first." && await field.isVisible());
-    state.fail = "That row is gone: rows are kept 180 days.";
+    state.fail = "That row is gone: it was purged, or its 180 days are over.";
     await first.getByRole("button", { name: "Save remark" }).click();
     check(`AC-321 ${at} a refused remark says why and keeps its words`, await until(async () => (await error()) === state.fail, 3000) && await field.inputValue() === "Ask me first." && !await field.evaluate((f) => f.readOnly));
     await shot(page, `boss-panel-remark-${name}-${size}`);

@@ -90,6 +90,8 @@ export function dayLabel(d) {
 }
 /** "2 Nov" */
 export const shortDay = (d) => { const t = dayDate(d); return `${t.getDate()} ${MONTHS[t.getMonth()]}`; };
+/** "30 Dec 2026". */
+export const longDay = (d) => `${shortDay(d)} ${dayDate(d).getFullYear()}`;
 export const monthOf = (d) => MONTHS[dayDate(d).getMonth()];
 
 const hm = (t) => clock(t.getHours() * 60 + t.getMinutes());

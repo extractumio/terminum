@@ -4,12 +4,13 @@
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions and the processes they leave
 // running (bosskept.js, AC-322, AC-332), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
 // the look it was made in (AC-324) or that it was the owner's turn or Confirm (AC-333); one that answered in the owner's
-// place its question and rule, with Wrong (AC-326). Beside them Measure (bossmeasure.js, AC-329).
+// place its question and rule, with Wrong (AC-326). Purge and the deleted projects' journals: bosspurge.js. Beside them Measure (bossmeasure.js, AC-329).
 import { exactly } from "./bossact.js";
 import { forYou } from "./bosscards.js";
 import { drawKept } from "./bosskept.js";
 import { measure } from "./bossmeasure.js";
 import { bossUrl } from "./bossmenu.js";
+import { drawDeleted, purging } from "./bosspurge.js";
 import { tokenWords } from "./kanbanspend.js";
 import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
@@ -174,9 +175,10 @@ function draw() {
   if (!shown.length) $("bossrows").append(el("p", "mempty", NONE[shownFor] ?? NONE[""]));
 }
 
-/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since has its rows still. */
-function drawSeat({ name, row: seat }) {
-  const title = name ? `${name} · Boss` : "Boss";
+/** What terminumd says of the seat: its row's words, whatever they are; a project deleted since has its rows still, and
+    its name among the `deleted`. */
+function drawSeat({ name, row: seat, deleted }) {
+  const was = name ?? deleted?.find((d) => d.id === state.project)?.name, title = was ? `${was} · Boss` : "Boss";
   $("bosstitle").textContent = title;
   document.title = `${title} · terminum`;
   $("bossstate").textContent = !name ? "This project is gone; its rows are kept 180 days." : !seat ? "This project has no Boss." : seat.says || "The Boss is on.";
@@ -200,6 +202,7 @@ async function load(more = false) {
     showError($("bosserr"), "");
     drawSeat(got);
     drawKept(got, state.project, () => load());
+    drawDeleted(got.deleted, state.project);
     if (more) add(rows); else draw();
   } catch (e) {
     if (mine !== loading) return;
@@ -229,10 +232,12 @@ function pickTab() {
   });
 }
 
+const purge = purging(() => state.project, () => writing.size > 0, () => load());
 const cards = forYou(() => state.project), numbers = measure(() => state.project, inMeasure, drawSeat);
 /** What the tab shown stands on, read anew. */
 function all() {
   pickTab();
+  purge.close();
   loading++;                                            // an answer on its way is the other tab's, or an older one
   if (inMeasure()) return numbers.load();
   cards.load();
