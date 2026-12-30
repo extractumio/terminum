@@ -230,7 +230,7 @@ async fn ac333_a_decline_and_seven_days_run_nothing_and_wake_the_boss_with_which
     b.press(declined, "/decline").await.unwrap();
     assert_eq!(b.press(declined, "/confirm").await.unwrap_err(), cards::TAKEN);
     // a second short of 7 days it waits; then a press comes too late, and with none the beat closes it
-    let now: i64 = b.one("SELECT max(at) FROM boss_cards");
+    let now: i64 = b.one("SELECT min(at) FROM boss_cards WHERE answer IS NULL");
     let is = |at| b.app.tasks.with(|tx| is_late(tx, "api", at)).unwrap();
     assert!(!is(now + WAITS - 1) && is(now + WAITS));
     b.sql(&format!("UPDATE boss_cards SET at = at - {WAITS} WHERE id IN ({late}, {seen}, {no})"));
