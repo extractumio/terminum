@@ -55,10 +55,11 @@ def journal(call, anyone, seat, store, boss, task):
     st, kept = call(f"{at}/remarks", "POST", {"text": "Ask me first."})
     stands = next(r for r in rows() if r["id"] == made[1]["id"])["remarks"]
     check("AC-321 the owner's remark is kept with its row", st == 200 and kept["text"] == "Ask me first." and [r["text"] for r in stands] == ["Ask me first."], [st, kept, stands])
-    was = rows()
+    stand = lambda: [r for r in rows() if r["kind"] != "wake"]  # noqa: E731  (the remark's own wake goes its way meanwhile, AC-323)
+    was = stand()
     refused = [anyone(f"{boss}/journal")[0], anyone(f"{at}/remarks", "POST", {"text": "x"})[0], call(f"{at}/remarks", "POST", {"text": " "})[0], call(f"{boss}/journal/999999/remarks", "POST", {"text": "x"})[0],
                *(call(path, method, {})[0] for path in (at, f"{boss}/journal") for method in ("DELETE", "PUT", "PATCH", "POST"))]
-    check("AC-321 only the signed-in page reads it; no request changes or deletes a row", refused[:4] == [401, 401, 400, 400] and all(st in (404, 405) for st in refused[4:]) and rows() == was, refused)
+    check("AC-321 only the signed-in page reads it; no request changes or deletes a row", refused[:4] == [401, 401, 400, 400] and all(st in (404, 405) for st in refused[4:]) and stand() == was, [refused, [r for r in stand() if r not in was]])
     with sqlite3.connect(store, timeout=10) as db:
         for change in ("UPDATE boss_journal SET why = 'x'", "DELETE FROM boss_journal", "UPDATE boss_remarks SET text = 'x'", "INSERT OR REPLACE INTO boss_remarks SELECT id, row, 'x', at FROM boss_remarks", "DELETE FROM boss_remarks"):
             try:
