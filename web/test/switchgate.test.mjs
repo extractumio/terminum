@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Another pane opened (AC-04): its messages wait for its first frame, then go at once, in order.
+// Another pane opened (AC-04): its messages wait for its first frame, then go at once, in order; the
+// shown pane's history anew waits for its whole screen the same way (AC-02).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MOST, switchGate } from "../static/switchgate.js";
@@ -49,4 +50,26 @@ test("it waits 1.5 s at most; a pane opened meanwhile replaces the one waiting, 
   g.take({ t: "hist", sid: "C", n: 2 });
   out.timers[1].fn();
   assert.deepEqual(out.released, [[2]], "only C's, after its timeout");
+});
+
+test("the shown pane's history anew waits for its screen, told it comes; rows that scrolled do not wait here", () => {
+  const { g, out } = gate();
+  assert.equal(g.take({ t: "hist", mode: "append", sid: "A", n: 0 }), false);
+  const anew = { t: "hist", mode: "reset", sid: "A", n: 1 };
+  assert.equal(g.take(anew), true);
+  assert.deepEqual(out.released, []);
+  assert.equal(g.take({ t: "screen", sid: "A", n: 2 }), true);
+  assert.deepEqual(out.released, [[1, 2]]);
+  assert.equal(anew.screen, true, "the view draws it with the screen (term.js)");
+  assert.equal(g.take({ t: "screen", sid: "A", n: 3 }), false);
+});
+
+test("released, a history anew does not wait again; with no screen in 1.5 s it goes alone, not told of one", () => {
+  const again = [];
+  let g = null, timer = null;
+  g = switchGate({ release: (queue) => { for (const m of queue) if (!g.take(m)) again.push(m); }, later: (fn) => { timer = fn; return 1; }, cancel: () => {} });
+  g.take({ t: "hist", mode: "reset", sid: "A", n: 1 });
+  timer();
+  assert.deepEqual(again, [{ t: "hist", mode: "reset", sid: "A", n: 1 }]);
+  assert.equal(g.holding(), false);
 });

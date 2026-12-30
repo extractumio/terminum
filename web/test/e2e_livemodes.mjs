@@ -27,7 +27,8 @@ export const RAISE_ALONE = process.argv.includes("raise");           // AC-92: a
 export const PREREQUISITE_ALONE = process.argv.includes("prerequisite");
 
 export const REPLY_ALONE = process.argv.includes("agent-reply");
+export const GROW_ALONE = process.argv.includes("grow");         // AC-31: a Markdown document drawn as it grows and as its pane does
 export const NO_BOARDS = process.argv.includes("noboards");   // all but the board's suites: the full run's other step
 export const BOARDS_STEP = process.argv.includes("boards");   // the board's suites alone, the wide size only: the full run's step
 export const INCIDENTS_ALONE = process.argv.includes("incidents");
-export const SHORT = PREREQUISITE_ALONE || SMOKE || LINKS_ALONE || FOLDS_ALONE || INCIDENTS_ALONE || REPLY_ALONE;   // a few checks, the wide size only
+export const SHORT = PREREQUISITE_ALONE || SMOKE || LINKS_ALONE || FOLDS_ALONE || INCIDENTS_ALONE || REPLY_ALONE || GROW_ALONE;   // a few checks, the wide size only

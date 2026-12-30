@@ -204,6 +204,10 @@ Scenario: AC-02 edge — only a redrawn spinner overlaps after a trim
 Scenario: AC-02 edge — the scrollback is cleared
   When the user runs "clear && tmux clear-history" (or Claude Code's /clear)
   Then #{history_size} drops, terminumd sends "hist" "reset" and a full screen, and the page's history starts anew (folds and line numbers with it)
+Scenario: AC-02 edge — the pane gets taller
+  Given a line of #asks over the terminal goes, or the window is made larger, and the pane's top rows are in tmux's history
+  When tmux takes rows back from the history onto the screen, and #{history_size} drops
+  Then terminumd sends "hist" "reset" and a full screen; the page keeps what it shows until that screen is there (1.5 s at most, as for a pane just opened: AC-04) and draws both in one frame: no frame has the new history over the last screen, where the rows taken back are in neither
 Scenario: AC-02 edge — the screen does not change
   Given a pane prints the same spinner frame twice
   Then the second capture equals the last frame sent and nothing is sent; a pane nobody shows is never captured
@@ -1683,7 +1687,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 ## 11. Checklist with Definition of Done
 
 - [x] AC-01 — web/test/e2e_tmux.mjs, web/test/e2e_look.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
-- [x] AC-02 — `cargo test screen::history`, `cargo test page::hist::request_tests`, `web/test/e2e_term.mjs` (rows that scrolled wait for their screen, terminumd's word on it), `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs
+- [x] AC-02 — `cargo test screen::history`, `cargo test page::hist::request_tests`, `web/test/e2e_term.mjs` (rows that scrolled wait for their screen, terminumd's word on it), `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs, web/test/switchgate.test.mjs, `web/test/e2e_widgetgrow.mjs` (a pane getting taller)
 - [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs
 - [x] AC-05 — web/test/e2e_screen.mjs, web/test/e2e_appscreen.mjs, web/test/e2e_codex.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_sizing.py

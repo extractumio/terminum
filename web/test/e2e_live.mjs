@@ -43,7 +43,7 @@ import { livePlans } from "./e2e_liveplans.mjs";
 import { layoutKept } from "./e2e_livelayout.mjs";
 import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveNoStart, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
-import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
+import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, GROW_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
   AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS, BOARDS_STEP } from "./e2e_livemodes.mjs";
 const NAMED = process.argv.slice(2).filter((a) => /^live[A-Z]/.test(a));   // board suites by name, alone: the full run's retry
 const unknown = NAMED.filter((n) => !Object.hasOwn(BY_NAME, n));
@@ -178,7 +178,7 @@ async function wide(browser, name) {
   if (NAMED.length) { await boards(NAMED); return ctx; }
   if (BOARD_ALONE || NOTES_ALONE || BOARDS_STEP) { await boards(NOTES_ALONE ? ["liveNotes"] : Object.keys(BY_NAME)); return ctx; }
   await renew();
-  if (REPLY_ALONE) { await liveAgentReply(page, live); return ctx; }
+  if (REPLY_ALONE || GROW_ALONE) { await (GROW_ALONE ? liveWidgetGrow : liveAgentReply)(page, live); return ctx; }
   if (INCIDENTS_ALONE) { await liveIncidents(page, live); return ctx; }
   if (INTEGRATION_SLOTS_ALONE) { await boards([liveIntegrationSlots]); return ctx; }
   if (FOLDS_ALONE) { await liveFolds(page, live); return ctx; }
