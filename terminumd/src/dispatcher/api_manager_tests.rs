@@ -287,4 +287,13 @@ async fn ac327_a_human_s_run_that_did_not_start_ends_no_mark() {
     assert!(tried.id != run && tried.is_starting() && !app.tasks.with(|tx| led::took(tx, there)).unwrap(), "while its own start is under way, theirs is the last word");
     crate::dispatcher::start::did_not_start(&app, &tried, None, crate::dispatcher::start::StartMiss::Gone).await;
     assert!(app.tasks.with(|tx| led::took(tx, there)).unwrap(), "the Boss's word is the last there still");
+    // once its agent takes the prompt, the human's word is the last there, whatever becomes of the run
+    let taken = app.tasks.with(|tx| {
+        let run = runs::add(tx, &Run { agent_session: Some("c0ffee".into()), ..tried.clone() }, std::slice::from_ref(&task.key), Default::default(), 6)?;
+        led::lifted(tx, there, 7)?;
+        assert!(crate::dispatcher::hooks::accept(tx, &mut runs::by_id(tx, &run)?)?);
+        led::missed(tx, &run)?;
+        led::took(tx, there)
+    }).unwrap();
+    assert!(!taken);
 }
