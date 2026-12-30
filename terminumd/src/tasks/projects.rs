@@ -93,6 +93,7 @@ pub fn move_tasks_to_default(tx: &Transaction, project: &str, name: &str, now: i
     if !schedules.is_empty() {
         return Err(format!("{name} has schedules {}: move or delete them first.", schedules.join(", ")));
     }
+    crate::boss::journal::deleted(tx, project, name, now)?;     // it outlives the project (terminum-boss.md AC-321)
     let tasks: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE project = ?1", [project], |r| r.get(0))?;
     for task in &tasks {
         log(tx, task, HUMAN, "project", &format!("Project {name} was deleted: moved to Default"), None, now)?;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The Boss's journal (`terminum-boss.md` AC-321): terminumd's own row for each act of the Boss and each event of its
 //! seat. An act's row is opened before the act runs, and its end is written with the act: in the same transaction where
-//! the act is one. The store itself (schema82.sql) lets a row take its end once and refuses every other change of it,
-//! and its deletion for 180 days; nothing here but `prune` deletes one.
+//! the act is one. The store itself (schema82.sql, schema96.sql) lets a row take its end once and refuses every other
+//! change of it, and its deletion for 180 days but by the owner's purge (purge.rs); nothing here but `prune` deletes one.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -29,6 +29,10 @@ pub(crate) const ACT: &str = "act";
 pub(super) const WAKE: &str = "wake";
 pub(super) const LOOK: &str = "look";
 const SEAT: &str = "seat";
+/// The owner's purge: while such a row has no end, the store lets rows made before it go.
+const PURGE: &str = "purge";
+/// The event of a project's end, which tells its name.
+pub(super) const DELETED: &str = "Project deleted";
 
 /// A row as it is opened.
 #[derive(Default)]
@@ -108,6 +112,25 @@ pub(super) fn seat(tx: &Transaction, project: &str, what: &str, cause: &str, at:
     done(tx, row, "", None, at)
 }
 
+/// `project`, called `name`, is deleted: the last row of its journal, where it has one, says which project it was.
+pub(crate) fn deleted(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<(), String> {
+    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_journal WHERE project = ?1)", [project], |r| r.get(0)).map_err(sql)? {
+        return Ok(());
+    }
+    let row = open(tx, project, &New { kind: SEAT, what: DELETED, ..New::default() }, at)?;
+    done(tx, row, name, None, at)
+}
+
+/// The owner purges `project`'s journal: the row that says so, to be ended in the same transaction.
+pub(super) fn purging(tx: &Transaction, project: &str, at: i64) -> Result<i64, String> {
+    open(tx, project, &New { kind: PURGE, what: "Journal purged", why: Some("by the owner"), lasting: true, ..New::default() }, at)
+}
+
+/// When `project`'s journal was last purged: what is counted from its rows is known from then on alone (AC-329).
+pub(super) fn purged(tx: &Transaction, project: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT max(at) FROM boss_journal WHERE project = ?1 AND kind = ?2", (project, PURGE), |r| r.get(0)).map_err(sql)
+}
+
 /// The rows older than the 180 days the store keeps them, with their remarks: how many.
 pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
@@ -163,7 +186,7 @@ impl Show {
             Show::Acts => "kind = 'act'".into(),
             Show::Plan => format!("kind = 'look' AND result = '{ON_PLAN}'"),
             Show::Wakes => "kind = 'wake'".into(),
-            Show::Seat => "kind = 'seat'".into(),
+            Show::Seat => "kind IN ('seat', 'purge')".into(),
         }
     }
 }
@@ -248,7 +271,7 @@ pub(super) fn remark(tx: &Transaction, project: &str, row: i64, text: &str, at: 
     }
     let kept = tx.execute("INSERT INTO boss_remarks (row, text, at) SELECT id, ?3, ?4 FROM boss_journal WHERE id = ?1 AND project = ?2", (row, project, &text, at)).map_err(sql)?;
     if kept == 0 {
-        return Err("That row is gone: rows are kept 180 days.".into());
+        return Err("That row is gone: it was purged, or its 180 days are over.".into());
     }
     let id = tx.last_insert_rowid();
     super::wakes::remarked(tx, project, row, id, &text, at)?;

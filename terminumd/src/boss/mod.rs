@@ -18,6 +18,7 @@ pub(crate) mod lives;
 mod looks;
 mod measure;
 pub(crate) mod notes;
+mod purge;
 pub(crate) mod reports;
 mod row;
 pub(crate) mod seat;

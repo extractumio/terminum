@@ -67,7 +67,7 @@ code and has no shell: files change only through a task a worker lands by the pr
 | AC-318 | [MUST / P0] | The owner turns a project's Boss on and off in the project's window, saying whether a landing on the target reaches production; on, one seat exists for the project: a session terminumd starts and keeps, first in the project's list, marked, never closed, only restarted. |
 | AC-319 | [MUST / P0] | The seat's caller is the Boss, terminumd's word at each call: in a turn terminumd started its tools are a named list that reads the project and its sessions, types into its sessions, makes and runs its tasks and asks the owner, and in a turn the owner started a manager's besides (AC-333); its client starts with terminum's MCP server as its only source of tools, and a seat started otherwise gets no Boss's tool. |
 | AC-320 | [MUST / P0] | The Boss's constitution is the owner's text, kept outside the repository and loaded first in every chapter: persona, the project's goals and nevers, what stays the owner's, his standing rules; no tool of any caller changes it. |
-| AC-321 | [MUST / P0] | terminumd itself records every act of the Boss and every look's answer in a journal no tool edits or erases; the Boss panel lists it by day, and the owner's remark on a row reaches the Boss. |
+| AC-321 | [MUST / P0] | terminumd itself records every act of the Boss and every look's answer in a journal no tool edits or erases; the Boss panel lists it by day, and the owner's remark on a row reaches the Boss; the owner alone purges it, on the page. |
 | AC-322 | [MUST / P0] | The Boss's text reaches any agent session of its project, the owner's included, only through the typing gate, with a coding agent in front, never within 60 s of a human's key there, under a first line terminumd writes; a text the pane cannot take is kept and typed once later or dropped; a session takes from it priority, scope, process and go-ahead, never a release, a production act, a secret or a change of rules. |
 | AC-323 | [MUST / P0] | These events wake the Boss at once, each with its subject's facts: a session's turn ended and no human typed there for 5 minutes; a task entered WAIT FOR HUMAN; a subagent silent 20 minutes in any session of the project, started from the board or not, with a task or none; an expected process ended or outlived its time (AC-332); a turn the Boss's own text started ended (AC-334); the owner answered a card, or it expired, or he wrote a remark; the integration queue held the Boss's work (AC-327). |
 | AC-324 | [MUST / P0] | While anything in the project is active the Boss gets a look every 15 minutes, otherwise every 50: fixed words and a digest of exceptions built by code, answered in one model call by "on plan" or by acts; a session that expects a process (AC-332) keeps no project active; a missed look is said by a timer outside the Boss, and each look's tokens are counted. |
@@ -214,6 +214,29 @@ Scenario: AC-321 happy path — the panel
 Scenario: AC-321 failure — nobody rewrites it
   Then no tool reads more than the journal's rows of its own project, and none edits or deletes a row
   And rows are kept 180 days; a purge is the signed-in page's alone
+
+Scenario: AC-321 happy path — the owner's purge
+  When the owner presses Purge in the Boss panel, Decisions
+  Then the panel asks first, saying how many rows go, until which day, and how many stay
+  And what he confirms is what goes, the owner's remarks on those rows with them: where the number changed since he was asked nothing goes, and he is asked anew
+  And a row that no purge removes says when he purged, how many rows went and how many stayed
+  And Measure counts the looks since the purge and says since when, or "Not known", never zero (AC-329)
+
+Scenario: AC-321 edge — what a purge leaves
+  Given rows that something still depends on: an act, a look or a seat's event with no end yet; a wake the Boss was not given yet; an answer in the owner's place, given or on its way; a press of Turn on or Turn off
+  When the owner purges
+  Then those rows stay for their 180 days
+  And an open card, a wake owed, a kept text, a run that waits, a held landing, and an answer the owner can reverse, with the 24 hours after a reversal, stand as before
+  And an event the Boss was told of does not wake it again
+
+Scenario: AC-321 failure — no agent purges
+  When a purge is asked for by a tool of any role, with a worker's or a manager's token, on terminumd's command socket, on a host's Agent, or with no sign-in
+  Then it is refused and no row goes
+
+Scenario: AC-321 edge — a deleted project
+  Given a project with a journal was deleted
+  Then the Boss panel of every project names it under Deleted projects, with a link to its journal, while a row of it is kept
+  And there the owner reads and purges it as any other
 
 Scenario: AC-321 edge — the Boss is gone
   Given the seat is restarting, or the Boss is off
@@ -745,7 +768,7 @@ sequenceDiagram
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
 | AC-321 | Server | run_task is several transactions and a start: its row is written before the first and ended after the last, not in one with them. terminumd ended in between leaves a row with no end, which the panel says, never an act with no row. | `terminumd/src/roles/boss.rs` |
-| AC-321 | Page | No purge: a row goes after its 180 days alone. The rows of a deleted project are read at the panel's address with its ID; no list leads there. | `web/static/bosspanel.js` |
+| AC-321 | Page | A project deleted before terminum kept its name with its journal is listed by its ID. | `deleted` in `terminumd/src/boss/purge.rs` |
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
 | AC-322 | Server | A session started before terminum's update has the older instructions, without the paragraph on the Boss's words, until its agent starts anew; a client that cuts a server's instructions short may cut the paragraph. The first line stands in every text. | `OF_THE_BOSS` in `terminumd/src/cli/mcp.rs` |
 | AC-322 | Server | A question Codex asked by its tool that does not wait is known to terminumd's record alone: after a restart a text kept from before it may answer it; so may one in a session of a host whose terminum is older than the mark's word for a question. | `terminumd/src/cli/hookturn.rs` |
@@ -813,13 +836,34 @@ update_task, add_comment or note, whose card the next one replaces and whose not
 is written before tmux is asked and ends with its answer, and each failed start is counted once. Reading is no row, nor is
 a name that is no tool of the role.
 Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, an INSERT over
-either, and a DELETE under 180 days; an upgrade of the store that would lose or change a row or a remark fails whole, its
+either, and a DELETE under 180 days outside the owner's purge; an upgrade of the store that would lose or change a row or a remark fails whole, its
 guards standing. A day's upkeep deletes what is older, remarks first. An installation moved without a project
 (`terminum-lifecycle.md` AC-297) leaves its rows out of the copy, those of projects deleted before it too when it names the ones to keep.
-The rows outlive their project. What stays: whoever writes the server's own files can change them, and a loss of power can take
+The rows outlive their project, whose deletion is their last event and keeps its name. What stays: whoever writes the server's own files can change them, and a loss of power can take
 the last moments with their acts.
 Store: tables `boss_journal` and `boss_remarks` (`tasks/schema82.sql`); routes `GET …/boss/journal?show=&before=`
 and `POST …/boss/journal/{row}/remarks`, a signed-in page's alone; page: `/boss/?project=<id>`, linked from the Boss tab.
+
+**The purge (AC-321).** A purge is itself a row of the journal, of kind `purge`. The store's triggers let a row under 180
+days go only while its project's purge row, made after it, has no end; that row is opened and ended in the purge's one
+transaction, so the door stands open to nothing else, and a failure anywhere leaves everything as it was. No purge takes a
+purge's row. The page asks what would go up to the newest row; the press names that row and the count, and is refused when
+the count is another by then, so a row made since the question stays. With a row go its remarks, a look's tokens and the words a
+told wake kept; that the event was told of stays, as it is what keeps one event from waking the Boss twice. What stays, and why:
+
+| A row that stays | What depends on it |
+|---|---|
+| with no end yet, a wake that waits among them; not of a deleted project, where none comes | its act, look, rotation or wake ends it |
+| an answer in the owner's place, given, or held by a kept text or a run that waits | Wrong, the owner's own answer and a reopening reverse it (AC-326); its start or typing records it; Measure counts it |
+| Turned on, Turned off | the days the Boss was on (AC-329) |
+| Project deleted | the name of a journal with no project |
+| Journal purged | since when Measure counts looks |
+
+Nothing else reads a row by its number: a card, open or answered, keeps its own words, and one that ran keeps its result, its
+word for the outcome gone with the row; a held commit, a mark on a session, a reversal and its 24 hours stand in tables of their
+own. The Boss's next brief has the rows left. The store writes zeros over what goes and empties its write-ahead log after it.
+Routes: `GET` and `POST …/boss/journal/purge`, a signed-in page's alone; the journal's answer names the deleted projects.
+Code: `terminumd/src/boss/purge.rs`, `tasks/schema96.sql`, `web/static/bosspurge.js`.
 
 **The constitution and the brief.** The store keeps the parts the owner wrote, no other: a part left empty reads as
 terminum's own text (`terminumd/src/boss/texts.rs`), the goals as the charter while they are unwritten, so a charter saved
@@ -950,7 +994,7 @@ The median is the upper one, as the Dashboard's, so always a wait there was. The
 before end at the first Turn on, kept in `boss_seats.first_on`, so they never hold a Boss. An answer in the owner's place counts from when it was given, a kept one as it was typed, a new run's once its agent took its words; as reversed by AC-326. A text counts when tmux said that it took its paste, at that time: one it may have taken is not typed again and is no text counted. A
 text's minute runs from the last key of a human's row of the input log (`terminum.md` AC-147) in that pane; a prompt or launch terminumd typed at his press is no key. Tokens are
 counted as a run's are (`terminum-dispatcher.md` AC-143): input, output and what is written to the cache; what is read from it stands
-beside a look's. The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
+beside a look's. Looks count from the last purge of the journal on (AC-321). The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
 one row. Store: `boss_usage`, `first_on` and `counted_from` of `boss_seats`, `boss_answers.given_at` (`tasks/schema92.sql`), kept with the project. Route: `GET …/boss/measure`, a signed-in
 page's alone. Code: `measure.rs` and `spent.rs` in `terminumd/src/boss/`, `web/static/bossmeasure.js`.
 
@@ -1129,7 +1173,7 @@ a reading made after it: a process that ended before it wakes the Boss by its en
 | `why` | required on a call that acts, 300 characters |
 | Constitution | 6,000 words; working state 2,000 words; 12 characters count as a word at least |
 | Brief | its prompt three times, 60 s apart; of the journal's last day 60,000 characters, the newest rows; ten exchanges, 2,000 characters a side, read for 8 s |
-| Journal | 180 days; a page 100 rows; a result 300 characters; a remark 1,000; a row with no end is under way, or, opened before terminumd last started, said to have none recorded |
+| Journal | 180 days, or until the owner's purge; a page 100 rows; a result 300 characters; a remark 1,000; a row with no end is under way, or, opened before terminumd last started, said to have none recorded |
 
 **Residual risk.** The Boss reads screens, tasks and comments others wrote. One that follows an
 instruction found there is one tool call from a text of its choosing, typed into a session or given
