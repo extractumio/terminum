@@ -26,6 +26,8 @@ const TITLE: usize = 80;
 #[derive(Debug, PartialEq)]
 pub(super) struct Open {
     pub key: String,
+    /// which session it is, over the panes of its key
+    pub life: i64,
     /// when it came to the project from another (unix ms), whose plan it may show
     pub came: Option<i64>,
     /// the task it holds, the first of them
@@ -37,20 +39,15 @@ pub(super) struct Open {
     pub expects: bool,
 }
 
-/// The keys of the open sessions of `project`, but the seat's own in `pane`, when each came from another project, and which
-/// they are.
-fn stays(tx: &Transaction, project: &str, pane: &str) -> Result<Vec<(String, Option<i64>, i64)>, String> {
-    let all: Vec<(String, i64)> = ops::rows(tx, "SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
-        WHERE s.project = ?1 AND s.ended_at IS NULL AND l.pane_key <> ?2 ORDER BY s.id", (project, pane), |r| Ok((r.get(0)?, r.get(1)?)))?;
-    all.into_iter().map(|(key, life)| Ok((key, lives::came_at(tx, project, life)?, life))).collect()
-}
-
 /// The open sessions of `project`, but the seat's own in `pane`.
 pub(super) fn open(tx: &Transaction, project: &str, pane: &str) -> Result<Vec<Open>, String> {
     let over = wakes::over(tx, project, pane)?;
     let marks = expected::standing(tx, project)?;
-    stays(tx, project, pane)?.into_iter().map(|(key, came, life)| Ok(Open {
-        came,
+    let all: Vec<(String, i64)> = ops::rows(tx, "SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
+        WHERE s.project = ?1 AND s.ended_at IS NULL AND l.pane_key <> ?2 ORDER BY s.id", (project, pane), |r| Ok((r.get(0)?, r.get(1)?)))?;
+    all.into_iter().map(|(key, life)| Ok(Open {
+        came: lives::came_at(tx, project, life)?,
+        life,
         marked: marks.iter().any(|m| m.life == life),
         expects: over.iter().any(|e| e.key == key && e.expects),
         task: wakes::tasks_of(tx, project, &key)?.into_iter().next().map(|t| t.id),
@@ -64,9 +61,10 @@ fn listed(app: &Shared, key: &str) -> Option<Value> {
     find_item(&app.layout.read(), key).filter(|it| it["agent"].is_string()).cloned()
 }
 
-/// The plan of session `key`, begun after it `came`, while under 100%.
-fn plan(app: &Shared, key: &str, came: Option<i64>) -> Option<Details> {
-    app.plans.details_since(key, app.hooks.working(key), ops::now() as u64, came).filter(|p| p.row.done < p.row.total)
+/// The plan of session `s`, begun after it came to the project, while under 100%; none while what its last turn left is
+/// expected: its rest waits with that.
+fn plan(app: &Shared, s: &Open) -> Option<Details> {
+    app.plans.details_since(&s.key, app.hooks.working(&s.key), ops::now() as u64, s.came).filter(|p| !s.expects && p.row.done < p.row.total)
 }
 
 /// Whether anything in the seat's project is active: an agent at work, a plan under 100%, or work an agent left running as
@@ -77,15 +75,15 @@ pub(super) async fn active(app: &Shared, seat: &Seat) -> Result<bool, String> {
     if all.iter().any(|s| works(app, s)) {
         return Ok(true);
     }
-    let left = expected::of_sessions(app, &seat.project, all.into_iter().map(|s| s.key).collect()).await?;
-    Ok(left.values().any(|its| its.left.as_ref().is_some_and(|left| !left.is_empty())))
+    let left = expected::of_sessions(app, &seat.project, all.into_iter().map(|s| (s.key, s.life)).collect()).await?;
+    Ok(left.values().any(|its| !its.left.is_empty()))
 }
 
 fn works(app: &Shared, s: &Open) -> bool {
     let Some(it) = listed(app, &s.key) else { return false };
     // of a turn that is over the row tells what it left running as work of its agent's
     let row = if s.marked && s.over.is_some() { it["subagents"].as_u64().is_some_and(|n| n > 0) } else { busy(&it) || it["background"] == true };
-    row || app.hooks.working(&s.key) || (!s.expects && plan(app, &s.key, s.came).is_some())
+    row || app.hooks.working(&s.key) || plan(app, s).is_some()
 }
 
 /// A session off its plan: since when, and its line.
@@ -118,7 +116,7 @@ struct Seen {
 
 async fn one(app: &Shared, s: &Open) -> Option<Off> {
     let item = listed(app, &s.key)?;
-    let (plan, now) = (plan(app, &s.key, s.came), ops::now());
+    let (plan, now) = (plan(app, s), ops::now());
     judged(s, &Seen {
         title: journal::line(item["title"].as_str().unwrap_or_default(), TITLE),
         busy: busy(&item), asks: item["state"] == "waiting",
@@ -128,10 +126,9 @@ async fn one(app: &Shared, s: &Open) -> Option<Off> {
     }, now)
 }
 
-/// The end of a turn of `s` that leaves something to answer: it asked, failed, or left its plan `unfinished` and nothing it
-/// expects, 5 minutes ago.
+/// The end of a turn of `s` that leaves something to answer: it asked, failed, or left its plan `unfinished`, 5 minutes ago.
 fn waits(s: &Open, unfinished: bool, now: i64) -> Option<&(String, i64)> {
-    s.over.as_ref().filter(|(how, at)| (how != "ended" || (unfinished && !s.expects)) && now - at >= wakes::UNANSWERED / scale())
+    s.over.as_ref().filter(|(how, at)| (how != "ended" || unfinished) && now - at >= wakes::UNANSWERED / scale())
 }
 
 /// The line of session `s`, by what is `seen` of it at `now`; none: it goes by its plan.
@@ -146,7 +143,7 @@ fn judged(s: &Open, seen: &Seen, now: i64) -> Option<Off> {
     if let Some((quiet, _)) = seen.quiet.filter(|(quiet, tool)| over.is_none() && seen.busy && *quiet >= SILENT / scale() && (seen.asks || !tool)) {
         why.push((now - quiet, format!("{}, with no tool call and no answer for {}", if seen.asks { "it waits for a human in its turn" } else { "it is at work" }, span(quiet))));
     }
-    if let Some(((since, estimate), row)) = seen.plan.as_ref().filter(|_| !s.expects).and_then(|p| Some((late(p, now)?, &p.row))) {
+    if let Some(((since, estimate), row)) = seen.plan.as_ref().and_then(|p| Some((late(p, now)?, &p.row))) {
         why.push((since, format!("its plan, {} of {} steps done, is past twice its estimate of {}", row.done, row.total, span(estimate))));
     }
     let since = why.iter().map(|w| w.0).min()?;

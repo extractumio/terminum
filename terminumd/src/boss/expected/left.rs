@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::dispatcher::procs::{descendants, Proc, Tree};
-use crate::tmux::titles::{agent_of, SHELLS};
+use crate::tmux::titles::{agent_of, is_shell};
 
 /// terminum's own programs: an agent keeps one, its MCP server, and starts the others for a moment.
 const OURS: &str = "terminum";
@@ -65,10 +65,6 @@ pub(in crate::boss) struct Left {
 /// A program's name as it is shown: what a program calls itself is data.
 fn named(name: &str) -> String {
     crate::sent::redact(&crate::termtext::clean(name.trim_start_matches('-'), false)).chars().take(NAME).collect()
-}
-
-fn is_shell(name: &str) -> bool {
-    SHELLS.contains(&name.trim_start_matches('-'))
 }
 
 impl Look {

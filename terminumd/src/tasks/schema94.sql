@@ -32,3 +32,4 @@ CREATE TABLE expected (
 );
 CREATE INDEX expected_project ON expected (project);
 CREATE INDEX expected_life ON expected (life);
+CREATE INDEX expected_turn ON expected (conversation, turn);

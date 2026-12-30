@@ -88,6 +88,7 @@ struct Kept {
 
 struct Session {
     key: String,
+    life: i64,
     /// it is open in that pane yet, which another may have since
     open: bool,
     /// when it came to the project from another, whose time its screen and plan may show
@@ -104,7 +105,7 @@ pub(super) async fn compose(app: &Shared, project: &str, wakes: Vec<Wake>, most:
         let kept: Vec<Kept> = wakes.into_iter().filter_map(|w| told(tx, &p, w).inspect_err(|error| tracing::warn!(event = "boss.wake", project = %p, %error)).ok()).collect();
         Ok((ops::project_place(tx, &p)?.0, kept, left_out(tx, &p)?))
     }).await?;
-    let open = kept.iter().filter_map(|k| k.session.as_ref().filter(|s| s.open).map(|s| s.key.clone())).collect();
+    let open = kept.iter().filter_map(|k| k.session.as_ref().filter(|s| s.open).map(|s| (s.key.clone(), s.life))).collect();
     let its = expected::of_sessions(app, project, open).await?;
     let its = |k: &Kept| k.session.as_ref().filter(|s| s.open).and_then(|s| its.get(&s.key)).map(|its| its.lines(k.wake.data["mark"].as_i64())).unwrap_or_default();
     let facts: Vec<Fact> = futures_util::future::join_all(kept.into_iter().map(|k| { let its = its(&k); seen(app, k, its) })).await.into_iter().flatten().collect();
@@ -151,7 +152,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
             if let Some((card, at)) = card {
                 kept.least.push(format!("Your card of it, {}: {}", stamp(at / 1000), journal::line(&card, CARD)));
             }
-            kept.session = Some(Session { came: lives::came_at(tx, project, life)?, open, key });
+            kept.session = Some(Session { came: lives::came_at(tx, project, life)?, life, open, key });
         }
     }
     Ok(kept)
@@ -283,7 +284,7 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
 /// human types in: its wake waits, and passes or comes with a later text.
 async fn seen(app: &Shared, kept: Kept, runs: Vec<String>) -> Option<Fact> {
     let Kept { wake, mut least, mut body, subs, session, said } = kept;
-    if let Some(Session { key, came, open }) = &session {
+    if let Some(Session { key, came, open, .. }) = &session {
         if wake.kind == Kind::Turn && wake.data["at_once"] != true && !find::unanswered(app, key).await {
             return None;
         }

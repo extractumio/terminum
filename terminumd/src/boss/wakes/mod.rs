@@ -210,6 +210,12 @@ fn turn_of(conversation: i64, turn: &str) -> String {
     format!("{conversation}:{turn}")
 }
 
+/// The end of `turn` may wake `project`'s Boss anew, where its wake was dropped untold: the mark that quieted it is removed
+/// (AC-332).
+pub(super) fn anew(tx: &Transaction, project: &str, conversation: i64, turn: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_wakes SET about = about || ', dropped ' || id WHERE project = ?1 AND about = ?2 AND state = 'gone'", (project, about(Kind::Turn, &turn_of(conversation, turn)))).map(drop).map_err(sql)
+}
+
 /// Whether `project`'s Boss has, or had, a wake for the end of `turn` as its report's.
 pub(super) fn told_of_report(tx: &Transaction, project: &str, conversation: i64, turn: &str) -> Result<bool, String> {
     known(tx, project, Kind::Report, &turn_of(conversation, turn))
@@ -265,13 +271,7 @@ pub(super) fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec
 /// The wakes that wait and still have their cause; the others end, their rows say why.
 fn standing(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Wake>, String> {
     let (standing, gone) = sorted(tx, project)?;
-    for (id, why) in gone {
-        end(tx, id, "gone", &format!("Not given: {why}."), at)?;
-        if why == QUIETED {
-            // the mark removed, that end is news again
-            tx.execute("UPDATE boss_wakes SET about = about || ':quieted:' || id WHERE id = ?1", [id]).map_err(sql)?;
-        }
-    }
+    gone.into_iter().try_for_each(|(id, why)| end(tx, id, "gone", &format!("Not given: {why}."), at))?;
     Ok(standing)
 }
 
@@ -280,9 +280,6 @@ pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool
     let (standing, _) = sorted(tx, project)?;
     Ok(told.wakes.iter().all(|id| standing.iter().any(|w| w.id == *id)))
 }
-
-/// Of a turn whose session expects what it left running (AC-332).
-const QUIETED: &str = "what the turn left running is expected";
 
 /// Why `wake` has nothing to tell any more.
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
@@ -302,7 +299,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             if !there(tx, over, (data["conversation"].as_i64(), data["turn"].as_str()))? {
                 Some("the session went on")
             } else {
-                find::quiet(tx, data)?.then_some(QUIETED)
+                find::quiet(tx, data)?.then_some("what the turn left running is expected")
             }
         }
         Kind::Asks => {

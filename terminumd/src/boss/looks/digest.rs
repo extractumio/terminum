@@ -122,11 +122,8 @@ fn expecting(tx: &Transaction, project: &str, now: i64) -> Result<Option<Line>, 
     let marks = expected::standing(tx, project)?;
     let sessions = |past: bool| marks.iter().filter(|m| !past || m.until <= now).map(|m| m.life).collect::<HashSet<_>>().len();
     let past = match sessions(true) { 0 => String::new(), n => format!(", {n} past its time") };
-    Ok(match sessions(false) {
-        0 => None,
-        1 => Some(Line::new(format!("1 session expects a process{past}."), 0)),
-        n => Some(Line::new(format!("{n} sessions expect a process{past}."), 0)),
-    })
+    let n = sessions(false);
+    Ok((n > 0).then(|| Line::new(format!("{} {} a process{past}.", plural(n as u64, "session"), if n == 1 { "expects" } else { "expect" }), 0)))
 }
 
 /// The integration queue and its target.

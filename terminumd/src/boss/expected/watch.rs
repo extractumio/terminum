@@ -11,7 +11,7 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 use super::left::{Held, Left, Look, Turn};
-use super::{get, named, of_session, standing, turns, Mark};
+use super::{get, named, standing, turns, Mark};
 use crate::app::Shared;
 use crate::boss::looks::span;
 use crate::boss::wakes::{self, Kind};
@@ -39,6 +39,18 @@ pub(super) async fn seen(app: &Shared, server: &Server, since: i64) -> Option<Ar
     let look = tree.filter(|tree| !tree.is_empty()).map(|tree| Arc::new(Look::new(tree, at, roots)));
     app.boss.machines.0.lock().insert(of, (at, look.clone()));
     look
+}
+
+/// Reads the machines of `panes`, each with the time its reading must not be older than, all at once and each once, for
+/// `seen`: one that does not answer holds up no other.
+async fn read(app: &Shared, panes: impl Iterator<Item = (&str, i64)>) {
+    let mut servers: HashMap<String, (Arc<Server>, i64)> = HashMap::new();
+    for (key, since) in panes {
+        let Some((server, _)) = app.tmux.resolve(key) else { continue };
+        let one = servers.entry(server.key("")).or_insert((server, since));
+        one.1 = one.1.max(since);
+    }
+    futures_util::future::join_all(servers.values().map(|(server, since)| seen(app, server, *since))).await;
 }
 
 /// A reading this late serves a beat.
@@ -78,9 +90,12 @@ pub(in crate::boss) async fn look(app: &Shared, project: &str) -> Result<(), Str
     let of = project.to_string();
     let marks = snapshot(app, move |tx| standing(tx, &of)).await?;
     let (now, mut seen_of) = (ops::now(), Vec::new());
+    // one whose time came is judged by a reading made after it
+    let since = |mark: &Mark| if !mark.past && mark.until <= now { lately().max(mark.until * 1000) } else { lately() };
+    read(app, marks.iter().filter(|m| !m.held.is_empty()).map(|m| (m.key.as_str(), since(m)))).await;
     for mark in marks {
         let look = match app.tmux.resolve(&mark.key).filter(|_| !mark.held.is_empty()) {
-            Some((server, _)) => seen(app, &server, if !mark.past && mark.until <= now { lately().max(mark.until * 1000) } else { lately() }).await,
+            Some((server, _)) => seen(app, &server, since(&mark)).await,
             None => None,
         };
         seen_of.extend(judged(&mark, look.as_deref(), now).map(|seen| (mark, seen)));
@@ -116,20 +131,21 @@ fn became(tx: &Transaction, mark: &Mark, seen: &Seen, now: i64) -> Result<(), St
 #[derive(Debug, Default)]
 pub(crate) struct Its {
     pub marks: Vec<Mark>,
-    /// what its agent left that no mark holds; none: its processes could not be read
-    pub(in crate::boss) left: Option<Vec<Left>>,
+    /// what its agent left that no mark holds; none either where its processes could not be read
+    pub(in crate::boss) left: Vec<Left>,
 }
 
-/// Those of the open sessions of `project` in the panes `keys`, by their keys.
-pub(crate) async fn of_sessions(app: &Shared, project: &str, keys: Vec<String>) -> Result<HashMap<String, Its>, String> {
-    let of = project.to_string();
+/// Those of the open sessions `of` of `project`, each its pane's key and its number, by their keys.
+pub(crate) async fn of_sessions(app: &Shared, project: &str, of: Vec<(String, i64)>) -> Result<HashMap<String, Its>, String> {
+    let project = project.to_string();
     let sessions = snapshot(app, move |tx| {
-        let lives = ops::rows(tx, "SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0 WHERE s.project = ?1 AND s.ended_at IS NULL", [&of], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-        lives.into_iter().filter(|(key, _)| keys.contains(key)).map(|(key, life)| Ok((key, turns(tx, &of, life)?, of_session(tx, &of, life)?))).collect::<Result<Vec<_>, String>>()
+        let marks = standing(tx, &project)?;
+        of.into_iter().map(|(key, life)| Ok((key, turns(tx, &project, life)?, marks.iter().filter(|m| m.life == life).cloned().collect::<Vec<_>>()))).collect::<Result<Vec<_>, String>>()
     }).await?;
+    read(app, sessions.iter().map(|(key, ..)| (key.as_str(), lately()))).await;
     let mut all = HashMap::new();
     for (key, turns, marks) in sessions {
-        let left = left_in(app, &key, &turns, &marks).await;
+        let left = left_in(app, &key, &turns, &marks).await.unwrap_or_default();
         all.insert(key, Its { marks, left });
     }
     Ok(all)
@@ -148,8 +164,8 @@ impl Its {
     /// Its lines for the Boss: what is expected, but mark `told`, and what runs with no mark.
     pub fn lines(&self, told: Option<i64>) -> Vec<String> {
         let mut lines: Vec<String> = self.marks.iter().filter(|m| told != Some(m.id)).map(|m| format!("It expects a process, {}.", m.line())).collect();
-        if let Some(left) = self.left.as_ref().filter(|left| !left.is_empty()) {
-            let each = left.iter().map(|l| format!("{} (pid {}) for {}, {:.0} s of processor time used", l.job().name, l.job().pid, span(l.age as i64), l.cpu)).collect();
+        if !self.left.is_empty() {
+            let each = self.left.iter().map(|l| format!("{} (pid {}) for {}, {:.0} s of processor time used", l.job().name, l.job().pid, span(l.age as i64), l.cpu)).collect();
             lines.push(format!("Its agent left running, with no mark: {}. Where that is to run on, call expect {{session, what, until}}.", wakes::named(each)));
         }
         lines

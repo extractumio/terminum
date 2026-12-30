@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use self::left::Held;
-use super::{journal, lives, seat};
+use super::{journal, lives, seat, wakes};
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
 
@@ -21,8 +21,6 @@ pub(super) use watch::{look, Machines};
 
 /// The tool that makes, moves and removes a mark.
 pub(crate) const EXPECT: &str = "expect";
-/// The processes of a mark named one by one; the others are counted.
-const NAMED: usize = 3;
 
 /// A mark that stands, or whose processes are over.
 #[derive(Clone, Debug)]
@@ -66,7 +64,7 @@ pub(super) fn standing(tx: &Transaction, project: &str) -> Result<Vec<Mark>, Str
 }
 
 /// Those of its session `life`.
-pub(crate) fn of_session(tx: &Transaction, project: &str, life: i64) -> Result<Vec<Mark>, String> {
+fn of_session(tx: &Transaction, project: &str, life: i64) -> Result<Vec<Mark>, String> {
     Ok(standing(tx, project)?.into_iter().filter(|m| m.life == life).collect())
 }
 
@@ -79,11 +77,7 @@ pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String
 fn named(all: &[Held]) -> Option<String> {
     let programs: Vec<&Held> = all.iter().filter(|p| !p.is_shell()).collect();
     let shown = if programs.is_empty() { all.iter().collect() } else { programs };
-    let mut names: Vec<String> = shown.iter().take(NAMED).map(|p| format!("{} (pid {})", p.name, p.pid)).collect();
-    if shown.len() > NAMED {
-        names.push(format!("{} more", shown.len() - NAMED));
-    }
-    (!names.is_empty()).then(|| names.join(", "))
+    (!shown.is_empty()).then(|| wakes::named(shown.iter().map(|p| format!("{} (pid {})", p.name, p.pid)).collect()))
 }
 
 impl Mark {
@@ -113,8 +107,10 @@ fn told(tx: &Transaction, mark: &Mark, what: &str, words: &str, now: i64) -> Res
     journal::done(tx, row, words, None, now)
 }
 
+/// The mark goes, and the end of the turn it quieted is news again.
 fn drop_it(tx: &Transaction, mark: &Mark) -> Result<(), String> {
-    tx.execute("DELETE FROM expected WHERE id = ?1", [mark.id]).map(drop).map_err(sql)
+    let quieted: (Option<i64>, Option<String>) = tx.query_row("DELETE FROM expected WHERE id = ?1 RETURNING conversation, turn", [mark.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+    match quieted { (Some(conversation), Some(turn)) => wakes::anew(tx, &mark.project, conversation, &turn), _ => Ok(()) }
 }
 
 const REMOVED: &str = "Expected process: mark removed";

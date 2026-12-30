@@ -22,6 +22,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_boss_typing as sessions  # noqa: E402
+from check_step import alive  # noqa: E402
 from e2e_boss_wakes import main, part  # noqa: E402
 from e2e_ws import check, wait_for  # noqa: E402
 
@@ -59,14 +60,6 @@ def ends(pid):
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
-
-
-def runs(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
 
 
 def child(pid):
@@ -120,7 +113,7 @@ def own(t, boss, billing, work, leaver):
     check("AC-332 the digest counts it, and the session is no line of it", "\n1 session expects a process" in look and f"Session {s.key} “" not in look, look)
     gone = boss.call(f"/marks/{mark}", "DELETE")
     facts = boss.wake(f"Session {s.key} “", 45)
-    check("AC-332 the owner's Remove takes the mark off, stops nothing, and the turn wakes as any", "error" not in gone and not marks(boss) and runs(job) and "Its turn ended " in facts and f"sleep (pid {runs_on})" in facts, facts)
+    check("AC-332 the owner's Remove takes the mark off, stops nothing, and the turn wakes as any", "error" not in gone and not marks(boss) and alive(job) and "Its turn ended " in facts and f"sleep (pid {runs_on})" in facts, facts)
     check("AC-332 the Remove has its row", ("Expected process: mark removed", f"Mark {mark}, removed by the owner.") in [(a[0], a[2]) for a in acts(boss)], acts(boss)[:3])
 
 
@@ -136,7 +129,7 @@ def bosses(t, boss, billing, work, leaver):
     comes(t, mark)
     facts = boss.wake("Still running past its time: ")
     check("AC-332 its time's coming wakes the Boss, and names what still runs", f"“the dev server”" in facts and held in facts and f"Session {s.key} “" in facts, facts)
-    check("AC-332 the process it names runs on, and the mark stays, past its time", runs(job) and [m["past"] for m in marks(boss)] == [True], marks(boss))
+    check("AC-332 the process it names runs on, and the mark stays, past its time", alive(job) and [m["past"] for m in marks(boss)] == [True], marks(boss))
     ends(job)
     facts = boss.wake("Ended: “the dev server”")
     check("AC-332 its end wakes it once more, with the session's screen; the mark is gone", "Its screen's last lines" in facts and "Claude Code" in facts and not marks(boss), facts)

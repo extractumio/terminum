@@ -112,16 +112,13 @@ impl Ended {
     }
 }
 
-/// Whether a mark names turn `t` as the one that left what it holds: the beginning of that question.
-const MARKED: &str = "EXISTS (SELECT 1 FROM expected e WHERE e.conversation = t.conversation AND e.turn = t.turn";
+/// Whether turn `t` ended and a mark names it as the one that left what it holds: the beginning of that question. One that
+/// asked, or failed, waits for somebody all the same.
+const MARKED: &str = "t.how = 'ended' AND EXISTS (SELECT 1 FROM expected e WHERE e.conversation = t.conversation AND e.turn = t.turn";
 
-/// Whether the turn a wake's `data` names left what is expected: it asked nothing, did not fail, and no text of the Boss's
-/// began it.
+/// Whether the turn a wake's `data` names left what is expected, no text of the Boss's having begun it.
 pub(super) fn quiet(tx: &Transaction, data: &Value) -> Result<bool, String> {
-    if data["by_boss"] == true {
-        return Ok(false);
-    }
-    there(tx, &format!("SELECT EXISTS (SELECT 1 FROM last_turns t WHERE t.conversation = ?1 AND t.turn = ?2 AND t.how = 'ended' AND {MARKED}))"), (data["conversation"].as_i64(), data["turn"].as_str()))
+    Ok(data["by_boss"] != true && there(tx, &format!("SELECT EXISTS (SELECT 1 FROM last_turns t WHERE t.conversation = ?1 AND t.turn = ?2 AND {MARKED}))"), (data["conversation"].as_i64(), data["turn"].as_str()))?)
 }
 
 /// The last turns of `project`'s open sessions that are over, in the stay each session is in now; none of the seat's own,
@@ -135,9 +132,8 @@ pub(in crate::boss) fn over(tx: &Transaction, project: &str, pane: &str) -> Resu
         WHERE f.key <> ?2"),
         (project, pane, BOSS), |r| {
             let by_boss: bool = r.get(6)?;
-            let done = r.get::<_, String>(4)? == "ended" && !by_boss;
             Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, how: r.get(4)?, at: r.get(5)?, by_boss, at_once: by_boss && r.get::<_, i64>(7)? < REPLIES,
-                quiet: done && r.get(8)?, expects: done && r.get(9)? })
+                quiet: !by_boss && r.get(8)?, expects: !by_boss && r.get(9)? })
         })
 }
 

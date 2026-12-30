@@ -34,7 +34,7 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     };
     let (project, life) = (actor.project.clone(), asked.session.life);
     let came = store(app, move |tx| lives::came_at(tx, &project, life)).await?;
-    let its = expected::of_sessions(app, &actor.project, vec![key.clone()]).await?.remove(key).unwrap_or_default();
+    let its = expected::of_sessions(app, &actor.project, vec![(key.clone(), asked.session.life)]).await?.remove(key).unwrap_or_default();
     let its: String = its.lines(None).into_iter().map(|line| format!("{line}\n")).collect();
     let state = state(app.hooks.working(key), app.hooks.ended_as(key), came.is_some());
     let shown = match came {

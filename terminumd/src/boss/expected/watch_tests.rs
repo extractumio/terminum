@@ -101,7 +101,8 @@ async fn ac324_what_an_agent_left_running_is_activity_until_it_is_expected() {
     }).unwrap();
     *app.layout.write() = json!([{"items": [{"id": SEVEN, "agent": "claude", "title": "importer", "state": "done"}]}]);
     let due = async || crate::boss::looks::due(&app, &crate::boss::tests::now(&app.tasks)).await.unwrap().map(|s| s / 60);
-    let lines = async || of_sessions(&app, "b", vec![SEVEN.into()]).await.unwrap().remove(SEVEN).unwrap().lines(None);
+    let life: i64 = app.tasks.with(|tx| tx.query_row("SELECT id FROM session_lives WHERE pane_key = ?1", [SEVEN], |r| r.get(0)).map_err(sql)).unwrap();
+    let lines = async || of_sessions(&app, "b", vec![(SEVEN.into(), life)]).await.unwrap().remove(SEVEN).unwrap().lines(None);
     read();
     assert_eq!(due().await, Some(15), "it runs on, unmarked");
     let told = lines().await;
