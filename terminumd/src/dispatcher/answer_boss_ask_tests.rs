@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::boss::reports::WORDS;
+use crate::dispatcher::By;
 
 impl Billing {
     async fn ask(&self, more: Value) -> Result<String, String> {
@@ -272,7 +273,7 @@ async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
     let b = Billing::new("ask-restart", "claude", "").await;
     b.ask(json!({})).await.unwrap();
     b.prompts(1).await;
-    assert!(b.stage.app.sent.bosses.has(&b.stage.key(), &typing::worded(WORDS, false), true));
+    assert!(b.stage.app.sent.typed.has(By::Boss, &b.stage.key(), &typing::worded(WORDS, false), true));
     b.begins("t2").await;
     assert_eq!(b.sender("t2"), "report");
     b.hook("Stop", json!({"turn": "t2"})).await;
@@ -280,7 +281,7 @@ async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
 }
 
 /// The session of a task's run, as Dispatcher holds it: the task and the run.
-fn held_by_a_run(b: &Billing) -> (String, String) {
+pub(super) fn held_by_a_run(b: &Billing) -> (String, String) {
     let (task, id) = b.stage.app.tasks.with(|tx| {
         let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Import".into(), project: Some("billing".into()), session: Some(b.stage.key()), ..Default::default() }, 1)?;
         let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };

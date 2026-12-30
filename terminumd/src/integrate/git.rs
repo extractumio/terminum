@@ -43,10 +43,12 @@ pub fn uncommitted(dir: &Path) -> Result<usize, String> {
     Ok(run(dir, &["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])?.lines().count())
 }
 
+/// Names as git quotes them by default, whatever the user set: no control or invisible character reaches a prompt.
+pub(super) const QUOTED: &str = "core.quotePath=true";
+
 /// The files `head` changed since it left `base`, as git lists them.
 pub fn changed(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
-    // quoted as git quotes by default, whatever the user set: no control or invisible character reaches a prompt
-    Ok(run(repo, &["-c", "core.quotePath=true", "diff", "--name-only", &format!("{base}...{head}")])?.lines().map(str::to_string).collect())
+    Ok(run(repo, &["-c", QUOTED, "diff", "--name-only", &format!("{base}...{head}")])?.lines().map(str::to_string).collect())
 }
 
 /// A commit as people read it: its first nine characters.

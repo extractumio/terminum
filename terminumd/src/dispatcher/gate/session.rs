@@ -160,7 +160,7 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
     if !later.settled() {
         return Err(not_now("terminumd started less than a minute ago and does not know who typed before"));
     }
-    if later.just_typed(key) || app.dispatcher.typed.awaited(key, quiet()) || app.sent.managers.awaited(key, quiet()) {
+    if later.just_typed(key) || app.sent.typed.awaited(key, quiet()) {
         return Err(not_now("other words were typed into it within the last minute"));
     }
     nobody_at(app, server, pane).await?;

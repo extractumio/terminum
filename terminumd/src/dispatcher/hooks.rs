@@ -161,7 +161,7 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
             event["received_boss"] = (sender == crate::inputs::BOSS).into();
             event["received_manager"] = (sender == crate::inputs::MANAGER).into();
             event["received_typed"] = (ev["event"] == "UserPromptSubmit" &&
-                ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
+                ev["prompt"].as_str().is_some_and(|p| app.sent.typed.has(super::By::Dispatcher, key, p, true))).into();
             queue(app, key.to_owned(), event);
         }
         Whose::Sub => app.dispatcher.touched(key, false),     // activity, and no more

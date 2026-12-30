@@ -6,10 +6,10 @@ use rusqlite::Transaction;
 
 use super::Press;
 use crate::boss::answers::{self, Answer};
-use crate::boss::led::{self, Place};
+use crate::boss::led::{self, Mark, Place};
 use crate::dispatcher::runs::Run;
 use crate::inputs::now_ms;
-use crate::tasks::ops::{self, sql, Task};
+use crate::tasks::ops::{self, Task};
 use crate::tasks::voice::Voice;
 
 /// What an agent's run_task asks of its press beside the task, its agent and its words.
@@ -30,17 +30,15 @@ impl Press {
         self.manager.is_none() && self.supervisor.is_none() && !self.auto && !self.how.automatic() && self.after.is_empty() && !self.resumes
     }
 
-    /// Its words are about to go into the conversation of `r`.
-    pub(in crate::dispatcher) fn goes_into(&self, tx: &Transaction, r: &Run) -> Result<(), String> {
+    /// Its words are about to go into the conversation of `r`: the mark they leave there, if any.
+    pub(in crate::dispatcher) fn goes_into(&self, tx: &Transaction, r: &Run) -> Result<Option<Mark>, String> {
         if !self.led && Voice::of(self.by()) != Voice::Boss {
-            return Ok(());
+            return Ok(None);
         }
-        let place = place_of(r);
-        if place.conversation.is_none() {
-            // no conversation to mark: the run itself is the Boss's work from here on
-            tx.execute("UPDATE runs SET led = 1 WHERE id = ?1", [&r.id]).map_err(sql)?;
+        match led::told(tx, &r.project, place_of(r), None, now_ms())? {
+            None => led::told_run(tx, &r.id).map(Some),
+            mark => Ok(mark),
         }
-        led::told(tx, &r.project, place, None, now_ms())
     }
 
     /// Run `run` begins with its words, or took them: the Boss's answer by a rule is given (AC-326).
