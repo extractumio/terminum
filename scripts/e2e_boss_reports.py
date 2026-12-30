@@ -20,7 +20,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_boss_typing as sessions  # noqa: E402
 from e2e_boss_wakes import main, part, tmux  # noqa: E402
-from e2e_ws import BIN, check, wait_for  # noqa: E402
+from e2e_ws import check, wait_for  # noqa: E402
 
 WARM, SHORT = 20, 60                            # the clocks: 30 minutes are 90 s and 30 s, a minute 3 s and 1 s
 WORDS = "Report in at most 8 lines: the task, what is done, what is left, what blocks you, your next step. Do nothing else in this turn."
@@ -160,17 +160,11 @@ def replies(boss, s):
 
 def a_worker(boss, work):
     """A session Dispatcher started for a task."""
-    billing, t, answer, took = boss.billing, boss.t, work.parent / "worker.answer", work.parent / "worker.prompts"
+    billing, answer = boss.billing, work.parent / "worker.answer"
     answer.write_text(json.dumps({"text": "I did part of it."}))
-    command = f"python3 -I {sessions.FAKE} {BIN} --kind claude --turns --history {history(t)} --answer {answer} --prompts {took}"
-    agent = billing.call("/api/task-agents", "POST", {"project": billing.id, "name": "Builder", "kind": "claude", "command": command, "at_once": 1})["id"]
-    task = billing.call("/api/tasks", "POST", {"title": "Old routes", "text": "Remove them.", "project": billing.id})["id"]
-    billing.call(f"/api/tasks/{task}/run", "POST", {"agent": agent})
-    prompts = lambda: took.read_text().splitlines() if took.exists() else []  # noqa: E731
-    status = lambda: billing.call(f"/api/tasks/{task}")["status"]  # noqa: E731
-    wait_for(prompts, bool, 40)
-    key = wait_for(lambda: billing.db("SELECT pane_key FROM runs WHERE pane_key IS NOT NULL"), bool, 10)[0][0]
+    task, key, _ = sessions.worker(billing, work, "--turns", "--history", str(history(boss.t)), "--answer", str(answer))
     pane = key.rsplit(":", 1)[1]
+    status = lambda: billing.call(f"/api/tasks/{task}")["status"]  # noqa: E731
     ask = lambda: wait_for(lambda: boss.tool("ask_status", session=pane, why=WHY), lambda r: not r[1], 20)  # noqa: E731
     told = lambda words: wait_for(lambda: [f for f in facts(boss, key) if words in f], bool, 25)  # noqa: E731
 

@@ -14,8 +14,9 @@ use super::wakes;
 use crate::app::Shared;
 use crate::dispatcher::{same_prompt, scale, Missed};
 use crate::inputs::now_ms;
-use crate::tasks::api::store;
+use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops::{rows, sql};
+use crate::transcript::words::Of;
 
 /// What terminumd types, under the first line of every text of the Boss's.
 pub(crate) const WORDS: &str = "Report in at most 8 lines: the task, what is done, what is left, what blocks you, your next step. Do nothing else in this turn.";
@@ -23,9 +24,6 @@ pub(crate) const WORDS: &str = "Report in at most 8 lines: the task, what is don
 pub(crate) const REPORT: &str = "report";
 /// A request with no end closes after as long, ms.
 const OPEN: i64 = 30 * 60_000;
-/// How far another machine's clock may be from this one's, ms: of an agent there, what it said as long after the plan's
-/// question reached it is taken for said before.
-const APART: i64 = 1000;
 
 /// How a request closed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,7 +43,7 @@ pub(super) enum End {
 #[derive(Clone, Debug)]
 pub(super) struct Open {
     pub life: i64,
-    key: String,
+    pub key: String,
     pub project: String,
     pub conversation: i64,
     pub title: String,
@@ -59,13 +57,12 @@ pub(super) struct Open {
     before: String,
 }
 
-/// Where a report stands in its transcript: said in this turn, which ended `at`, and not after `until`.
+/// Where a report stands: in this conversation's transcript, that turn's words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Place {
     pub conversation: i64,
-    pub turn: String,
-    pub at: i64,
-    pub until: Option<i64>,
+    #[serde(flatten)]
+    pub of: Of,
 }
 
 const OPENS: &str = "SELECT a.life, l.pane_key, a.project, a.conversation, a.title, a.asked_at, a.turn, a.began_at, a.held_at, a.goes_on, a.before
@@ -131,7 +128,18 @@ pub(crate) async fn answers(app: &Shared, key: &str, ev: &Value) -> bool {
 
 /// The owner turned `project`'s Boss off: nobody waits for its reports.
 pub(super) fn turned_off(tx: &Transaction, project: &str) -> Result<(), String> {
-    tx.execute("DELETE FROM boss_asks WHERE project = ?1", [project]).map(drop).map_err(sql)
+    rows(tx, &format!("{OPENS} WHERE a.project = ?1"), [project], of_row)?.iter().try_for_each(|open| over_with(tx, open, now_ms()))
+}
+
+/// Session `life` left `project`: what its Boss asked of it goes, untold.
+pub(super) fn left(tx: &Transaction, project: &str, life: i64) -> Result<(), String> {
+    rows(tx, &format!("{OPENS} WHERE a.project = ?1 AND a.life = ?2"), (project, life), of_row)?.iter().try_for_each(|open| over_with(tx, open, now_ms()))
+}
+
+/// The request is over: the time its turn took is no work of a run's.
+fn over_with(tx: &Transaction, open: &Open, at: i64) -> Result<(), String> {
+    tx.execute("DELETE FROM boss_asks WHERE life = ?1", [open.life]).map_err(sql)?;
+    open.began.map_or(Ok(()), |began| crate::dispatcher::reported(tx, &open.key, began, at))
 }
 
 fn open(tx: &Transaction, conversation: i64) -> Result<Option<Open>, String> {
@@ -176,16 +184,12 @@ pub(super) fn gone(tx: &Transaction, conversation: i64, at: i64) -> Result<(), S
 }
 
 fn close(tx: &Transaction, open: &Open, how: End, asks: bool, at: i64) -> Result<(), String> {
-    tx.execute("DELETE FROM boss_asks WHERE life = ?1", [open.life]).map_err(sql)?;
-    if let Some(began) = open.began {
-        crate::dispatcher::reported(tx, &open.key, began, at)?;
-    }
-    let apart = if crate::tmux::parse_key(&open.key).is_none_or(|(host, ..)| host == "local") { 0 } else { APART };
-    let place = open.turn.clone().map(|turn| Place { conversation: open.conversation, turn, at, until: open.held.map(|held| held + apart) });
+    over_with(tx, open, at)?;
+    let place = open.turn.clone().map(|turn| Place { conversation: open.conversation, of: Of { turn, at, until: open.held } });
     if how == End::Given && let Some(place) = &place {
         tx.execute("INSERT INTO boss_sessions (project, life, report) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET report = ?3", (&open.project, open.life, json!(place).to_string())).map_err(sql)?;
     }
-    wakes::reported(tx, open, json!({"how": how, "asks": asks, "place": place, "asked": open.at, "title": open.title}), at)
+    wakes::reported(tx, open, matches!(how, End::Given | End::Failed), json!({"how": how, "asks": asks, "place": place, "asked": open.at, "title": open.title}), at)
 }
 
 /// The open requests of `project` that no hook closes, and how each is over: its session closed, or holds another
@@ -216,12 +220,14 @@ pub(super) fn pass(tx: &Transaction, project: &str, now: i64) -> Result<(), Stri
 /// The requests of `project` whose turn runs and failed on its screen alone: Codex has no hook for a failure.
 pub(super) async fn failed_there(app: &Shared, project: &str) -> Result<(), String> {
     let project = project.to_string();
-    let running = store(app, move |tx| rows(tx, "SELECT l.pane_key, c.agent, c.session, a.turn FROM boss_asks a JOIN session_lives l ON l.id = a.life JOIN conversations c ON c.id = a.conversation WHERE a.project = ?1 AND a.turn IS NOT NULL",
+    let running = snapshot(app, move |tx| rows(tx, "SELECT l.pane_key, c.agent, c.session, a.turn FROM boss_asks a JOIN session_lives l ON l.id = a.life JOIN conversations c ON c.id = a.conversation WHERE a.project = ?1 AND a.turn IS NOT NULL",
         [&project], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))).await?;
-    for (key, agent, session, turn) in running {
-        if crate::dispatcher::failed_there(app, &key) {
-            lives::push(app, Said::Over(lives::Over { agent, session, end: lives::End::Turn(turn, "failed"), running: Vec::new(), at: now_ms() }));
-        }
+    let failed: Vec<_> = running.into_iter().filter(|(key, ..)| crate::dispatcher::failed_there(app, key)).collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    for (_, agent, session, turn) in failed {
+        lives::push(app, Said::Over(lives::Over { agent, session, end: lives::End::Turn(turn, "failed"), running: Vec::new(), at: now_ms() }));
     }
     lives::caught_up(app).await
 }
@@ -234,9 +240,8 @@ pub(crate) fn goes_on(tx: &Transaction, project: &str, (agent, session): (&str, 
 
 /// Whether the end of `turn` in `conversation` is a report's own: its request waits for it, or told the Boss of it.
 pub(super) fn holds(tx: &Transaction, project: &str, conversation: i64, turn: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_asks WHERE conversation = ?2 AND turn = ?3)
-        OR EXISTS (SELECT 1 FROM boss_wakes WHERE project = ?1 AND kind = 'report' AND json_extract(data, '$.how') IN ('given', 'failed')
-            AND json_extract(data, '$.place.conversation') = ?2 AND json_extract(data, '$.place.turn') = ?3)", (project, conversation, turn), |r| r.get(0)).map_err(sql)
+    let open: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_asks WHERE conversation = ?1 AND turn = ?2)", (conversation, turn), |r| r.get(0)).map_err(sql)?;
+    Ok(open || wakes::told_of_report(tx, project, conversation, turn)?)
 }
 
 /// Where the last report of session `life` stands, for `project`'s Boss.

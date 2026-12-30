@@ -188,17 +188,23 @@ def the_owner(billing, boss, s):
     check("AC-322 and never typed", len(s.prompts()) == n, s.prompts()[n:])
 
 
-def a_worker(billing, boss, work):
-    """A session Dispatcher started for a task: the same gate, and the text neither reopens nor restarts the task."""
+def worker(billing, work, *options):
+    """A session Dispatcher started for a task, its stand-in run with `options`: the task, the pane's key, the prompts it took."""
     took = work.parent / "worker.prompts"
-    command = f"python3 -I {FAKE} {BIN} --kind claude --prompts {took}"
+    command = shlex.join(["python3", "-I", str(FAKE), str(BIN), "--kind", "claude", "--prompts", str(took), *options])
     agent = billing.call("/api/task-agents", "POST", {"project": billing.id, "name": "Builder", "kind": "claude", "command": command, "at_once": 1})["id"]
     task = billing.call("/api/tasks", "POST", {"title": "Old routes", "text": "Remove them.", "project": billing.id})["id"]
     billing.call(f"/api/tasks/{task}/run", "POST", {"agent": agent})
-    status = lambda: billing.call(f"/api/tasks/{task}")["status"]  # noqa: E731
     prompts = lambda: took.read_text().splitlines() if took.exists() else []  # noqa: E731
     wait_for(prompts, bool, 40)
-    pane = wait_for(lambda: billing.db("SELECT pane_key FROM runs WHERE pane_key IS NOT NULL"), bool, 10)[0][0].rsplit(":", 1)[1]
+    return task, wait_for(lambda: billing.db("SELECT pane_key FROM runs WHERE pane_key IS NOT NULL"), bool, 10)[0][0], prompts
+
+
+def a_worker(billing, boss, work):
+    """A session Dispatcher started for a task: the same gate, and the text neither reopens nor restarts the task."""
+    task, key, prompts = worker(billing, work)
+    pane = key.rsplit(":", 1)[1]
+    status = lambda: billing.call(f"/api/tasks/{task}")["status"]  # noqa: E731
     time.sleep(QUIET)
     before = status(), billing.db("SELECT count(*) FROM runs")
     said = wait_for(lambda: boss.send(pane), lambda s: s[0].startswith("Typed into"), 30)

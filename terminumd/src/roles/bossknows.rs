@@ -18,7 +18,6 @@ use crate::tasks::store::HUMAN;
 use crate::tmux::agentstate::State;
 use crate::inputs::now_ms;
 use crate::transcript::turns::Since;
-use crate::transcript::words::Of;
 
 /// The words a card holds.
 const CARD_WORDS: usize = 100;
@@ -97,8 +96,8 @@ pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value, row: Option<
 async fn report(app: &Shared, asked: &Asked, place: Option<reports::Place>) -> Option<String> {
     let place = place?;
     let source = asked.session.talks.iter().find(|t| t.number == place.conversation)?.clone();
-    let head = format!("Its last report to you, {}", when(place.at));
-    Some(match words(app, &asked.session.key, source, Of { turn: place.turn, at: place.at, until: place.until }).await {
+    let head = format!("Its last report to you, {}", when(place.of.at));
+    Some(match words(app, &asked.session.key, source, place.of).await {
         LastWords::Said(words) => format!("{head}:\n{}\n\n", words.lines().map(|line| format!("| {}", crate::termtext::clean(line, false))).collect::<Vec<_>>().join("\n")),
         LastWords::NotYet => format!("{head}: its transcript does not have it yet. It has within a minute.\n\n"),
         LastWords::None(why) => format!("{head}: {why}.\n\n"),
@@ -120,9 +119,10 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     if let Some((text, at)) = &card {
         out.push_str(&format!("Your card of it, {}:\n{text}\n\n", when(*at)));
     }
-    let reported = report(app, &asked, place).await.unwrap_or_default();
     let list = asked.session.talks.iter().map(|t| (t.clone(), cursors.get(&t.number).map_or_else(Since::default, |c| c.since.clone()))).collect();
-    let read = match turns(app, &asked, list, None, 0).await {
+    let (reported, read) = tokio::join!(report(app, &asked, place), turns(app, &asked, list, None, 0));
+    let reported = reported.unwrap_or_default();
+    let read = match read {
         Ok(read) => read,
         Err(e) => {
             out.push_str(&format!("{}\n\n{reported}", no_history(&asked.name, &e)));

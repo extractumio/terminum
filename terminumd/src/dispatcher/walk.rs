@@ -358,7 +358,8 @@ impl<'a> RunPane<'a> {
         // the 5 minutes from running: a prompt's own helpers come and go, and must not leave it open for good
         let program = p.filter(|p| p.exit.is_some() && !crate::tmux::titles::is_shell(&p.command)).map(|p| p.command.clone());
         let job = under && p.is_some_and(|p| p.exit.is_some());
-        let (touched, human) = app.dispatcher.take_active(&self.key);
+        let touched = app.dispatcher.take_active(&self.key);
+        let last = Instant::now().checked_sub(Duration::from_secs((ops::now() - self.run.last_walk).max(0).unsigned_abs()));
         let facts = Facts {
             pane: p.is_some(),
             marked: p.is_some_and(|p| p.mark == self.run.id),
@@ -368,7 +369,7 @@ impl<'a> RunPane<'a> {
             waiting: self.waiting,
             failed: self.failed,
             active: touched || self.busy || job || background,
-            human,
+            human: last.is_some_and(|last| app.inputs.human_since(&self.key, last)),
             program,
             watched: app.pages.watched(&self.key),
             memory: self.memory,

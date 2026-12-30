@@ -23,14 +23,14 @@ use crate::transcript::turns::Source;
 /// A session with no turn for as long is cold, ms: its model's cache of the conversation is gone by an hour.
 const COLD: i64 = 50 * 60_000;
 
-pub(super) async fn ask(app: &Shared, actor: &Actor, args: &Value, why: &str) -> Result<String, String> {
+pub(super) async fn ask(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let name = arg(args, "session")?.to_string();
     let mut cold = opt(args, "cold").map(|said| if said == "yes" { Ok(()) } else { Err("cold: yes, or leave it out.") }).transpose()?.is_some();
     let waits = || Err(format!("Not asked: {name} waits with a question; get_session has it."));
     let in_use = || Err(format!("Not asked: {name} is at work, or a human is typing. Read it with get_history."));
     loop {
         let held = typing::still(app).await;
-        let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), reason: why.to_string(), ..Kept::default() }).await?;
+        let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), ..Kept::default() }).await?;
         lives::caught_up(app).await?;
         let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
         let (asked, asks, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, reports::asks(tx, &one.facts.conversation)?, bosssend::takes(tx, &of, &run, &one), last(tx, &one.facts.conversation)?))).await?;

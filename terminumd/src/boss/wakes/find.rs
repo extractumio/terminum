@@ -7,7 +7,7 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
-use super::{known, quiet, raise, sorted, standing, tasks_of, there, Event, Kind, Wake, LATEST};
+use super::{known, quiet, raise, sorted, standing, tasks_of, there, Event, Kind, Wake, LATEST, turn_of};
 use crate::app::Shared;
 use crate::boss::{lives, reports};
 use crate::boss::seat::Seat;
@@ -86,7 +86,7 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
 impl Ended {
     /// What tells it from every other turn.
     fn of(&self) -> String {
-        format!("{}:{}", self.conversation, self.turn)
+        turn_of(self.conversation, &self.turn)
     }
 
     /// When it is nobody's, unless a human came, or, one that answers the Boss, as it ends: its wake's time.

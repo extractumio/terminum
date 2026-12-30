@@ -160,11 +160,9 @@ fn turn(tx: &Transaction, data: &Value) -> Result<String, String> {
         Some("failed") => ", failed",
         _ => "",
     };
-    Ok(match (data["by_boss"] == true, data["at_once"] == true) {
-        (true, true) => format!("The turn that your text began ended {}{how}.", stamp(at / 1000)),
-        (true, false) => format!("The turn that your text began ended {}{how}, and no human has typed there since.", stamp(at / 1000)),
-        _ => format!("Its turn ended {}{how}, and no human has typed there since.", stamp(at / 1000)),
-    })
+    let whose = if data["by_boss"] == true { "The turn that your text began" } else { "Its turn" };
+    let nobody = if data["at_once"] == true { "" } else { ", and no human has typed there since" };
+    Ok(format!("{whose} ended {}{how}{nobody}.", stamp(at / 1000)))
 }
 
 /// How a request for a report closed.
@@ -189,12 +187,12 @@ fn said(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<(Source, 
         Kind::Turn if data["by_boss"] == true => {
             let (conversation, turn) = (data["conversation"].as_i64().unwrap_or_default(), data["turn"].as_str().unwrap_or_default().to_string());
             let at = tx.query_row("SELECT at FROM last_turns WHERE conversation = ?1", [conversation], |r| r.get(0)).map_err(sql)?;
-            reports::Place { conversation, turn, at, until: None }
+            reports::Place { conversation, of: Of { turn, at, until: None } }
         }
         _ => return Ok(None),
     };
     let held = lives::holding(lives::sessions(tx, project, i64::MIN)?, |t| t.number == place.conversation).and_then(|mut s| s.talks.pop());
-    Ok(held.map(|source| (source, Of { turn: place.turn, at: place.at, until: place.until })))
+    Ok(held.map(|source| (source, place.of)))
 }
 
 fn silent(subs: &[&Silence]) -> String {

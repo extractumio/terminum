@@ -88,7 +88,11 @@ impl Request {
         let clock = clock_of(now_ms() - self.now);
         match &mut self.ask {
             Ask::Turns(list, _) => list.iter_mut().for_each(|r| r.source.clock = clock),
-            Ask::Rows(source, ..) | Ask::Item(source, ..) | Ask::Words(source, _) | Ask::Size(source) => source.clock = clock,
+            Ask::Rows(source, ..) | Ask::Item(source, ..) | Ask::Size(source) => source.clock = clock,
+            Ask::Words(source, of) => {
+                source.clock = clock;
+                of.until = of.until.map(|at| at + SAME_CLOCK_MS);      // what a clock may still be apart
+            }
             Ask::Search(sources, _) => sources.iter_mut().for_each(|s| s.clock = clock),
         }
         self

@@ -157,13 +157,24 @@ pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, 
     raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
 }
 
-/// The request `open` for a report closed at `at` (unix ms), as `data` says: its Boss is woken for it at once.
-pub(super) fn reported(tx: &Transaction, open: &reports::Open, data: Value, at: i64) -> Result<(), String> {
-    let (stay, key): (i64, String) = tx.query_row("SELECT s.id, l.pane_key FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.life = ?1 AND s.project = ?2 ORDER BY s.id DESC LIMIT 1",
-        (open.life, &open.project), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
-    let task = tasks_of(tx, &open.project, &key)?.into_iter().next().map(|t| t.id);
-    let event = Event { kind: Kind::Report, of: format!("{}:{}", open.conversation, open.at), stay: Some(stay), session: Some(open.title.clone()), task, data, at: at / 1000 };
+/// The request `open` for a report closed at `at` (unix ms), as `data` says, by the `end` of its turn or before it: its
+/// Boss is woken for it at once.
+pub(super) fn reported(tx: &Transaction, open: &reports::Open, end: bool, data: Value, at: i64) -> Result<(), String> {
+    let stay: i64 = tx.query_row("SELECT max(id) FROM session_stays WHERE life = ?1 AND project = ?2", (open.life, &open.project), |r| r.get(0)).map_err(sql)?;
+    let task = tasks_of(tx, &open.project, &open.key)?.into_iter().next().map(|t| t.id);
+    let of = open.turn.as_ref().filter(|_| end).map_or_else(|| format!("{}, asked {}", open.conversation, open.at), |turn| turn_of(open.conversation, turn));
+    let event = Event { kind: Kind::Report, of, stay: Some(stay), session: Some(open.title.clone()), task, data, at: at / 1000 };
     raise(tx, &open.project, &event, ops::now()).map(drop)
+}
+
+/// What tells a turn's end from every other.
+fn turn_of(conversation: i64, turn: &str) -> String {
+    format!("{conversation}:{turn}")
+}
+
+/// Whether `project`'s Boss has, or had, a wake for the end of `turn` as its report's.
+pub(super) fn told_of_report(tx: &Transaction, project: &str, conversation: i64, turn: &str) -> Result<bool, String> {
+    known(tx, project, Kind::Report, &turn_of(conversation, turn))
 }
 
 /// `project`'s wakes that wait, the oldest first.
@@ -229,13 +240,7 @@ pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool
 /// Why `wake` has nothing to tell any more.
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
     let data = &wake.data;
-    if wake.kind == Kind::Report {
-        // told whatever became of its session, but not once that was another project's
-        let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2
-            AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
-        return Ok((!there(tx, its, (wake.stay, project))?).then_some("the session went to another project"));
-    }
-    if wake.stay.is_some() && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
+    if wake.stay.is_some() && wake.kind != Kind::Report && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
         return Ok(Some("the session closed, left the project, or began another conversation"));
     }
     Ok(match wake.kind {
@@ -252,7 +257,13 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             let held = crate::integrate::held::of(tx, data["task"].as_str().unwrap_or_default())?;
             (held.map(|h| h.commit).as_deref() != data["commit"].as_str()).then_some("the owner released it, or it left the queue")
         }
-        Kind::Remark | Kind::Card | Kind::Report => None,
+        Kind::Report => {
+            // told whatever became of its session, but not once that was another project's
+            let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2
+                AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
+            (!there(tx, its, (wake.stay, project))?).then_some("the session went to another project")
+        }
+        Kind::Remark | Kind::Card => None,
     })
 }
 

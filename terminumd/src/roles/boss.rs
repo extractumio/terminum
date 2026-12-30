@@ -132,7 +132,7 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         ASK => cards::ask(app, &call.project, &args, row).await,
         RUN => super::tasks::run_by(app, &actor, &args, Answer::of(&args, row.unwrap_or_default())).await,
         SEND => bosssend::send(app, &actor, &args, call.why.as_deref().unwrap_or_default(), row.ok_or("Not typed: its row of the journal was not opened.")?).await,
-        STATUS => bossask::ask(app, &actor, &args, call.why.as_deref().unwrap_or_default()).await,
+        STATUS => bossask::ask(app, &actor, &args).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
         "read_file" => bossfiles::file(app, &actor, &args).await,
         "search_files" => bossfiles::search(app, &actor, &args).await,

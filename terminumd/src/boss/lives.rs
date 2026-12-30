@@ -104,7 +104,8 @@ pub fn settled(tx: &Transaction, saved: &Saved, now: i64) -> Result<(), String> 
 
 /// What `project`'s Boss kept of a session goes as it leaves for another project.
 fn left(tx: &Transaction, project: &str, life: i64) -> Result<(), String> {
-    for table in ["boss_reads", "boss_sessions", "boss_asks"] {
+    reports::left(tx, project, life)?;
+    for table in ["boss_reads", "boss_sessions"] {
         tx.execute(&format!("DELETE FROM {table} WHERE project = ?1 AND life = ?2"), (project, life)).map_err(sql)?;
     }
     Ok(())
@@ -199,7 +200,7 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
         ("SessionStart" | "UserPromptSubmit", _) => Began::Before,
         _ => return,
     };
-    let whose = if ev["own"] == true { ITS_OWN } else { sender };
+    let whose = if ev["own"] == true { ITS_OWN } else if ev["report"] == true { reports::REPORT } else { sender };
     let turn = of("turn").filter(|_| event == "UserPromptSubmit").map(|turn| (turn, whose.to_string()));
     push(app, Said::Heard(Heard { key: key.into(), agent, session, path, began, turn, at: now_ms() }));
 }

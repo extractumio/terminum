@@ -115,10 +115,8 @@ async fn nobody_at(app: &Shared, server: &Server, pane: &str) -> Result<(), Miss
 
 /// Whether a human was at the keys of pane `key` within a minute.
 pub(crate) async fn human_there(app: &Shared, key: &str) -> bool {
-    match app.tmux.resolve(key) {
-        Some((server, pane)) => nobody_at(app, &server, &pane).await.is_err_and(|missed| missed.in_use()),
-        None => false,
-    }
+    let Some((server, pane)) = app.tmux.resolve(key) else { return false };
+    matches!(tokio::time::timeout(READS, human_at(app, &server, &pane, quiet())).await, Ok(Ok(true)))
 }
 
 /// Whether run `id`'s session takes no words but its own prompt's: a Supervisor round's, a batch's integration task's,
@@ -145,7 +143,6 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
     if later.just_typed(key) || app.dispatcher.typed.awaited(key, quiet()) || app.sent.managers.awaited(key, quiet()) {
         return Err(not_now("other words were typed into it within the last minute"));
     }
-    let nobody = || async move { nobody_at(app, server, pane).await.map_err(|missed| missed.to_string()) };
     nobody_at(app, server, pane).await?;
     let turn = match tokio::time::timeout(READS, holds(app, server, pane, Some(conversation))).await.unwrap_or(Err(super::NotHeld::NotRead)) {
         Ok(turn) => turn,
@@ -167,7 +164,7 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
     let no = std::sync::OnceLock::<Missed>::new();
     let (no, stands) = (&no, &stands);
     let went = open.deliver(who, || async move {
-        nobody().await?;
+        nobody_at(app, server, pane).await.map_err(|missed| missed.to_string())?;
         if app.hooks.last_turn(key) != at.heard {
             return Err(MOVED.to_string());
         }

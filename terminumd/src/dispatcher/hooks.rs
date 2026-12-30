@@ -67,7 +67,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
     if event == "UserPromptSubmit" {
         // only its answer to a Boss's request for a report, one that its own work in the background goes on with too (terminum-boss.md AC-334)
         let of = |name: &str| ev[name].as_str().unwrap_or_default();
-        r.report_turn = ev["received_report"] == true || ev["own"] == true && r.report_turn && crate::boss::reports::goes_on(tx, &r.project, (of("agent"), of("session")), of("turn"))?;
+        r.report_turn = ev["report"] == true || ev["own"] == true && r.report_turn && crate::boss::reports::goes_on(tx, &r.project, (of("agent"), of("session")), of("turn"))?;
     }
     let mut moved = false;
     let mut active = !r.nudge_turn;                    // the turn our request started is no new work (AC-123)
@@ -157,14 +157,13 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
         Whose::Main => {
             let mut event = ev.clone();
             event["received_run"] = run.into();
-            event["received_boss"] = [crate::inputs::BOSS, crate::boss::reports::REPORT].contains(&sender).into();
-            event["received_report"] = (sender == crate::boss::reports::REPORT).into();
+            event["received_boss"] = (sender == crate::inputs::BOSS).into();
             event["received_manager"] = (sender == crate::inputs::MANAGER).into();
             event["received_typed"] = (ev["event"] == "UserPromptSubmit" &&
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);
         }
-        Whose::Sub => app.dispatcher.touched(key, false),     // activity, and no more
+        Whose::Sub => app.dispatcher.touched(key),     // activity, and no more
         Whose::Stale => {}
     }
 }
@@ -249,7 +248,7 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         Ok(Some((r, changed, active)))
     }).await?;
     let Some((r, moved, active)) = done else { return Ok(false) };
-    if active { app.dispatcher.touched(&key, false); }
+    if active { app.dispatcher.touched(&key); }
     if moved { super::told_all(app, &r); }
     if ended { app.dispatcher.soon.notify_one(); }
     Ok(true)

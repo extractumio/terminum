@@ -60,7 +60,7 @@ pub struct Facts {
     pub failed: Option<String>,
     /// activity since the last walk (§9)
     pub active: bool,
-    /// a human's key said so
+    /// a human typed there since
     pub human: bool,
     /// it gives a project's Boss a report (terminum-boss.md AC-334)
     pub reporting: bool,

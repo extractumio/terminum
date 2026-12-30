@@ -158,7 +158,8 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         Box::pin(hook_on(app.clone(), Some(server.clone()), stop)).await;
     }
     let mut ev = ev;
-    let report = crate::boss::reports::answers(&app, &key, &ev).await;     // the prompt of a Boss's request (terminum-boss.md AC-334)
+    let report = crate::boss::reports::answers(&app, &key, &ev).await;
+    ev["report"] = json!(report);                        // the prompt of a Boss's request (terminum-boss.md AC-334)
     let _dispatch = app.hooks.dispatch.lock();
     // a turn's end with a plan item in progress is asked about once: that Stop is held back, the turn goes on (AC-97)
     match crate::plans::stop_gate(&app, &key, &ev) {
@@ -205,12 +206,12 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     // who typed it: Dispatcher's gate, the project's Boss, a manager (send_to_session; as a human's for AC-131), else the human (AC-147)
     let sender = match prompt {
         Some(p) if app.dispatcher.typed_it(&key, p) || app.boss.holds(&key) && crate::boss::ours(p) => crate::tasks::store::DISPATCHER,
-        Some(p) if app.sent.bosses.has(&key, p, true) || report => if report { crate::boss::reports::REPORT } else { crate::inputs::BOSS },
+        Some(p) if app.sent.bosses.has(&key, p, true) || report => crate::inputs::BOSS,
         Some(p) if app.sent.managers.has(&key, p, true) => crate::inputs::MANAGER,
         _ => crate::tasks::store::HUMAN,
     };
     if prompt.is_some() {
-        if ![crate::tasks::store::DISPATCHER, crate::inputs::BOSS, crate::boss::reports::REPORT].contains(&sender) {
+        if sender != crate::tasks::store::DISPATCHER && sender != crate::inputs::BOSS {
             app.inputs.human(&key);
         }
         // the session that took a message goes to its project's or its tmux group's top (AC-92)
@@ -218,7 +219,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         tokio::spawn(async move { crate::page::raise::raise(&app, &key).await });
     }
     if let (Some(prompt), Some(cwd)) = (prompt, ev["cwd"].as_str()) {
-        let (prompt, cwd, info) = (prompt.to_string(), cwd.to_string(), json!({"agent": ev["agent"], "via": "hook", "sender": if sender == crate::boss::reports::REPORT { crate::inputs::BOSS } else { sender }}));
+        let (prompt, cwd, info) = (prompt.to_string(), cwd.to_string(), json!({"agent": ev["agent"], "via": "hook", "sender": sender}));
         let (app, key, host) = (app.clone(), key.clone(), server.name.clone());
         tokio::spawn(async move { crate::page::sent::keep(&app, &host, &cwd, &key, &prompt, info).await });
     }

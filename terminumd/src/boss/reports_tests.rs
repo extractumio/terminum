@@ -52,12 +52,12 @@ async fn ac334_a_report_is_the_end_of_the_turn_its_prompt_began_and_the_last_one
         tx.execute("UPDATE boss_wakes SET state = 'given'", []).map_err(sql)?;
         assert!(!asked(tx, "b", SEVEN)? && holds(tx, "b", 1, "r1")?, "that turn's end wakes nobody else");
         let life = tx.query_row("SELECT id FROM session_lives WHERE pane_key = ?1", [SEVEN], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(last(tx, "b", life)?, Some(Place { conversation: 1, turn: "r1".into(), at: (NOW + 20) * 1000, until: None }));
+        assert_eq!(last(tx, "b", life)?, Some(Place { conversation: 1, of: Of { turn: "r1".into(), at: (NOW + 20) * 1000, until: None } }));
         // a later one that fails takes nothing from it
         ask(tx, NOW + 100)?;
         prompt(tx, "r2", REPORT, NOW + 101)?;
         ends(tx, "one", "r2", "failed", NOW + 110)?;
-        assert_eq!((told(tx)?[1].0.as_str(), last(tx, "b", life)?.unwrap().turn.as_str()), ("failed", "r1"));
+        assert_eq!((told(tx)?[1].0.as_str(), last(tx, "b", life)?.unwrap().of.turn.as_str()), ("failed", "r1"));
         Ok(())
     }).unwrap();
 }
@@ -99,16 +99,8 @@ async fn ac334_what_it_says_to_the_plan_s_question_is_not_the_report_s() {
         held(tx, 1, "r1", (NOW + 10) * 1000)?;
         held(tx, 1, "r1", (NOW + 15) * 1000)?;
         ends(tx, "one", "r1", "ended", NOW + 20)?;
-        let until = |tx: &Transaction| tx.query_row("SELECT json_extract(data, '$.place.until') FROM boss_wakes WHERE kind = 'report'", [], |r| r.get::<_, i64>(0)).map_err(sql);
-        assert_eq!(until(tx)?, (NOW + 10) * 1000, "what it said before the first question of that turn");
-        // another machine's clock is not this one's to the second
-        tx.execute("DELETE FROM boss_wakes", []).map_err(sql)?;
-        ask(tx, NOW + 50)?;
-        prompt(tx, "r2", REPORT, NOW + 51)?;
-        held(tx, 1, "r2", (NOW + 60) * 1000)?;
-        tx.execute("UPDATE session_lives SET pane_key = 'tmux:devbox.example:t:%7' WHERE pane_key = ?1", [SEVEN]).map_err(sql)?;
-        ends(tx, "one", "r2", "ended", NOW + 61)?;
-        assert_eq!(until(tx)?, (NOW + 60) * 1000 + APART);
+        let until: i64 = tx.query_row("SELECT json_extract(data, '$.place.until') FROM boss_wakes WHERE kind = 'report'", [], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(until, (NOW + 10) * 1000, "what it said before the first question of that turn");
         Ok(())
     }).unwrap();
 }

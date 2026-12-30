@@ -13,7 +13,7 @@ use super::{Kind, Said};
 const MOST: usize = 2000;
 
 /// The turn asked for, by terminumd's clock (unix ms).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Of {
     pub turn: String,
     /// when its end was heard: its beginning is looked for backwards from there
@@ -53,9 +53,7 @@ impl Conversation<'_> {
         }
         Ok(words.map(|(text, last)| {
             let text = crate::sent::redact(&text);
-            let text = text.trim();
-            let cut = crate::inputs::text::cut(text, MOST).len() < text.len();
-            Words { text: if cut { format!("{}…", crate::inputs::text::cut(text, MOST - 1)) } else { text.to_string() }, last }
+            Words { text: crate::inputs::text::cut_marked(text.trim(), MOST), last }
         }))
     }
 }
@@ -98,6 +96,18 @@ mod tests {
         assert_eq!(read(&source), Words { text: "I look.".into(), last: false });
         lab.add(&lab.claude(ONE), &[says(304, "Left: docs", "end_turn")]);
         assert_eq!(read(&source), Words { text: "Left: docs".into(), last: true });
+    }
+
+    /// Two clocks nearer than a second and a half are taken for one: what was said before the cut by either counts.
+    #[test]
+    fn ac334_the_cut_leaves_room_for_another_machine_s_clock() {
+        use super::super::ask::{Ask, Request};
+        let source = Source { agent: "claude".into(), session: ONE.into(), ..Source::default() };
+        let cut = |until| {
+            let Ask::Words(_, of) = Request::new(Ask::Words(source.clone(), Of { turn: "p2".into(), at: NOON, until })).received().ask else { panic!() };
+            of.until
+        };
+        assert_eq!((cut(Some(NOON)), cut(None)), (Some(NOON + 1500), None));
     }
 
     #[test]
