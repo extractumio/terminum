@@ -16,6 +16,7 @@ export interface DirNode {
   gen: number;
   pages: Map<number, Row[]>;
   pending: Set<number>;
+  paused?: boolean; // redraws wait for a changing listing; explicit reads still go through
   read?: number; // invalidates requests started before a forced refresh
   /** expanded children with their index in this folder's (filtered) listing */
   children: Map<string, { idx: number; node: DirNode }>;
@@ -77,7 +78,7 @@ function entry(n: DirNode, idx: number, depth: number, h: RowsHost): RowDesc {
   if (idx >= n.total) return { kind: "note", dir: n, depth, text: "" };
   const page = Math.floor(idx / PAGE);
   const row = n.pages.get(page)?.[idx - page * PAGE];
-  if (!row && !n.pending.has(page)) h.load(n, page);
+  if (!row && !n.paused && !n.pending.has(page)) h.load(n, page);
   return { kind: "entry", dir: n, idx, depth, row };
 }
 

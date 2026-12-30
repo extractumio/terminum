@@ -8,18 +8,19 @@ import { DEFERRED_API, load, stubs, tick } from "./bundle.mjs";
 const { Pager } = await load("src/tree-load.ts", { plugins: [stubs({
   "./api": `export const join = (d, n) => d + "/" + n;
     export const isPage = () => true;
+    export const isDirKind = (k) => k === "d" || k === "L";
     export const basename = (p) => p.split("/").pop();
     export const dirname = (p) => p.slice(0, p.lastIndexOf("/"));
     ${DEFERRED_API}`,
 })] });
-const listing = (gen, names) => ({ status: "ready", gen, total: 2, writable: true, entries: names.map((n) => ({ n })) });
+const listing = (gen, names) => ({ status: "ready", gen, total: 2, writable: true, entries: names.map((n) => ({ n, k: "d" })) });
 
 function setup() {
   globalThis.__calls = [];
   const collapsed = [];
   const n = { path: "/r", loaded: true, writable: true, total: 2, gen: 1, pages: new Map(), pending: new Set(),
     children: new Map([["a", { idx: 1, node: {} }]]) };
-  const host = { epoch: 0, query: (x) => x, collapse: (p) => collapsed.push(p), moved() {}, queue() {} };
+  const host = { epoch: 0, resume() {}, query: (x) => x, collapse: (p) => collapsed.push(p), moved() {}, queue() {} };
   return { n, pager: new Pager(host), host, collapsed };
 }
 
@@ -111,7 +112,7 @@ test("AC-35 a failed or missing lookup never returns an index without its row", 
     await tick();
     if (fail === "page") globalThis.__calls[1].reject(new Error("offline"));
     if (fail === "gone") for (const ask of [1, 2]) { globalThis.__calls[ask].resolve(listing(3, ["other"])); await tick(); }   // once more: the first may predate the lookup
-    assert.equal(await found, null, fail);
+    assert.equal(await found, fail === "missing" ? null : undefined, fail);
   }
 });
 
@@ -270,4 +271,35 @@ test("AC-61 a page whose folder changes with every answer is given up, not asked
   }
   assert.ok(done && asks === 10, `${asks} requests`);
   assert.deepEqual([n.pages.size, n.pending.size], [0, 0]);
+});
+
+test("AC-61 redraws spanning changing pages pause, then fill both pages when the folder settles", async (t) => {
+  const { rowAt } = await load("src/tree-rows.ts");
+  const { n, pager, host } = setup();
+  n.children.clear();
+  n.total = 1000;
+  n.pages.set(0, Array.from({ length: 500 }, () => ({ n: "first" })));
+  const rows = { creatingIn: () => 0, load: (dir, page) => void pager.load(dir, page) };
+  const draw = () => [499, 500].map((i) => rowAt(n, i, 0, rows).row?.n);
+  host.queue = draw;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = globalThis.__calls;
+  const answer = async (gen) => {
+    const call = calls.at(-1), name = call.args[2].query.offset ? "second" : "first";
+    call.resolve({ ...listing(gen, Array(500).fill(name)), total: 1000 });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  draw();
+  for (let gen = 2; gen <= 5; gen++) {
+    await answer(gen);
+    for (let i = 0; i < 25; i++) assert.equal(draw().filter(Boolean).length, 1);
+    t.mock.timers.tick(499);
+    assert.equal(calls.length, gen - 1);
+    t.mock.timers.tick(1);
+    assert.equal(calls.length, gen);
+  }
+  await answer(5);
+  assert.deepEqual(draw(), ["first", "second"]);
+  t.mock.timers.tick(2000);
+  assert.equal(calls.length, 5);
 });
