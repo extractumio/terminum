@@ -44,7 +44,7 @@ async function endLane(pid) {
 
 async function main([browser, mode, ...retry]) {
   // Under check_step the guard must see everything a lane leaves behind.
-  if (!process.env.TM_TEST_CHILDREN_FILE) process.env.TMPDIR = process.env.TMUX_TMPDIR = ownTmp("tbl-");
+  if (!process.env.TM_TEST_CHILDREN_FILE) process.env.TMPDIR = process.env.TMUX_TMPDIR = ownTmp("tml-");
   const children = new Set();
   let stopped = false;
   const stop = () => {

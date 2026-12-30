@@ -61,7 +61,7 @@ test("AC-201: stalled setup reports the document response per attempt and retrie
 });
 
 test("AC-201: a lane without a summary identifies its exit status or signal and fails the whole step", async () => {
-  const cwd = ownTmp("tbl-test-");
+  const cwd = ownTmp("tmb-");
   fs.mkdirSync(path.join(cwd, "web/test"), { recursive: true });
   const runner = fileURLToPath(new URL("./e2e_live_lanes.mjs", import.meta.url));
   for (const [command, reason] of [['process.kill(process.pid, "SIGKILL")', "SIGKILL"], ["process.exit(7)", "exit 7"]]) {
