@@ -73,11 +73,15 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
         Some(b) => Ok((Some(b), None)),
         None => Ok((None, bs::next_project(tx)?)),
     })?;
-    if let Err(e) = held::carried(store).and_then(|()| held::say(store, now)) {
+    if let Err(e) = held::kept(store).and_then(|()| held::carried(store)).and_then(|()| held::say(store, now)) {
         tracing::warn!(event = "integration.held", error = %e);
     }
     let work = match (busy, next) {
-        (Some(b), _) => advance(store, runner, home, b, now),
+        (Some(b), _) => {
+            let (project, done) = (b.project.clone(), advance(store, runner, home, b, now));
+            store.with(|tx| bs::waits(tx, &project, done.as_ref().err().map(String::as_str)))?;
+            done
+        }
         (_, Some(project)) => start_next(store, home, &project, now),
         _ => Ok(()),
     };
@@ -348,7 +352,8 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
         return held::stopped(store, p, &b, stop, &target, now);
     }
     if !p.s.publish.is_empty() {
-        return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
+        // one that a task left just now stays to be built anew
+        return store.with(|tx| if bs::by_id(tx, b.id)?.state == b.state { bs::set_state(tx, b.id, "publishing", None, now) } else { Ok(()) });
     }
     // never forced: no "+", the remote refuses what is not a fast-forward
     match git::run(&p.repo, &["push", "--quiet", remote, &format!("{candidate}:refs/heads/{branch}")]) {

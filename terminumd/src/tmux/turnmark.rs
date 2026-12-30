@@ -9,6 +9,8 @@ use crate::termtext::good_id;
 
 pub const OPTION: &str = "@terminum-turn";
 const WORKING: &str = "working";
+/// Working, with a question put to the user beside the turn (terminum-boss.md AC-322): its end leaves that standing.
+const ASKING: &str = "asking";
 const OVER: &str = "over";
 /// Over, its last message a question to the user (terminum-boss.md AC-322).
 const ASKED: &str = "asked";
@@ -25,7 +27,7 @@ pub struct Mark {
     /// "" when the agent named none
     pub turn: String,
     pub over: bool,
-    /// it ended leaving a question to the user
+    /// it put a question to the user: it ended leaving one, or goes on beside one
     pub asks: bool,
     pub failed: bool,
 }
@@ -44,24 +46,36 @@ pub fn value(agent: &str, session: &str, turn: &str, over: bool) -> Option<Strin
     fits(session, turn, over).then(|| format!("{agent} {session} {turn} {}", if over { OVER } else { WORKING }))
 }
 
+/// The mark `working`, made by `value`, of a turn that put a question to the user and goes on.
+pub fn asking(working: &str) -> String {
+    with(working, ASKING)
+}
+
 /// The mark `over`, made by `value`, of a turn that ended leaving a question to the user.
 pub fn asked(over: &str) -> String {
-    ended(over, ASKED)
+    with(over, ASKED)
 }
 
 /// And of one that failed.
 pub fn failed(over: &str) -> String {
-    ended(over, FAILED)
+    with(over, FAILED)
 }
 
-fn ended(over: &str, how: &str) -> String {
-    format!("{}{how}", over.strip_suffix(OVER).unwrap_or(over))
+fn with(mark: &str, state: &str) -> String {
+    mark.rsplit_once(' ').map_or_else(String::new, |(turn, _)| format!("{turn} {state}"))
 }
 
 /// The tmux format that is true while the pane's mark names `agent`'s conversation `session`, whatever its turn.
 pub fn names(agent: &str, session: &str) -> Option<String> {
     let agent = hookstate::agent(agent)?;
     good_id(session).then(|| format!("#{{m:{agent} {session} *,#{{{OPTION}}}}}"))
+}
+
+/// The tmux formats that are true while the pane's mark says a question, and that give this mark as of a turn that is not
+/// over: it admits nothing any more.
+pub fn in_doubt() -> (String, String) {
+    let says = |state: &str| format!("#{{m:* {state},#{{{OPTION}}}}}");
+    (format!("#{{||:{},{}}}", says(ASKING), says(ASKED)), format!("#{{s/ {ASKED}$/ {ASKING}/:{OPTION}}}"))
 }
 
 /// The tmux format that is true while the pane's mark is exactly `value`, one that `value` made or `parse` took.
@@ -76,10 +90,10 @@ pub fn parse(value: &str) -> Option<Mark> {
     let agent = hookstate::agent(agent)?;
     let over = match state {
         OVER | ASKED | FAILED => true,
-        WORKING => false,
+        WORKING | ASKING => false,
         _ => return None,
     };
-    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over, asks: state == ASKED, failed: state == FAILED })
+    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over, asks: matches!(state, ASKED | ASKING), failed: state == FAILED })
 }
 
 /// The mark `pane` carries, as tmux gives it ("": none); `parse` reads it.
@@ -122,6 +136,8 @@ mod tests {
         assert_eq!(asked("claude 0a1b-22 t-1 over"), "claude 0a1b-22 t-1 asked");
         assert_eq!(parse("claude 0a1b-22 t-1 asked"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: true, failed: false }));
         assert_eq!(failed("claude 0a1b-22 t-1 over"), "claude 0a1b-22 t-1 failed");
+        assert_eq!(asking("codex s1 t-1 working"), "codex s1 t-1 asking");
+        assert_eq!(parse("codex s1 t-1 asking"), Some(Mark { agent: "codex", session: "s1".into(), turn: "t-1".into(), over: false, asks: true, failed: false }));
         assert_eq!(parse("claude 0a1b-22 t-1 failed"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: false, failed: true }));
         assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), turn: String::new(), over: false, asks: false, failed: false }));
         for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over", "claude s1 - over", "claude s1 - failed"] {

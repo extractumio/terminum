@@ -19,12 +19,18 @@ use crate::tasks::projects::{write, Saved};
 mod race;
 #[path = "answer_boss_ask_tests.rs"]
 mod asking;
+#[path = "answer_boss_led_tests.rs"]
+mod led_marks;
+#[path = "answer_boss_question_tests.rs"]
+mod question;
 #[path = "answer_boss_turn_tests.rs"]
 mod turn;
 
 const SEAT: &str = "tmux:local:elsewhere:%9";
 const TEXT: &str = "Apply only findings of P1 and above, then land.";
 const WHY: &str = "four review rounds, only P3 left";
+/// Why a text waits behind a question of its session's agent.
+const ASKED: &str = "its agent asked a question after the text was sent: a text sent now would answer it";
 
 /// Billing, whose Boss is on in SEAT, and its session: a pane with the stand-in, its agent's turn t1 a human's and over.
 struct Billing {
@@ -195,7 +201,7 @@ async fn ac322_a_draft_keeps_it_and_so_does_a_question_asked_after_it() {
     b.kept_for(TEXT).await;
     b.hook("Stop", json!({"turn": "t2", "asks": true})).await;
     b.beat().await;
-    assert_eq!(b.kept()[0]["why"], "its agent asked a question after the text was sent: a text sent now would answer it");
+    assert_eq!(b.kept()[0]["why"], ASKED);
     assert!(b.stage.typed_nothing());
     // one sent now knows the question, and answers it
     assert!(b.send("Yes, v2.").await.unwrap().ends_with("It takes the place of the text kept there before, which is not typed. get_history shows what it does with it."));

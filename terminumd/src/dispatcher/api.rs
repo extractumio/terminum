@@ -329,7 +329,7 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
             // it starts no process (AC-141)
             let (id, asked, phase) = (r.id.clone(), std::time::Instant::now(), r.state);
             let all = tasks.clone();
-            let kept = store(app, move |tx| {
+            let (kept, mark) = store(app, move |tx| {
                 kept.allows(tx, &all)?;
                 let mut now = runs::by_id(tx, &id)?;
                 if now.state != phase || !now.turn_ended {
@@ -337,11 +337,15 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
                 }
                 now.turn_ended = false;
                 runs::save(tx, &now)?;
-                kept.goes_into(tx, &now)?;
-                Ok(kept)
+                let mark = kept.goes_into(tx, &now)?;
+                Ok((kept, mark))
             }).await?;
             let r = Run { turn_ended: true, ..r };
             if let Err(miss) = gate::deliver(app, &r, &server, &pane, &again.words, false).await {
+                // nothing of the Boss's went in: the session's work is whose it was (terminum-boss.md AC-327)
+                if let Some(mark) = mark.filter(|_| !miss.stands()) {
+                    let _ = store(app, move |tx| crate::boss::led::unmarked(tx, &mark)).await;
+                }
                 // what it was, unless a human's prompt came meanwhile: its turn is theirs (a Stop says it ended)
                 if !app.inputs.human_since(&server.key(&pane), asked) {
                     let (id, was) = (r.id.clone(), r.turn_ended);

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::boss::reports::WORDS;
+use crate::dispatcher::By;
 
 impl Billing {
     async fn ask(&self, more: Value) -> Result<String, String> {
@@ -103,6 +104,9 @@ async fn ac334_a_session_that_waits_with_a_question_keeps_it() {
     b.stage.forgotten();
     b.stage.marked("claude conv-1 t2 asked");
     assert_eq!(b.ask(json!({})).await.unwrap_err(), waits);
+    // and the store where the mark does not either: a question Codex asked beside its turn, on a host with an older terminum
+    b.stage.marked("claude conv-1 t2 over");
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), waits);
     b.untouched();
     // a later turn whose hooks reached the pane alone: its question, and its work
     let b = Billing::new("ask-unheard", "claude", "").await;
@@ -170,6 +174,22 @@ async fn ac334_what_comes_while_the_words_wait_for_the_pane_leaves_no_request() 
         assert_eq!(tokio::join!(b.ask(json!({})), change).0.unwrap_err(), busy);
         b.untouched();
     }
+}
+
+/// The conversation goes on in another pane, and its agent asks there meanwhile: the store alone has it.
+#[tokio::test]
+async fn ac334_a_question_asked_in_another_pane_of_the_conversation_is_not_cleared() {
+    use crate::boss::lives::{ended, End, Over};
+    let b = Billing::new("ask-two-panes", "claude", "").await;
+    let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let asks = Over { agent: "claude".into(), session: "conv-1".into(), end: End::Turn("t2".into(), "asks"), running: Vec::new(), at: crate::inputs::now_ms() };
+        b.stage.app.tasks.with(|tx| ended(tx, &asks)).unwrap();
+        drop(held);
+    };
+    assert_eq!(tokio::join!(b.ask(json!({})), change).0.unwrap_err(), format!("Not asked: {} waits with a question; get_session has it.", b.stage.pane));
+    b.untouched();
 }
 
 /// The pane's mark changes as the words are about to go in, and no hook reaches terminumd: tmux refuses them.
@@ -253,7 +273,7 @@ async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
     let b = Billing::new("ask-restart", "claude", "").await;
     b.ask(json!({})).await.unwrap();
     b.prompts(1).await;
-    assert!(b.stage.app.sent.bosses.has(&b.stage.key(), &typing::worded(WORDS, false), true));
+    assert!(b.stage.app.sent.typed.has(By::Boss, &b.stage.key(), &typing::worded(WORDS, false), true));
     b.begins("t2").await;
     assert_eq!(b.sender("t2"), "report");
     b.hook("Stop", json!({"turn": "t2"})).await;
@@ -261,7 +281,7 @@ async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
 }
 
 /// The session of a task's run, as Dispatcher holds it: the task and the run.
-fn held_by_a_run(b: &Billing) -> (String, String) {
+pub(super) fn held_by_a_run(b: &Billing) -> (String, String) {
     let (task, id) = b.stage.app.tasks.with(|tx| {
         let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Import".into(), project: Some("billing".into()), session: Some(b.stage.key()), ..Default::default() }, 1)?;
         let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };

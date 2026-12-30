@@ -175,6 +175,44 @@ export async function panelRaces(context, secret) {
       assert.ok(await kept(file(2)), "the newer selection is saved");
       await picked(file(2));
     });
+    await test("AC-55 after reload the first arrow moves from the selection without losing the scroll", async () => {
+      await focus("race-arrow", tall, [line(0)], "", { scroll: 154, selected: [line(12)] });
+      await picked(line(12));
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector("#tree")?.scrollTop === 154);
+      await page.focus("#tree"); await page.keyboard.press("ArrowDown");
+      await picked(line(13));
+      assert.equal(await page.locator("#tree").evaluate((t) => t.scrollTop), 154);
+    });
+    await test("AC-55 a silent host at load restores the cursor and scroll when the root returns", async () => {
+      const ls = "**/fb/api/ls?*";
+      await page.route(ls, (r) => r.abort());
+      await focus("race-unread-root", tall, [line(0)], "", { scroll: 154, selected: [line(12)] });
+      await page.locator("#tree .note", { hasText: "⚠" }).waitFor();
+      await page.unroute(ls);
+      await hear("rescan", {});
+      await picked(line(12));
+      await page.focus("#tree"); await page.keyboard.press("ArrowUp");
+      await picked(line(11));
+      assert.equal(await page.locator("#tree").evaluate((t) => t.scrollTop), 154);
+    });
+    await test("AC-71 a reconnect with a newer selection in the same folder moves the cursor too", async (hold) => {
+      const key = wsKey("race-new-selection"), read = hold();
+      await focus("race-new-selection", tall, [line(0)], "", { selected: [line(1)] });
+      await picked(line(1));
+      await page.route("**/fb/api/workspace?*", async (r) => {
+        if (r.request().method() === "GET") await read.hold();
+        await r.continue();
+      });
+      await page.evaluate(() => window.eventSocket.close()); await read.reached();
+      const body = { ...await workspace(key), selected: [line(12)], scroll: 154 };
+      assert.equal((await fetch(workspaceUrl(key), { method: "PUT", headers, body: JSON.stringify(body) })).status, 200);
+      read.release();
+      await picked(line(12));
+      await page.focus("#tree"); await page.keyboard.press("ArrowDown");
+      await picked(line(13));
+      assert.equal(await page.locator("#tree").evaluate((t) => t.scrollTop), 154);
+    });
     await test("AC-55 with tabs open, a load brings back the tree's scroll, or shows the selected row", async () => {
       await focus("race-scroll", tall, [line(0)], "", { scroll: 154 });
       await page.waitForFunction(() => document.querySelector("#app.has-tabs #tree")?.scrollTop === 154);
@@ -194,6 +232,30 @@ export async function panelRaces(context, secret) {
       return g;
     };
     const isOpen = (p) => page.locator(`#tree .row[data-p="${p}"] .chev.open`);
+    await test("AC-55 the first arrow after a nested folder recovers starts at its selected file", async () => {
+      for (const name of ["one", "two"]) fs.writeFileSync(`${deep}/${name}`, "x");
+      await page.route(slow, (r) => new URL(r.request().url()).searchParams.get("path") === nest ? r.abort() : r.continue());
+      await focus("race-unread-selected", dir, [], "", { expanded: [nest, deep], selected: [`${deep}/one`] });
+      await page.locator("#tree .note", { hasText: "⚠" }).waitFor();
+      await page.unroute(slow);
+      await hear("fs-change", { dirs: [nest], files: [], moved: [] });
+      await picked(`${deep}/one`);
+      await page.focus("#tree"); await page.keyboard.press("ArrowDown");
+      await picked(`${deep}/two`);
+    });
+    await test("AC-55 a failed parent listing keeps nested folders through a save until a successful refresh", async () => {
+      const key = "race-unread";
+      await page.route(slow, (r) => new URL(r.request().url()).searchParams.get("path") === nest
+        ? r.fulfill({ json: { status: "error", error: "offline", gen: 0, writable: false, total: 0, entries: [] } }) : r.continue());
+      await focus(key, dir, [], "", { expanded: [nest, deep] });
+      await page.locator("#tree .note", { hasText: "offline" }).waitFor();
+      await row(now).click();
+      assert.ok(await until(async () => (await kept(key))[1][0] === now, LIMIT));
+      assert.deepEqual((await kept(key))[0], [nest, deep]);
+      await page.unroute(slow);
+      await hear("fs-change", { dirs: [nest], files: [], moved: [] });
+      await isOpen(deep).waitFor();
+    });
     await test("AC-55 what is opened and refreshed while the tree still opens its folders is saved with all of them and the tabs", async (hold) => {
       const listing = await opening("race-restore", hold), whole = JSON.stringify([[nest, deep], [now], [was, now]]);
       await row(now).click();

@@ -28,10 +28,19 @@ async fn queued_reads_never_retarget_a_new_subscription_even_to_the_same_pane() 
     server.sync_clients(&["main".into()]).unwrap();
     let pane = s.read(&["display", "-p", "#{pane_id}"]).trim().to_string();
     let (page, mut rx) = Pages::default().add(Default::default(), String::new(), trace::Recorder::new(root.join("trace"))).unwrap();
+    // tmux can answer display before seq has printed. All subscriptions use the same
+    // populated history so switching the subscription is the only thing that changes.
+    const BEFORE: i64 = 80;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let history = loop {
+        let h: i64 = s.read(&["display", "-p", "-t", &pane, "#{history_size}"]).trim().parse().unwrap();
+        if h >= BEFORE { break h; }
+        assert!(tokio::time::Instant::now() < deadline, "tmux has {h} history rows, need {BEFORE}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     let ctl = || {
         let ctl = Arc::new(Ctl::default());
-        let h: i64 = s.read(&["display", "-p", "#{history_size}"]).trim().parse().unwrap();
-        ctl.numbering.lock().step(h, 80, &[], false, 2000);
+        ctl.numbering.lock().step(history, 80, &[], false, 2000);
         *ctl.fields.lock() = Some(Fields { width: 80, limit: 2000, ..Default::default() });
         ctl
     };
@@ -42,7 +51,7 @@ async fn queued_reads_never_retarget_a_new_subscription_even_to_the_same_pane() 
         let (started, ready) = oneshot::channel();
         assert!(crate::page::reads::spawn(&page, &lane, async move { started.send(()).unwrap(); let _ = release.await; }));
         ready.await.unwrap();
-        queue(&app, &page, json!({"t": kind, "ref": "old", "before": 80, "n": 2, "to": 5}));
+        queue(&app, &page, json!({"t": kind, "ref": "old", "before": BEFORE, "n": 2, "to": 5}));
         // A -> B -> A is a new subscription, even when the pane key is the same again.
         show(&page, &server, "%999", ctl());
         show(&page, &server, &pane, ctl());
@@ -52,11 +61,11 @@ async fn queued_reads_never_retarget_a_new_subscription_even_to_the_same_pane() 
         tokio::time::timeout(Duration::from_secs(5), ended).await.unwrap().unwrap();
         assert!(rx.try_recv().is_err(), "the old read answered the new subscription");
     }
-    queue(&app, &page, json!({"t": "more", "ref": "current", "before": 80}));
+    queue(&app, &page, json!({"t": "more", "ref": "current", "before": BEFORE}));
     let reply = got(&mut rx).await;
     assert_eq!(reply["t"], "hist");
     assert_eq!(reply["ref"], "current");
-    assert!(!reply["lines"].as_array().unwrap().is_empty());
+    assert_eq!(reply["lines"].as_array().unwrap().len(), BEFORE as usize);
     queue(&app, &page, json!({"t": "unfold", "ref": "denied", "n": 2, "to": 5}));
     let reply = got(&mut rx).await;
     assert_eq!(reply["ref"], "denied");

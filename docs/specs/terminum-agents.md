@@ -1134,7 +1134,7 @@ Limits a scenario states are not repeated.
 
 - Several terminumds hearing one pane (a host's links to two Macs) judge AC-97's question each by its own copy of the plan: where one asks and another does not, that other ends the turn at the first Stop and hears the agent's next Stop as one more end.
 - Claude Code waits for its Stop hook at every turn's end: terminum's 150 ms and, in a task's session, the read of the turn's usage (at most 3 s, the hook's timeout).
-- A prompt's hook and a turn's end also wait for tmux to take the pane's turn mark (`terminum-dispatcher.md` §9 "Turn mark"): one tmux command, a few milliseconds, at most 1 s when tmux is slow.
+- A prompt's hook, a turn's end and Codex's request_user_input_async also wait for tmux to take the pane's turn mark (`terminum-dispatcher.md` §9 "Turn mark"): one tmux command, a few milliseconds, at most 1 s when tmux is slow.
 
 ### Security
 

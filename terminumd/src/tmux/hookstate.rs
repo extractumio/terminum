@@ -291,7 +291,7 @@ impl Hooks {
             }
             "PreToolUse" if !stopped => {
                 let tool = s(ev, "tool");
-                if tool.starts_with("request_user_input_async") {   // it answers at once, the question stands
+                if asks_beside(&tool) {   // it answers at once, the question stands
                     r.asked = true;
                     r.why = s(ev, "message");
                 } else if asks_in_dialog(&tool) {
@@ -485,7 +485,7 @@ impl Hooks {
 
 #[path = "hookstate_front.rs"]
 mod front;
-pub(crate) use front::asks_in_dialog;
+pub(crate) use front::{asks_beside, asks_in_dialog};
 #[path = "hookstate_subs.rs"]
 pub(crate) mod subs;
 

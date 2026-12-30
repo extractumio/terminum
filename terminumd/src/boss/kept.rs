@@ -11,7 +11,7 @@ use super::answers::{self, Answer};
 use super::{led, lives};
 use super::seat::{self, State};
 use crate::app::Shared;
-use crate::dispatcher::{runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
+use crate::dispatcher::{digest, runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::projects::has_member;
@@ -23,6 +23,7 @@ use crate::tmux::PaneState;
 const DAY: i64 = 24 * 3600;
 const DROPPED: &str = "Kept text dropped";
 const PROMPTED: &str = "a human's prompt went into it after the text was sent";
+pub(crate) const BESIDE: &str = "its agent asked a question and goes on: a text sent once its turn is over would answer it";
 const TASK_CHANGED: &str = "the session's task changed";
 /// Why a text a try was typing when terminumd ended is typed no more.
 pub(super) const STOPPED: &str = "terminumd stopped while typing it";
@@ -240,7 +241,7 @@ pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option
     if at.conversation.as_ref() != Some(&facts.conversation) {
         return Ok(None);                           // another conversation is the gate's to say
     }
-    let asked = Missed::NotNow("its agent asked a question after the text was sent: a text sent now would answer it".into());
+    let asked = Missed::NotNow(if at.beside { BESIDE } else { "its agent asked a question after the text was sent: a text sent now would answer it" }.into());
     let Some(turn) = at.turn.as_ref().filter(|turn| Some(*turn) != facts.turn.as_ref()) else {
         return Ok((at.asks && !facts.asks).then_some(asked));
     };
@@ -320,7 +321,8 @@ pub(crate) fn claim(app: &Shared, tx: &Transaction, id: i64, sent: Option<i64>) 
     };
     tx.execute("UPDATE boss_texts SET typing = ?2 WHERE id = ?1", (id, row)).map_err(sql)?;
     if text.typing.is_none() {
-        led::told(tx, &text.project, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, Some(row), crate::inputs::now_ms())?;
+        let words = digest(&super::typing::worded(&text.text, led::reaches_production(tx, &text.project)?));
+        led::told(tx, &text.project, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, Some((row, &words)), crate::inputs::now_ms())?;
     }
     Ok(Ok(row))
 }

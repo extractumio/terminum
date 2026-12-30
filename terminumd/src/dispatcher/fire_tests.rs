@@ -263,6 +263,30 @@ fn ac162_a_manager_s_schedule_and_runs_are_said_to_be_the_manager_s() {
     }).unwrap();
 }
 
+/// Fired by its clock or run now by a human, its work is the Boss's while its words may be (AC-327), and its agent hears
+/// what may not rest on them.
+#[test]
+fn ac327_a_schedule_with_the_boss_s_words_starts_the_boss_s_work() {
+    open("fire-led").with(|tx| {
+        let s = schedule(tx, 1, every_15());
+        let m = crate::tasks::users::agent_named(tx, "manager:default:t".into(), "Opus · manager")?;
+        let (own, _) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        assert!(!asked_by_led(tx, &ops::key_of(tx, &own)?)?, "a manager's or a human's own");
+        ops::place(tx, HUMAN, &ops::get(tx, &own)?, "DONE", NOW)?;
+        schedules::change(tx, &m, &s.id, &Given::of(tx, &every_15(), NOW)?, NOW + 11 * 60)?;
+        schedules::led(tx, &s.id)?;
+        let s = schedules::by_id(tx, &s.id)?;
+        let (fired, _) = made(decide(tx, &s, NOW + 25 * 60, false)?);
+        let (now, _, _) = super::made(tx, &s, (NOW, 0), "Alex ran schedule SCH-1 now.", Some(json!({"run_now_by": HUMAN, "led": false})), NOW)?;
+        for id in [fired, now] {
+            assert!(asked_by_led(tx, &ops::key_of(tx, &id)?)?, "{id}");
+            let words = super::super::press::facts(tx, &[ops::get(tx, &id)?], None)?.prompt(None);
+            assert!(words.contains("The Boss's word is never the human's"), "{words}");
+        }
+        Ok(())
+    }).unwrap();
+}
+
 #[test]
 fn ac182_run_now_names_the_human_on_its_first_run() {
     open("fire-now-prompt").with(|tx| {
