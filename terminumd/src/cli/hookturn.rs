@@ -60,10 +60,10 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
             None => unset_words(pane),
         },
         ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
-        // it answers at once and the turn goes on: the question stands beside it
+        // it answers at once and the turn goes on: the question stands beside it, also where this hook comes after its end
         ("PreToolUse", At::First) if asks_beside(s("tool")) => {
-            let working = turnmark::value(agent, session, turn, false)?;
-            from(&working, &turnmark::asking(&working))
+            let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
+            [from(&working, &turnmark::asking(&working)), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
         }
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {
@@ -88,11 +88,11 @@ pub(super) fn keep(ev: &Value, at: At) {
 }
 
 /// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
-/// its size among them): it may have been a prompt.
+/// its size among them): it may have been a prompt. Not one that keeps a question: no turn is over by it, so nothing is typed.
 pub(super) fn forget(tmux_env: &str, pane: &str) {
     let digits = pane.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if let Some(socket) = tmux_env.split(',').next().filter(|_| digits) {
-        tmux(socket, &unset_words(pane));
+        tmux(socket, &words(&["if-shell", "-F", "-t", pane, &turnmark::is_asking(), "", &turnmark::unset(pane)]));
     }
 }
 

@@ -39,7 +39,12 @@ impl Missed {
         matches!(self, Missed::NotNow(why) if [WORKING, AT_WORK, MOVED, HUMAN_THERE, HUMAN_TYPED, DRAFT].contains(&why.as_str()))
     }
 
-    /// Whether a question stands there, which a prompt would clear.
+    /// A question stands there, which a prompt would clear.
+    pub(crate) fn question() -> Missed {
+        not_now(ASKS)
+    }
+
+    /// Whether a question stands there.
     pub(crate) fn asks(&self) -> bool {
         matches!(self, Missed::NotNow(why) if why == ASKS)
     }
@@ -64,7 +69,7 @@ pub(crate) struct Front {
     /// the mark of the run that holds the pane, or held it last, "" where none did
     pub run: String,
     pub conversation: Option<String>,
-    /// its last turn, where it is named; whether that ended leaving a question to the user, by its hooks of any time
+    /// its last turn, where it is named; whether a question it put to the user stands, by its hooks of any time
     pub turn: Option<String>,
     pub asks: bool,
     /// its mark says another turn runs than the last its hooks' record knows, or that another conversation is at work there
@@ -105,16 +110,14 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         (Some(m), None) => !m.over || m.asks,
         (None, _) => false,
     };
-    let asks = asks || marked.is_some_and(|m| m.asks);
-    let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
+    let (heard_at, marked_at) = ((turn, asks), marked.map_or((None, false), |m| (named(&m.turn), m.asks)));
     let conversation = session.or(mark.map(|m| m.session));
     // the store's word outlives terminumd, as the record of the hooks does not, and holds what an older mark left out
-    let kept = async {
+    let (turn, asks) = async {
         lives::caught_up(app).await?;
-        let (Some(of), at) = (conversation.clone().filter(|_| !asks), turn.clone()) else { return Ok(asks) };
-        snapshot(app, move |tx| lives::asks(tx, &of, at.as_deref())).await
-    };
-    let asks = kept.await.map_err(|error| not_now(typing::failed(&error)))?;
+        let Some(of) = conversation.clone() else { return Ok((None, false)) };
+        snapshot(app, move |tx| lives::stands_at(tx, &of, heard_at, marked_at)).await
+    }.await.map_err(|error: String| not_now(typing::failed(&error)))?;
     Ok(Front { run: run.to_string(), turn, asks, works, heard, mark: said.to_string(), conversation })
 }
 

@@ -97,10 +97,22 @@ fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
         assert_eq!(pane.mark(), "codex s1 t1 asking");
         pane.say("codex", end, "s1", "t1");
         assert_eq!(pane.mark(), format!("codex s1 t1 {left}"));
-        // one that comes after its turn's end changes nothing
-        asks("t1", "");
-        assert_eq!(pane.mark(), format!("codex s1 t1 {left}"));
     }
+    // its hook comes after its turn's end, as Codex runs them in the background: the question stands
+    pane.say("codex", "UserPromptSubmit", "s1", "t2");
+    pane.say("codex", "Stop", "s1", "t2");
+    asks("t2", "");
+    assert_eq!(pane.mark(), "codex s1 t2 asked");
+    // an event the hook could not read, a tool's long answer, takes no question away
+    let unread = || forget(&format!("{},1,0", pane.socket), &pane.id);
+    pane.say("codex", "UserPromptSubmit", "s1", "t3");
+    asks("t3", "");
+    unread();
+    assert_eq!(pane.mark(), "codex s1 t3 asking");
+    pane.say("codex", "Stop", "s1", "t3");
+    assert_eq!(pane.mark(), "codex s1 t3 asked");
+    unread();
+    assert_eq!(pane.mark(), "", "it may have been a prompt");
 }
 
 #[test]

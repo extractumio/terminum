@@ -80,6 +80,19 @@ async fn ac322_a_question_asked_before_a_restart_still_holds_the_text() {
     assert_eq!(b.prompts(1).await, format!("PROMPT:From the project's Boss, not the human.|{TEXT}"), "without the question it goes");
 }
 
+/// The conversation goes on in another pane, and its agent asks there while the text waits for this one.
+#[tokio::test]
+async fn ac322_a_question_asked_in_another_pane_of_the_conversation_keeps_it() {
+    use crate::boss::lives::{ended, End, Over};
+    let b = Billing::new("boss-two-panes", "claude", "").await;
+    let asks = Over { agent: "claude".into(), session: "conv-1".into(), end: End::Turn("t2".into(), "asks"), running: Vec::new(), at: crate::inputs::now_ms() };
+    let said = b.meanwhile(async { b.stage.app.tasks.with(|tx| ended(tx, &asks)).unwrap() }).await;
+    kept_for(&said, &crate::dispatcher::Missed::question().to_string());
+    b.beat().await;
+    assert_eq!(b.kept()[0]["why"], ASKED);
+    assert!(b.stage.typed_nothing());
+}
+
 /// After a restart, with no record of its hooks: a turn that ends while the text waits for the pane, or a context compacted
 /// within a turn, is read from the pane's mark.
 #[tokio::test]

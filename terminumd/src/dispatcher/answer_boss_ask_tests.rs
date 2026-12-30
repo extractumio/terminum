@@ -175,6 +175,22 @@ async fn ac334_what_comes_while_the_words_wait_for_the_pane_leaves_no_request() 
     }
 }
 
+/// The conversation goes on in another pane, and its agent asks there meanwhile: the store alone has it.
+#[tokio::test]
+async fn ac334_a_question_asked_in_another_pane_of_the_conversation_is_not_cleared() {
+    use crate::boss::lives::{ended, End, Over};
+    let b = Billing::new("ask-two-panes", "claude", "").await;
+    let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let asks = Over { agent: "claude".into(), session: "conv-1".into(), end: End::Turn("t2".into(), "asks"), running: Vec::new(), at: crate::inputs::now_ms() };
+        b.stage.app.tasks.with(|tx| ended(tx, &asks)).unwrap();
+        drop(held);
+    };
+    assert_eq!(tokio::join!(b.ask(json!({})), change).0.unwrap_err(), format!("Not asked: {} waits with a question; get_session has it.", b.stage.pane));
+    b.untouched();
+}
+
 /// The pane's mark changes as the words are about to go in, and no hook reaches terminumd: tmux refuses them.
 #[tokio::test]
 async fn ac334_a_turn_its_mark_alone_tells_of_takes_no_words() {

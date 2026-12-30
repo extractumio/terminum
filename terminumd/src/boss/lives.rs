@@ -301,12 +301,37 @@ fn turn_stands(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, o: 
     if stands { turned(tx, number, turn, how, &o.running, o.at) } else { Ok(()) }
 }
 
+/// Whether `turn` of the conversation its agent calls `session` was heard to begin.
+fn began(tx: &Transaction, session: &str, turn: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM conversation_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.turn = ?2)", (session, turn), |r| r.get(0)).map_err(sql)
+}
+
 /// Whether the last turn of the conversation its agent calls `session` ended asking something, by the hooks of any time.
 /// `turn`: the one its pane is at, where that is known. As in `turn_stands`, one whose beginning was not heard is newer:
 /// it left that question behind.
 pub(crate) fn asks(tx: &Transaction, session: &str, turn: Option<&str>) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.how = 'asks'
-        AND (?2 IS NULL OR ?2 = t.turn OR EXISTS (SELECT 1 FROM conversation_turns b WHERE b.conversation = c.id AND b.turn = ?2)))", (session, turn), |r| r.get(0)).map_err(sql)
+    let asked: Option<String> = tx.query_row("SELECT t.turn FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.how = 'asks'", [session], |r| r.get(0)).optional().map_err(sql)?;
+    match (asked, turn) {
+        (Some(asked), Some(turn)) if asked != turn => began(tx, session, turn),
+        (asked, _) => Ok(asked.is_some()),
+    }
+}
+
+/// The turn a pane that holds conversation `session` is at, and whether a question of its agent's stands there: by the
+/// record of its hooks, `heard`, by its mark, `marked`, each a turn and whether it asks, and by the store.
+pub(crate) fn stands_at(tx: &Transaction, session: &str, heard: (Option<String>, bool), marked: (Option<String>, bool)) -> Result<(Option<String>, bool), String> {
+    let (turn, asks) = match (&heard.0, &marked.0) {
+        (Some(last), Some(other)) if last != other => match (began(tx, session, last)?, began(tx, session, other)?) {
+            // begun unheard: it is newer, and left the question before it behind
+            (true, false) => marked,
+            // tmux did not take the mark of the newer one
+            (_, true) => heard,
+            (false, false) => (heard.0, heard.1 || marked.1),
+        },
+        _ => (heard.0.or(marked.0), heard.1 || marked.1),
+    };
+    let asks = asks || self::asks(tx, session, turn.as_deref())?;
+    Ok((turn, asks))
 }
 
 /// The number of the conversation `agent` calls `session`.

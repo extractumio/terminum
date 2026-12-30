@@ -43,9 +43,9 @@ impl Hooks {
     }
 
     /// Pane `key`'s conversation and the last turn its main agent began there, each "" where its hooks do not name it, and
-    /// whether that ended leaving a question to the user (terminum-boss.md AC-322).
+    /// whether that ended leaving a question to the user, or goes on beside one (terminum-boss.md AC-322).
     pub fn last_turn(&self, key: &str) -> Option<(String, String, bool)> {
-        self.recs.lock().get(key).map(|r| (r.session.clone(), r.turn.clone(), r.waits))
+        self.recs.lock().get(key).map(|r| (r.session.clone(), r.turn.clone(), r.waits || r.asked && r.over() == Some(false)))
     }
 
     /// The turn of pane `key`'s main agent that ended last, while no other goes on (terminum-boss.md AC-323): its agent, its

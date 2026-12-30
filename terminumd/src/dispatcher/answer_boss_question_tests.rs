@@ -26,8 +26,13 @@ async fn ac322_a_question_codex_asked_beside_its_turn_outlives_terminumd() {
             b.stage.forgotten();
         } else {
             // terminumd starts anew within the turn: the end it hears says nothing of a question
+            b.stage.marked("codex conv-1 t2 asking");
             b.stage.forgotten();
             b.hook("Stop", json!({"turn": "t2"})).await;
+            // its hook posts the end before it marks it
+            b.later();
+            b.beat().await;
+            assert_eq!(b.kept()[0]["why"], ASKED);
             b.stage.marked("codex conv-1 t2 asked");
         }
         b.later();
@@ -65,4 +70,38 @@ async fn ac322_a_question_is_left_behind_by_a_later_turn_alone() {
     b.beat().await;
     assert_eq!(b.last(), dropped("a prompt terminumd did not hear of went into it after the text was sent"));
     assert!(b.stage.typed_nothing());
+}
+
+/// A text sent while the turn goes on beside its question knows it: typed once that turn is over.
+#[tokio::test]
+async fn ac322_a_text_sent_after_the_question_waits_for_its_turn_s_end_alone() {
+    for marked in [true, false] {
+        let b = asked_beside(if marked { "boss-beside-sent" } else { "boss-beside-old" }).await;
+        if marked { b.stage.marked("codex conv-1 t2 asking"); }
+        assert_eq!(b.kept_for("Yes, v2.").await, "the agent is working");
+        b.hook("Stop", json!({"turn": "t2"})).await;
+        b.stage.marked(if marked { "codex conv-1 t2 asked" } else { "codex conv-1 t2 over" });
+        b.beat().await;
+        assert_eq!(b.prompts(1).await, "PROMPT:From the project's Boss, not the human.|Yes, v2.", "marked: {marked}");
+    }
+}
+
+/// A prompt reached its pane's mark and not terminumd, whose record stays at the turn before: what that turn asked is over,
+/// and a text that knew it answers no later question.
+#[tokio::test]
+async fn ac322_a_turn_the_mark_alone_has_is_not_the_one_a_text_was_kept_for() {
+    for ended in ["asked", "over"] {
+        let b = Billing::new(&format!("boss-unheard-{ended}"), "claude", "").await;
+        b.hook("UserPromptSubmit", json!({"turn": "t2", "prompt": "Go on"})).await;
+        b.hook("Stop", json!({"turn": "t2", "asks": true})).await;
+        b.stage.marked("claude conv-1 t2 asked");
+        assert_eq!(b.kept_for("Yes, v2.").await, "a human was at its keys within the last minute");
+        b.stage.marked(&format!("claude conv-1 t3 {ended}"));
+        let at = crate::dispatcher::front(&b.stage.app, &b.stage.key()).await.unwrap();
+        assert_eq!((at.turn.as_deref(), at.asks), (Some("t3"), ended == "asked"));
+        b.later();
+        b.beat().await;
+        assert_eq!(b.last(), dropped("a prompt terminumd did not hear of went into it after the text was sent"), "{ended}");
+        assert!(b.stage.typed_nothing());
+    }
 }

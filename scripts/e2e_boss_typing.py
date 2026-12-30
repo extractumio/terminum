@@ -161,6 +161,7 @@ def a_question_over_a_restart(billing, boss, work, restart):
     """Codex asks by its tool that does not wait, terminumd restarts while its turn goes on, and the turn ends."""
     s = Session(billing, work, "asker", "--turns", kind="codex")
     s.human("Read the routes")
+    wait_for(Path(f"{s.go}.sent").exists, bool, 10)     # its first turn is over: the barrier is the next one's
     s.works("Remove the old ones")
     time.sleep(QUIET)
     said = boss.send(s.pane)

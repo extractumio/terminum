@@ -27,7 +27,7 @@ pub struct Mark {
     /// "" when the agent named none
     pub turn: String,
     pub over: bool,
-    /// it ended leaving a question to the user
+    /// it put a question to the user: it ended leaving one, or goes on beside one
     pub asks: bool,
     pub failed: bool,
 }
@@ -71,6 +71,11 @@ pub fn names(agent: &str, session: &str) -> Option<String> {
     good_id(session).then(|| format!("#{{m:{agent} {session} *,#{{{OPTION}}}}}"))
 }
 
+/// The tmux format that is true while the pane's mark is of a turn at work beside its question.
+pub fn is_asking() -> String {
+    format!("#{{m:* {ASKING},#{{{OPTION}}}}}")
+}
+
 /// The tmux format that is true while the pane's mark is exactly `value`, one that `value` made or `parse` took.
 pub fn is(value: &str) -> String {
     format!("#{{==:#{{{OPTION}}},{value}}}")
@@ -86,7 +91,7 @@ pub fn parse(value: &str) -> Option<Mark> {
         WORKING | ASKING => false,
         _ => return None,
     };
-    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over, asks: state == ASKED, failed: state == FAILED })
+    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over, asks: matches!(state, ASKED | ASKING), failed: state == FAILED })
 }
 
 /// The mark `pane` carries, as tmux gives it ("": none); `parse` reads it.
@@ -130,7 +135,7 @@ mod tests {
         assert_eq!(parse("claude 0a1b-22 t-1 asked"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: true, failed: false }));
         assert_eq!(failed("claude 0a1b-22 t-1 over"), "claude 0a1b-22 t-1 failed");
         assert_eq!(asking("codex s1 t-1 working"), "codex s1 t-1 asking");
-        assert_eq!(parse("codex s1 t-1 asking"), parse("codex s1 t-1 working"), "at work until its end");
+        assert_eq!(parse("codex s1 t-1 asking"), Some(Mark { agent: "codex", session: "s1".into(), turn: "t-1".into(), over: false, asks: true, failed: false }));
         assert_eq!(parse("claude 0a1b-22 t-1 failed"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: false, failed: true }));
         assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), turn: String::new(), over: false, asks: false, failed: false }));
         for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over", "claude s1 - over", "claude s1 - failed"] {
