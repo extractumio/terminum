@@ -268,6 +268,11 @@ fn ac322_an_older_installs_hooks_get_the_one_before_codexs_question_once_and_las
     assert_eq!(trust(), 1, "{:?}", said(&ctx));
     agentrefresh::refresh(&ctx);
     assert_eq!((read()["hooks"]["PreToolUse"].as_array().unwrap().len(), trust()), (3, 1), "a second update changes nothing");
+    // an install that adds another event's too says to trust all of terminum's
+    old["hooks"].as_object_mut().unwrap().remove("PostCompact");
+    std::fs::write(&path, old.to_string()).unwrap();
+    agentsetup::run(&ctx, "install", Some("codex")).unwrap();
+    assert!(said(&ctx).iter().any(|l| l.contains("open /hooks in Codex and trust terminum's")) && trust() == 2, "{:?}", said(&ctx));
     // alone it is no sign of terminum's hook of every tool; where the user took that one out, none is added
     let mut alone = read();
     alone["hooks"]["PreToolUse"].as_array_mut().unwrap().remove(0);

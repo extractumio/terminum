@@ -309,14 +309,14 @@ pub(super) fn install_codex(ctx: &Ctx) -> Result<(), String> {
         ctx.say("Codex: terminum's hooks are in already.");
     } else {
         let json = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+        let whole = codex_missing(ctx).is_empty();
         replace_checked(&path, text.as_deref(), &json)?;
         let mut old = text.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or_default();
         let changed = super::agentrefresh::codex_sync_hooks(&mut old, &command(ctx, "codex"));
-        if changed.is_empty() {
+        if changed.is_empty() || !whole {
             ctx.say(format!("Codex: terminum's hooks are in {}. Codex runs a hook only once you trust it: open /hooks in Codex and trust terminum's.", ctx.shown(&path)));
-        } else {
-            changed.into_iter().for_each(|line| ctx.say(line));
         }
+        changed.into_iter().for_each(|line| ctx.say(line));
     }
     if toml.as_deref() == Some(new_toml.as_str()) {
         ctx.say("Codex: terminum's MCP server is in already.");

@@ -88,3 +88,16 @@ fn ac330_a_turn_is_at_work_from_its_prompt_to_its_stop() {
     h.apply("tmux:local:terminum:%4", &ev("codex", "UserPromptSubmit", json!({"turn": ""})), Instant::now());
     assert_eq!(h.turn_at_work("tmux:local:terminum:%4").as_deref(), Some(""));
 }
+
+/// AC-39: a subagent's question by Codex's tool that does not wait is not its main agent's turn's, whose end stays an end,
+/// also where that question's hook comes after it.
+#[test]
+fn ac39_a_subagents_question_is_not_the_turns() {
+    let (h, t) = (Hooks::default(), Instant::now());
+    let asks = |turn: &str| h.apply(K, &ev("codex", "PreToolUse", json!({"turn": turn, "sub": "scout", "tool": "request_user_input_async", "message": "Mine?"})), t);
+    h.apply(K, &ev("codex", "UserPromptSubmit", json!({})), t);
+    asks("t1");
+    h.apply(K, &ev("codex", "Stop", json!({})), t);
+    asks("scout-1");
+    assert_eq!(h.turn_ended(K), Some(("codex", "s1".into(), "t1".into(), "ended")));
+}

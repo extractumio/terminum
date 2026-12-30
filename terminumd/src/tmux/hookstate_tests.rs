@@ -325,10 +325,6 @@ fn codex_async_question_stands_past_the_turns_end_and_the_blocking_one_waits_at_
     h.apply(K, &ev("codex", "PreToolUse", json!({"turn": "p1", "tool": "request_user_input", "message": "Which one?"})), t);
     let v = h.view(K, "codex", t).unwrap();
     assert_eq!((v.state, v.why.as_str(), v.turn_over), (State::Waiting, "Which one?", false));
-    h.apply(K, &ev("codex", "UserPromptSubmit", json!({"turn": "p2"})), t);
-    h.apply(K, &ev("codex", "PreToolUse", json!({"turn": "p2", "sub": "scout", "tool": "request_user_input_async", "message": "Mine?"})), t);
-    h.apply(K, &ev("codex", "Stop", json!({"turn": "p2"})), t);
-    assert_eq!(h.turn_ended(K).unwrap().3, "ended", "a subagent's question is not the turn's");
 }
 
 #[test]

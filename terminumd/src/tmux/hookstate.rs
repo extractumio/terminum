@@ -291,9 +291,8 @@ impl Hooks {
             }
             "PreToolUse" if !stopped => {
                 let tool = s(ev, "tool");
-                if asks_beside(&tool) && *whose == Whose::Main {   // it answers at once, the question stands
-                    r.asked = true;
-                    r.why = s(ev, "message");
+                if asks_beside(&tool) {   // it answers at once, the question stands: a subagent's not for this turn
+                    if *whose == Whose::Main { (r.asked, r.why) = (true, s(ev, "message")); }
                 } else if asks_in_dialog(&tool) {
                     r.state = Some(State::Waiting);
                     r.why = s(ev, "message");

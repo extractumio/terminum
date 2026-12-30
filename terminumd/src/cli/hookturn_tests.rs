@@ -187,7 +187,7 @@ fn ac39_ac323_a_stop_says_the_question_its_pane_is_marked_with() {
     assert_eq!((view.state, view.turn_over), (crate::tmux::agentstate::State::Waiting, true));
     assert_eq!(hooks.turn_ended("k"), Some(("codex", "s1".into(), "t1".into(), "asks")));
     // another turn's end, one that names none, a subagent's, a failure and Claude Code's say nothing by it
-    let mut others = vec![stop("t2"), stop(""), pane.event("codex", "StopFailure", "s1", "t1"), pane.event("claude", "Stop", "s1", "t1"), stop("t1")];
+    let mut others = [stop("t2"), stop(""), pane.event("codex", "StopFailure", "s1", "t1"), pane.event("claude", "Stop", "s1", "t1"), stop("t1")];
     others[4]["sub"] = json!("a1");
     assert!(others.iter().all(|ev| !leaves_question(ev)));
     // of two terminums' hooks for one end the later finds it marked; not one of a turn that went on after an end
