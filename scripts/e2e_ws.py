@@ -238,7 +238,10 @@ def unix_request(path, method, url, body=None):
             self.sock.settimeout(30)
             self.sock.connect(path)
     c = Conn("localhost")
-    c.request(method, url, body=json.dumps(body) if body is not None else None, headers={"Content-Type": "application/json"})
+    try:
+        c.request(method, url, body=json.dumps(body) if body is not None else None, headers={"Content-Type": "application/json"})
+    except BrokenPipeError:
+        pass                                    # refused by its head, before the body went: the answer is there
     r = c.getresponse()
     text = r.read().decode()
     try:
