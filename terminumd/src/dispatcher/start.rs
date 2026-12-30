@@ -291,9 +291,14 @@ async fn watching(app: &Shared, id: &str) {
     let box_within = |miss: &Option<String>| match miss { Some(m) => format!("its input box did not come in 60 s: {m}"), None => "its input box did not come in 60 s".to_string() };
     loop {
         let wanted = id.to_string();
-        let Ok(r) = store(app, move |tx| runs::by_id(tx, &wanted)).await else { return };
+        let Ok((r, overruled)) = store(app, move |tx| Ok((runs::by_id(tx, &wanted)?, crate::boss::answers::called_off(tx, &wanted)?))).await else { return };
         if !r.is_starting() {
             return;
+        }
+        // what it was to answer the owner decided meanwhile, and nothing was typed (terminum-boss.md AC-326)
+        if overruled && r.state != Phase::Typed {
+            let at = r.place(app);
+            return did_not_start(app, &r, at.as_ref().map(|(server, pane)| (&**server, pane.as_str())), StartMiss::Other(crate::boss::answers::OVERRULED)).await;
         }
         let Some((server, pane)) = r.place(app) else {
             // no pane yet: the press that made it is still opening its window, and a walk may have come

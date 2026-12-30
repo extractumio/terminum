@@ -282,13 +282,19 @@ fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", agents::names(&agents::of_project(tx, &call.project)?)) } else { no }))?;
     // a brief's id is no task's
     for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
-        let task = super::in_project(tx, &actor, id)?;
-        // where the owner decided against it, nothing of it acts for a day (AC-326)
-        if acts(&call.tool) {
-            answers::acts(tx, &[task.key], Place::default())?;
-        }
+        super::in_project(tx, &actor, id)?;
     }
+    still_may(tx, &call.tool, &args)?;
     Ok((actor, args))
+}
+
+/// Where the owner decided against it, nothing of it acts for a day (AC-326): judged with the call, and once more in the
+/// transaction in which a tool of tasks writes.
+pub(crate) fn still_may(tx: &Transaction, tool: &str, args: &Value) -> Result<(), String> {
+    if !acts(tool) { return Ok(()) }
+    let named = ["id", "parent"].into_iter().filter_map(|k| super::opt(args, k)).filter(|id| *id != NO_PARENT);
+    let keys = named.map(|id| ops::key_of(tx, id)).collect::<Result<Vec<_>, _>>()?;
+    answers::acts(tx, &keys, Place::default())
 }
 
 /// What of a call is judged by its words alone: its arguments as the tool takes them.

@@ -142,7 +142,7 @@ async fn ac325_what_is_open_is_listed_from_what_terminumd_holds() {
     let past = [json!({"owner": "Refund twice", "when": "10:00", "turn": "c1@0", "unfinished": true}), json!({"owner": "Done one", "when": "09:00", "turn": "c1@9"})];
     let list = app.tasks.with(|tx| {
         tx.execute("INSERT INTO boss_notes (project, text, due, at) VALUES ('b', 'Promised a summary', ?1, ?1), ('b', 'No time', NULL, ?1)", [NOW]).map_err(sql)?;
-        tx.execute("INSERT INTO boss_cards (project, about, why_you, recommended, options, at) VALUES ('b', 'Which bank', 'Money', 'The first', '[]', ?1)", [NOW]).map_err(sql)?;
+        tx.execute("INSERT INTO boss_cards (project, about, why_you, recommended, options, at, answer, answered_at) VALUES ('b', 'Which bank', 'Money', 'The first', '[]', ?1, NULL, NULL), ('b', 'Which day', 'Money', 'Friday', '[]', ?1, 'Monday', ?1)", [NOW]).map_err(sql)?;
         let act = |what, at| journal::open(tx, "b", &journal::New { kind: journal::ACT, what, task: Some("BILL-1"), why: Some("It is due."), ..Default::default() }, at);
         act("run_task", NOW - 9000)?;                       // before the chapter that ended: no more told
         act("run_task", NOW - 10)?;

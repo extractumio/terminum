@@ -79,11 +79,14 @@ async fn guarded_front(client: &Control, mark: (&str, &str), pane: &str, line: &
     }
 }
 
-async fn check_scope(app: &Shared, run: &Run, scope: super::firstprompt::Scope) -> Result<(), Miss> {
+pub(super) async fn check_scope(app: &Shared, run: &Run, scope: super::firstprompt::Scope) -> Result<(), Miss> {
     let id = run.id.clone();
     super::store(app, move |tx| {
         if super::giveup::was_given_up(tx, &id)? {
             return Err("the human gave up on this run".into());
+        }
+        if crate::boss::answers::called_off(tx, &id)? {
+            return Err(crate::boss::answers::OVERRULED.into());
         }
         scope.check(tx, &id)
     }).await.map_err(other)
@@ -113,11 +116,12 @@ impl Delivery<'_> {
 
 /// Pastes `text` into `run`'s pane and sends it. `first`: its first prompt, no turn has ended yet:
 /// the caller knows the agent has started. A run that is the Boss's work hears that a landing is not its to begin
-/// (terminum-boss.md AC-327), by what the owner said of production now.
+/// (terminum-boss.md AC-327), by what the owner said of production now: read once nothing else types there.
 pub async fn deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool) -> Result<(), Miss> {
+    let _held = server.typing(pane).lock_owned().await;
     let (id, project, words) = (run.id.clone(), run.project.clone(), text.to_string());
     let text = crate::tasks::api::snapshot(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
-    deliver_scoped(app, run, server, pane, &text, first, super::firstprompt::Scope::Human).await
+    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope: super::firstprompt::Scope::Human }).await
 }
 
 pub(super) async fn deliver_scoped(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {

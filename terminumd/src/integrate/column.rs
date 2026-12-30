@@ -267,9 +267,9 @@ async fn queue_task(State(app): State<Shared>, Path(id): Path<String>) -> Respon
         Ok(s) => s,
         Err(e) => return answer::<Value>(Err(e)),
     };
-    let folder = session.and_then(|key| folder_of(crate::page::marks::find_item(&app.layout.read(), &key)?));
+    let folder = session.as_deref().and_then(|key| folder_of(crate::page::marks::find_item(&app.layout.read(), key)?));
     let (task, tasks) = (id.clone(), app.tasks.clone());
-    let done = tokio::task::spawn_blocking(move || crate::tasks::integration_queue::integrate_by_human(&tasks, &task, folder.as_deref()))
+    let done = tokio::task::spawn_blocking(move || crate::tasks::integration_queue::integrate_by_human(&tasks, &task, session.as_deref(), folder.as_deref()))
         .await.map_err(|e| e.to_string()).and_then(|r| r);
     if done.is_ok() { app.supervisor.incident_changed(); }
     told(&app, Some(&id), done.map(|said| json!({"ok": true, "said": said})))

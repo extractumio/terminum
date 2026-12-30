@@ -73,7 +73,7 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
         Some(b) => Ok((Some(b), None)),
         None => Ok((None, bs::next_project(tx)?)),
     })?;
-    if let Err(e) = held::say(store, now) {
+    if let Err(e) = held::carried(store).and_then(|()| held::say(store, now)) {
         tracing::warn!(event = "integration.held", error = %e);
     }
     let work = match (busy, next) {
@@ -339,16 +339,17 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
     if target != b.base {
         return again(store, p, &b, &target, now);
     }
+    if p.s.publish.is_empty() && let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
+        return not_published(store,&b,&why,now);
+    }
+    let (remote, branch) = integration::target_of(&p.s.target)?;
+    // the last look before the push, or before the project's Publish, which looks again as it starts
     if let Some(stop) = held::stop(store, &p.repo, &b, &target)? {
         return held::stopped(store, p, &b, stop, &target, now);
     }
     if !p.s.publish.is_empty() {
         return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
     }
-    if let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
-        return not_published(store,&b,&why,now);
-    }
-    let (remote, branch) = integration::target_of(&p.s.target)?;
     // never forced: no "+", the remote refuses what is not a fast-forward
     match git::run(&p.repo, &["push", "--quiet", remote, &format!("{candidate}:refs/heads/{branch}")]) {
         Ok(_) => match target_now(p) {

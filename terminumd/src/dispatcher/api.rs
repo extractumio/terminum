@@ -201,6 +201,12 @@ pub(super) enum Kept {
     NotDone,   // the Supervisor's, its rule's breaker open: listed on its screen (terminum-supervisor.md AC-247)
 }
 
+impl Kept {
+    pub(super) fn waits(&self) -> bool {
+        matches!(self, Kept::Waits(_))
+    }
+}
+
 /// What a press from a wait is refused with when its wait went meanwhile.
 pub(super) const WAIT_GONE: &str = "its wait was called off meanwhile.";
 
@@ -282,10 +288,10 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
         supervisor::check(tx, &kept, &tasks)?;
         // a reply goes on in its report's conversation alone, never a fresh or grouped start, and a refused one keeps
         // nothing (terminum-reports.md AC-270)
-        if !kept.reply && (w.is_ok() || said.is_some()) { kept.overrules(tx, &tasks, said.as_deref())?; }
         let w = if kept.reply && (tasks.len() > 1 || matches!(w, Ok(Way::First | Way::Anew(_)))) { Err(REPLY_ALONE.to_string()) } else { w };
         // A start from scratch keeps its draft where it starts. A continuation or a refusal keeps it here.
         if !matches!(w, Ok(Way::First)) && !(kept.reply && w.is_err()) && let Some(c) = &said && kept.kept_comments.is_empty() {
+            kept.answers(tx, &tasks, c)?;
             kept.kept_comments = if kept.waited {
                 let wait = super::waits::of_task(tx, &tasks[0].key)?.ok_or(WAIT_GONE)?;
                 if kept.manager.is_none() { recent::legacy_drafts(tx, &tasks, c, wait.at)? } else { Vec::new() }
@@ -322,9 +328,9 @@ pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value
             // its turn is taken for the words about to be typed, so nothing reads it idle meanwhile; no limit stops it:
             // it starts no process (AC-141)
             let (id, asked, phase) = (r.id.clone(), std::time::Instant::now(), r.state);
-            let task = tasks[0].id.clone();
+            let all = tasks.clone();
             let kept = store(app, move |tx| {
-                kept.manager_allows(tx, &task)?;
+                kept.allows(tx, &all)?;
                 let mut now = runs::by_id(tx, &id)?;
                 if now.state != phase || !now.turn_ended {
                     return Err("The session is working or changed while Run was being prepared.".to_string());
@@ -373,7 +379,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
     let (ag, f, project, at) = (a.clone(), dir.clone(), t.project.clone(), app.clone());
     let next = store(app, move |tx| {
         let now: Vec<Task> = all.iter().map(|t| ops::get(tx, &t.id)).collect::<Result<_, _>>()?;
-        kept.manager_allows(tx, &now[0].id)?;
+        kept.allows(tx, &now)?;
         if let Some(pick) = &kept.prerequisite && !pick.admits(tx, &now, ops::now())? { return Ok(None); }
         supervisor::check_family(tx, &kept, &now)?;
         if let Some(not_done) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(not_done))); }
@@ -408,6 +414,10 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
             return Err(full.words);
         }
         let full = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))?;
+        if full.as_ref().is_none_or(Kept::waits) {
+            if let Some(c) = &said { kept.answers(tx, &now, c)?; }
+            kept.reopens(tx, &now)?;
+        }
         match &full {
             Some(Kept::Offered(_)) => {}
             Some(_) => super::fire::taken_by_press(tx, &now[..1], kept.firing)?,        // the wait is its first task's

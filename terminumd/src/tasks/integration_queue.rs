@@ -133,7 +133,7 @@ fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, (
     if let Some(batch) = before.as_ref().and_then(|e| e.batch) {
         return Err(in_batch(&t.id, batch));
     }
-    held::queued(tx, t, commit, before.map(|e| e.commit).as_deref(), caller)?;
+    held::queued(tx, t, commit, caller)?;
     // with a Prepare or Verify, a commit waits for them before any batch takes it (AC-198); queued again in its
     // place, what its commit before waited for is no longer said: the new one is judged anew (AC-189)
     let stage = (!s.prepare.is_empty() || !s.verify.is_empty() || crate::supervisor::experiments::measured(tx,&t.key)?).then_some("verifying");
@@ -179,9 +179,11 @@ pub(crate) fn restore_entry(tx: &Transaction, t: &Task, event: String, entry: He
     enter(tx, t, &s, &entry.commit, &entry.result, (&entry.author, Place { conversation: None, pane: t.session.as_deref() }), at)
 }
 
+const MOVED_ON: &str = "The task or integration target changed while checking its commit. Try Integrate again.";
+
 /// A human's Integrate on a card (AC-193): its session's folder's HEAD queued as integrate would, with no result
-/// of its agent's; refused in integrate's words. `folder`: where its session works, on this Mac.
-pub fn integrate_by_human(store: &Store, id: &str, folder: Option<&str>) -> Result<String, String> {
+/// of its agent's; refused in integrate's words. `folder`: where `session`, its session as the press read it, works on this Mac.
+pub fn integrate_by_human(store: &Store, id: &str, session: Option<&str>, folder: Option<&str>) -> Result<String, String> {
     let (t, s, dir) = store.with(|tx| {
         let t = ops::get(tx, id)?;
         let s = integration::read(tx, &t.project)?;
@@ -191,6 +193,10 @@ pub fn integrate_by_human(store: &Store, id: &str, folder: Option<&str>) -> Resu
         }
         if t.status != "IN PROGRESS" && t.status != INTEGRATION {
             return Err(format!("{id} is {}: a task in work is integrated.", t.status));
+        }
+        // the commit is that session's, and is judged as its work (terminum-boss.md AC-327)
+        if t.session.as_deref() != session {
+            return Err(MOVED_ON.into());
         }
         Ok((t, s, dir))
     })?;
@@ -204,7 +210,7 @@ pub fn integrate_by_human(store: &Store, id: &str, folder: Option<&str>) -> Resu
             || current.status != t.status || current.session != t.session || host.is_some() || place != dir
             || !settings.on || settings.target != s.target
         {
-            return Err("The task or integration target changed while checking its commit. Try Integrate again.".into());
+            return Err(MOVED_ON.into());
         }
         let human = ops::user_name(tx, super::store::HUMAN)?;
         let result = format!("Queued by {human}: no result from its agent.");

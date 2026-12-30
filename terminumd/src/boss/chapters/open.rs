@@ -23,7 +23,7 @@ pub(in crate::boss) fn list(tx: &Transaction, project: &str, chapter: i64, past:
     }).collect();
     all.extend(notes::list(tx, project)?.into_iter().filter(|n| !n["due"].is_null()).map(|n| json!({"note": n["id"], "text": n["text"], "due": n["due"]})));
     all.extend(wakes::owed(tx, project)?);
-    all.extend(cards::open(tx, project)?);
+    all.extend(cards::of_brief(tx, project, ops::now())?.into_iter().filter(|c| c["answer"].is_null()));
     all.extend(ops::rows(tx, "SELECT what, coalesce(task, session), why, at FROM boss_journal WHERE project = ?1 AND kind = 'act' AND outcome IS NULL AND at >= ?2 ORDER BY id",
         (project, acts_since(tx, project, chapter)?), |r| {
         Ok(json!({"act_with_no_known_result": r.get::<_, String>(0)?, "on": r.get::<_, Option<String>>(1)?, "why": r.get::<_, Option<String>>(2)?, "when": stamp(r.get(3)?)}))

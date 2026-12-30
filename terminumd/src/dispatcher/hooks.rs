@@ -26,6 +26,7 @@ pub(super) fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, St
     r.state = Phase::Working;
     r.new_work();
     r.turn_starts();
+    crate::boss::led::taken(tx, r.agent_session.as_deref())?;
     let agent = ops::pool_user(tx, &r.agent_id, &r.agent_name)?;
     for id in &r.ids {
         let task = ops::key_of(tx, id)?;
@@ -82,6 +83,10 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
             r.turn_starts();
             if r.ids.len() == 1 || !r.open.is_empty() {
                 for id in r.targets() {
+                    // a manager's words are no human's: a commit held for the owner stays in the queue (terminum-boss.md AC-327)
+                    if ev["received_manager"] == true && crate::integrate::held::keeps(tx, &ops::get(tx, id)?).is_err() {
+                        continue;
+                    }
                     moved |= super::press::bring_back(tx, id)?;
                     if r.status != "IN PROGRESS" {
                         move_one(tx, id, "IN PROGRESS", "Dispatcher moved it: new work in its session")?;
@@ -148,6 +153,7 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
             let mut event = ev.clone();
             event["received_run"] = run.into();
             event["received_boss"] = (sender == crate::inputs::BOSS).into();
+            event["received_manager"] = (sender == crate::inputs::MANAGER).into();
             event["received_typed"] = (ev["event"] == "UserPromptSubmit" &&
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);

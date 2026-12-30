@@ -83,6 +83,11 @@ async function theCards(browser, name, size, device) {
     Object.assign(state.cards.find((c) => c.id === LONG.id), { answer: "Theirs.", answered_at: NOW });
     await last.press("Control+Enter");
     check(`AC-326 ${at} Ctrl+Enter sends the owner's words; one answered elsewhere first shows that answer`, await until(async () => (await seen(page)).none === "Nothing waits for you.", 3000) && JSON.stringify(asked.at(-1)) === JSON.stringify(["cards/4", { answer: "Mine." }]) && (await page.innerText("#bosspast")).includes("Theirs."), JSON.stringify(await seen(page)));
+    const beside = page.locator("#bosspast .bossrow", { hasText: "Theirs." });
+    const besides = await beside.innerText();
+    await beside.scrollIntoViewIfNeeded();
+    await shot(page, `boss-cards-unsent-${name}-${size}`);
+    check(`AC-326 ${at} what was typed there stands beside that answer, in sight`, await beside.isVisible() && ["Not sent: it was answered before, from another page", "Mine."].every((w) => besides.includes(w)));
     Object.assign(state, { fail: null, unread: "The tasks' store is busy." });
     await page.click("#bossagain");
     check(`AC-326 ${at} a list that cannot be read says so and keeps what is shown`, await until(async () => (await seen(page)).read.includes("The tasks' store is busy."), 3000) && (await seen(page)).over === 4);

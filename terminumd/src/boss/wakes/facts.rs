@@ -175,8 +175,8 @@ fn held(tx: &Transaction, project: &str, data: &Value) -> Result<String, String>
     let (t, set) = (ops::get(tx, &crate::integrate::store::slug(tx, of("task"))?)?, crate::tasks::integration::read(tx, project)?);
     let lines = [("Publish", &set.publish), ("After", &set.after)].into_iter().filter(|(_, line)| !line.is_empty()).map(|(name, line)| format!("{name} runs `{}`", short(line))).collect::<Vec<_>>();
     let then = if lines.is_empty() { String::new() } else { format!("; then {}", lines.join(" and ")) };
-    Ok(format!("{} “{}” is in the integration queue. {} ({}). {} Landing it pushes {} into {}{then}. Ask the owner with ask_owner: name {}, how its checks ended and what landing it publishes. Only they release it, on the board.",
-        t.id, short(&t.title), held::HELD, short(&hold.why), held::checks(tx, project, &t.key, &hold.commit)?, crate::integrate::git::short(&hold.commit), set.target, t.id))
+    Ok(format!("{} “{}” is in the integration queue. {} ({}). {} Landing it pushes {} into {}{then}. {} Ask the owner with ask_owner: name {}, how its checks ended and what landing it publishes. Only they release it, on the board.",
+        t.id, short(&t.title), held::HELD, short(&hold.why), held::checks(tx, project, &t.key, &hold.commit)?, crate::integrate::git::short(&hold.commit), set.target, crate::boss::brief::production(tx, project)?, t.id))
 }
 
 /// The wait of a task that a wake's `data` names, and its question; one that waits anew has a wake of its own.

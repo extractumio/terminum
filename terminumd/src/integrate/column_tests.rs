@@ -79,12 +79,15 @@ fn ac193_a_humans_integrate_queues_its_sessions_head_or_says_integrates_words() 
     }).unwrap();
     let tree = w.root.join("tree-h");
     sh(&w.api, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap(), "origin/main"]);
-    assert!(crate::tasks::integration_queue::integrate_by_human(&w.s, &id, Some(tree.to_str().unwrap())).unwrap_err().contains("already in origin/main"));
+    assert!(crate::tasks::integration_queue::integrate_by_human(&w.s, &id, None, Some(tree.to_str().unwrap())).unwrap_err().contains("already in origin/main"));
     std::fs::write(tree.join("h.txt"), "h\n").unwrap();
-    assert!(crate::tasks::integration_queue::integrate_by_human(&w.s, &id, Some(tree.to_str().unwrap())).unwrap_err().starts_with("Commit your work first"));
+    assert!(crate::tasks::integration_queue::integrate_by_human(&w.s, &id, None, Some(tree.to_str().unwrap())).unwrap_err().starts_with("Commit your work first"));
     sh(&tree, &["add", "h.txt"]);
     sh(&tree, &["commit", "-qm", "h"]);
-    let said = crate::tasks::integration_queue::integrate_by_human(&w.s, &id, Some(tree.to_str().unwrap())).unwrap();
+    // linked to another session since its folder was read: that commit is not the new session's (terminum-boss.md AC-327)
+    let moved = crate::tasks::integration_queue::integrate_by_human(&w.s, &id, Some("tmux:local:t:%9"), Some(tree.to_str().unwrap())).unwrap_err();
+    assert_eq!(moved, "The task or integration target changed while checking its commit. Try Integrate again.");
+    let said = crate::tasks::integration_queue::integrate_by_human(&w.s, &id, None, Some(tree.to_str().unwrap())).unwrap();
     assert!(said.contains("is queued 1st"), "{said}");
     assert_eq!(status(&w, &id), "INTEGRATION");
     let kept: String = w.s.with(|tx| tx.query_row("SELECT result FROM integration_entries", [], |r| r.get(0)).map_err(sql)).unwrap();

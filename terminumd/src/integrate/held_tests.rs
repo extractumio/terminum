@@ -21,13 +21,13 @@ fn head(w: &World, id: &str) -> String {
 /// Task `id`'s queued commit judged as `enter` judges it, from the session at `caller`.
 fn judged(w: &World, id: &str, caller: led::Place) {
     let commit = head(w, id);
-    w.s.with(|tx| queued(tx, &ops::get(tx, id)?, &commit, None, caller)).unwrap();
+    w.s.with(|tx| queued(tx, &ops::get(tx, id)?, &commit, caller)).unwrap();
 }
 
-fn queued_as(w: &World, id: &str, commit: &str, before: &str, caller: led::Place) {
+fn queued_as(w: &World, id: &str, commit: &str, caller: led::Place) {
     w.s.with(|tx| {
         let t = ops::get(tx, id)?;
-        super::queued(tx, &t, commit, Some(before), caller)?;
+        super::queued(tx, &t, commit, caller)?;
         tx.execute("UPDATE integration_entries SET commit_sha = ?2, carries = NULL WHERE task = ?1", (&t.key, commit)).map(drop).map_err(sql)
     }).unwrap();
 }
@@ -129,41 +129,54 @@ fn ac327_release_lands_the_very_commit_the_page_showed() {
     let second = sh(&w.api, &["rev-parse", "HEAD"]);
     sh(&w.api, &["checkout", "-q", "main"]);
     w.s.with(|tx| { tx.execute("DELETE FROM run_tasks", []).map_err(sql)?; tx.execute("DELETE FROM runs", []).map(drop).map_err(sql) }).unwrap();
-    queued_as(&w, &ours, &second, &first, NOBODY);
+    queued_as(&w, &ours, &second, NOBODY);
     assert!(hold(&w, &ours).is_some(), "it replaced the Boss's: held, though nothing else says so now");
     let refused = release(&w.s, &ours, &first, 9).unwrap_err();
     assert!(refused.contains("has another commit in the queue now") && refused.contains(short(&second)), "{refused}");
+    assert_eq!(release(&w.s, &ours, &"0".repeat(40), 9).unwrap_err(), refused, "nor is git asked of a commit it does not have");
     go(&w, &r, 3);
     assert_eq!((status(&w, &ours).as_str(), wakes().len()), ("INTEGRATION", 2), "its own wake, by its own checks");
 
     release(&w.s, &ours, &second, 9).unwrap();
     assert_eq!(hold(&w, &ours), None);
     assert!(release(&w.s, &ours, &second, 9).unwrap_err().contains("is not held"));
-    queued_as(&w, &ours, &second, &second, SEVEN);
+    queued_as(&w, &ours, &second, SEVEN);
     assert_eq!(hold(&w, &ours), None, "the same commit queued again stays released");
     go(&w, &r, 6);
     assert_eq!(status(&w, &ours), "DONE");
     sh(&w.origin, &["merge-base", "--is-ancestor", &second, "main"]);
 }
 
-/// A commit that carries a held one waits with it, naming the task, and is released by its own name; another project is not
-/// kept waiting by it.
-#[test]
-fn ac327_a_commit_that_carries_the_boss_s_waits_too() {
-    let w = world("held-carries", Settings { check: "true".into(), ..Settings::default() });
+/// A commit of `file` on top of `base`.
+fn commit_on(w: &World, base: &str, file: &str) -> String {
+    sh(&w.api, &["checkout", "-q", "--detach", base]);
+    std::fs::write(w.api.join(file), "more\n").unwrap();
+    sh(&w.api, &["add", file]);
+    sh(&w.api, &["commit", "-qm", file]);
+    let made = sh(&w.api, &["rev-parse", "HEAD"]);
+    sh(&w.api, &["checkout", "-q", "main"]);
+    made
+}
+
+/// Two queued tasks: the Boss's, and another's whose commit stands on the Boss's. Their IDs, and the two commits.
+fn carried_by_another(name: &str) -> (World, [String; 4]) {
+    let w = world(name, Settings { check: "true".into(), ..Settings::default() });
     seat(&w, None);
     let ours = queued_file(&w, 1);
     ran(&w, &ours, "boss:api", false);
     judged(&w, &ours, NOBODY);
     let first = head(&w, &ours);
     let on_it = queued_file(&w, 2);
-    sh(&w.api, &["checkout", "-q", "--detach", &first]);
-    std::fs::write(w.api.join("more.txt"), "more\n").unwrap();
-    sh(&w.api, &["add", "more.txt"]);
-    sh(&w.api, &["commit", "-qm", "on top"]);
-    let carrying = sh(&w.api, &["rev-parse", "HEAD"]);
-    sh(&w.api, &["checkout", "-q", "main"]);
+    let carrying = commit_on(&w, &first, "more.txt");
     w.s.with(|tx| tx.execute("UPDATE integration_entries SET commit_sha = ?2 WHERE task = ?1", (ops::get(tx, &on_it)?.key, &carrying)).map(drop).map_err(sql)).unwrap();
+    (w, [ours, on_it, first, carrying])
+}
+
+/// A commit that carries a held one waits with it, naming the task, and is released by its own name; another project is not
+/// kept waiting by it.
+#[test]
+fn ac327_a_commit_that_carries_the_boss_s_waits_too() {
+    let (w, [ours, on_it, _, carrying]) = carried_by_another("held-carries");
     // its own entry goes: what it queued is the Boss's work still
     w.s.with(|tx| { let t = ops::get(tx, &ours)?; ops::place(tx, HUMAN, &t, "IN PROGRESS", 8) }).unwrap();
     let r = Sh::default();
@@ -225,16 +238,77 @@ fn ac327_a_commit_that_took_its_place_has_its_own_checks() {
     let id = queued_with(&w, 1, "f1.txt", "x\n", true);
     ran(&w, &id, "boss:api", false);
     judged(&w, &id, NOBODY);
-    let first = head(&w, &id);
     let r = Sh { hang_on: vec!["verify-1"], ..Sh::default() };
     go(&w, &r, 1);
     let second = head(&w, &queued_file(&w, 2));
     let window = r.ran.lock().unwrap().keys().next().cloned().unwrap();
     r.end(&window, 78);
-    queued_as(&w, &id, &second, &first, NOBODY);
+    queued_as(&w, &id, &second, NOBODY);
     go(&w, &r, 1);
     let checked = |commit: &str| w.s.with(|tx| checks(tx, "api", &ops::get(tx, &id)?.key, commit)).unwrap();
     assert_eq!(checked(&second), "No Prepare or Verify of its own ran on it.");
     let stage: Option<String> = w.s.with(|tx| tx.query_row("SELECT stage FROM integration_entries WHERE task = ?1", [ops::get(tx, &id)?.key], |r| r.get(0)).map_err(sql)).unwrap();
     assert_eq!(stage.as_deref(), Some("verifying"));
+}
+
+/// What takes the place of a commit that carried the Boss's may hold the same work under one name of its own, squashed: held,
+/// though nothing of its history or its session says so.
+#[test]
+fn ac327_what_replaces_a_commit_that_carried_the_boss_s_is_held() {
+    let (w, [_, on_it, ..]) = carried_by_another("held-squash");
+    go(&w, &Sh::default(), 2);
+    assert!(hold(&w, &on_it).unwrap().starts_with("it carries "));
+    let squash = commit_on(&w, "origin/main", "more.txt");
+    sh(&w.api, &["checkout", "-q", "--detach", &squash]);
+    crate::tasks::integration_queue::integrate_by_human(&w.s, &on_it, None, w.api.to_str()).unwrap();
+    sh(&w.api, &["checkout", "-q", "main"]);
+    assert_eq!((head(&w, &on_it), hold(&w, &on_it).as_deref()), (squash, Some("the Boss started its run")));
+}
+
+/// Once the target has the commit it carried, by whoever's push, nothing holds the one on top of it.
+#[test]
+fn ac327_a_commit_goes_on_once_the_target_has_what_it_carried() {
+    let (w, [ours, on_it, first, _]) = carried_by_another("held-landed");
+    let r = Sh::default();
+    go(&w, &r, 2);
+    assert!(hold(&w, &on_it).is_some());
+    w.s.with(|tx| { let t = ops::get(tx, &ours)?; ops::place(tx, HUMAN, &t, "IN PROGRESS", 8) }).unwrap();
+    sh(&w.api, &["push", "-q", "origin", &format!("{first}:refs/heads/main")]);
+    go(&w, &r, 6);
+    assert_eq!((hold(&w, &on_it), status(&w, &on_it).as_str()), (None, "DONE"));
+}
+
+/// A batch's fix lands under another name each round: it is judged by the one its agent gave. What git cannot say stops the
+/// publish, and is never a "nothing is held".
+#[test]
+fn ac327_a_held_fix_and_a_git_that_does_not_answer_publish_nothing() {
+    let w = world("held-fix", Settings { check: "true".into(), ..Settings::default() });
+    seat(&w, None);
+    let (ours, _theirs) = (queued_file(&w, 1), queued_file(&w, 2));
+    ran(&w, &ours, "boss:api", false);
+    judged(&w, &ours, NOBODY);
+    let r = Sh { hang: true, ..Sh::default() };
+    go(&w, &r, 2);
+    let (b, held) = (batch(&w), head(&w, &ours));
+    assert_eq!(stop(&w.s, &w.api, &b, &b.base), Ok(None), "nothing of it is the Boss's");
+    assert_eq!(stop(&w.s, &w.api, &bs::Batch { fixes: vec![held.clone()], ..b.clone() }, &b.base), Ok(Some(Stop::Fix(held))));
+    let missing = "0".repeat(40);
+    assert!(stop(&w.s, &w.api, &b, &missing).unwrap_err().starts_with("git could not compare "), "no such target");
+    assert!(stop(&w.s, &w.api, &bs::Batch { candidate: Some(missing.clone()), ..b.clone() }, &b.base).is_err(), "no such candidate");
+    let work = w.s.with(|tx| work(tx, "api")).unwrap();
+    let one = |commit: String| vec![Queued { task: "t".into(), id: "API-9".into(), commit }];
+    assert_eq!(part(&w.api, &b.base, one(missing.clone()), &work).unwrap().free.len(), 1, "a queued commit that is gone holds up no other's");
+    assert!(part(&w.api, &missing, one(head(&w, &ours)), &work).is_err());
+}
+
+/// A project with a Prepare alone has its result told too.
+#[test]
+fn ac327_a_prepare_with_no_verify_is_told_as_what_ran() {
+    let w = world("held-prepare", Settings { prepare: "true".into(), ..Settings::default() });
+    seat(&w, None);
+    let id = queued_with(&w, 1, "f1.txt", "x\n", true);
+    ran(&w, &id, "boss:api", false);
+    judged(&w, &id, NOBODY);
+    go(&w, &Sh::default(), 3);
+    assert!(said(&w, &id).contains("Its Prepare passed on it, and no Verify stood beside it."), "{}", said(&w, &id));
 }

@@ -48,9 +48,25 @@ pub(crate) fn prompted(tx: &Transaction, place: Place, at: i64) -> Result<(), St
     tx.execute("UPDATE boss_told SET pane_key = NULL WHERE pane_key = ?1 AND at <= ?2", (place.pane, at)).map(drop).map_err(sql)
 }
 
+/// A human's start goes on in `place`, its prompt not taken yet: the marks there count no more, and come back where it is missed.
+pub(crate) fn lifted(tx: &Transaction, place: Place, at: i64) -> Result<(), String> {
+    tx.execute("UPDATE boss_told SET lifted = 1 WHERE conversation = ?1 AND at <= ?2", (place.conversation, at)).map_err(sql)?;
+    tx.execute("UPDATE boss_told SET pane_key = NULL WHERE pane_key = ?1 AND conversation IS NOT ?2 AND at <= ?3", (place.pane, place.conversation, at)).map(drop).map_err(sql)
+}
+
+/// An agent took the prompt of the start that goes on in `conversation`: what that lifted is gone.
+pub(crate) fn taken(tx: &Transaction, conversation: Option<&str>) -> Result<(), String> {
+    tx.execute("DELETE FROM boss_told WHERE conversation = ?1 AND lifted = 1", [conversation]).map(drop).map_err(sql)
+}
+
+/// Run `run`, still starting, ends there: what a human's prompt it never took lifted counts again.
+pub(crate) fn missed(tx: &Transaction, run: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_told SET lifted = 0 WHERE lifted = 1 AND conversation = (SELECT agent_session FROM runs WHERE id = ?1)", [run]).map(drop).map_err(sql)
+}
+
 /// Whether the session at `place` took words the Boss set going since its last human's prompt.
 pub(crate) fn took(tx: &Transaction, place: Place) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_told WHERE conversation = ?1 OR pane_key = ?2)", (place.conversation, place.pane), |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_told WHERE (conversation = ?1 OR pane_key = ?2) AND lifted = 0)", (place.conversation, place.pane), |r| r.get(0)).map_err(sql)
 }
 
 /// The same of the session in pane `key`, whose call of a tool this is: what it sets going is the Boss's work.

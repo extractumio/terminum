@@ -82,13 +82,16 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
     let (name, reaches) = match judged { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
     let stands = || {
-        let (a, row) = (app.clone(), row.clone());
+        let (a, row, project) = (app.clone(), row.clone(), text.project.clone());
         async move {
-            match store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await {
-                Ok(Ok(typing)) => { let _ = row.set(typing); Ok(()) }
-                Ok(Err(why)) => Err(Missed::CalledOff(why)),
-                Err(error) => Err(Missed::NotNow(failed(&error))),
-            }
+            let claimed = store(&a.clone(), move |tx| {
+                // the owner said what a landing reaches since the words were made: they are made anew
+                if led::reaches_production(tx, &project)? != reaches {
+                    return Ok(Err(Missed::NotNow("what a landing there reaches changed as it was typed".into())));
+                }
+                Ok(kept::claim(&a, tx, id, sent)?.map_err(Missed::CalledOff))
+            }).await;
+            claimed.unwrap_or_else(|error| Err(Missed::NotNow(failed(&error)))).map(|typing| { let _ = row.set(typing); })
         }
     };
     let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text, reaches), Who::boss(&name, &text.facts.tasks), stands).await;

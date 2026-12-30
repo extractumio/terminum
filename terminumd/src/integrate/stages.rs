@@ -12,6 +12,7 @@ use rusqlite::Transaction;
 
 use super::engine::{how_ended, place, window, Place, Window};
 use super::git;
+use super::held;
 use super::{red_recheck, red_target};
 use super::retry_notes;
 use super::runner::Runner;
@@ -200,6 +201,7 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
         match code {
             0 => {
                 ready(tx, &run.task)?;
+                held::passed(tx, &run.task, &run.commit)?;
                 ops::comment(tx, DISPATCHER, id, &format!("{id}'s Prepare and Verify passed on {}: it waits for a batch. Its log: {log}", git::short(&run.commit)), now).map(drop)
             }
             // Prepare's 2 is a conflict with the target; any other failure a red check (§9)
