@@ -75,11 +75,16 @@ pub(crate) async fn ask(app: &Shared, project: &str, args: &Value, row: Option<i
     Ok(said)
 }
 
-/// `project`'s open cards for its Boss's brief, the oldest first: what it waits for.
-pub(crate) fn open(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
-    ops::rows(tx, "SELECT id, about, recommended, default_at, at FROM boss_cards WHERE project = ?1 AND answer IS NULL ORDER BY id", [project], |r| {
+/// `project`'s cards for its Boss's brief, the oldest first: those it waits for, and those answered in the last day, so an
+/// answer that came as a conversation of its ended, or terminumd did, is read all the same.
+pub(crate) fn of_brief(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Value>, String> {
+    ops::rows(tx, "SELECT id, about, recommended, default_at, at, answer, answered_at FROM boss_cards WHERE project = ?1 AND (answer IS NULL OR answered_at > ?2) ORDER BY id", (project, now - 24 * 3600), |r| {
         let mut card = json!({"card": r.get::<_, i64>(0)?, "about": r.get::<_, String>(1)?, "recommended": r.get::<_, String>(2)?, "asked": stamp(r.get(4)?)});
         if let Some(at) = r.get::<_, Option<i64>>(3)? { card["default_at"] = json!(stamp(at)); }
+        if let (Some(answer), Some(at)) = (r.get::<_, Option<String>>(5)?, r.get::<_, Option<i64>>(6)?) {
+            card["answer"] = json!(answer);
+            card["answered"] = json!(stamp(at));
+        }
         Ok(card)
     })
 }
@@ -108,7 +113,8 @@ fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
 /// The owner's answer: the first one closes the card and wakes the Boss, on or not.
 fn answer_it(tx: &Transaction, project: &str, card: i64, said: &str, at: i64) -> Result<(), String> {
     let said = clean(said);
-    if said.is_empty() || said.chars().count() > ANSWER_MOST {
+    // as the agent's program measures what a prompt brings it, which the answer must fit whole
+    if said.is_empty() || said.encode_utf16().count() > ANSWER_MOST {
         return Err(format!("An answer: 1 to {ANSWER_MOST} characters."));
     }
     let row: Option<(String, Option<String>)> = tx.query_row("SELECT about, answer FROM boss_cards WHERE id = ?1 AND project = ?2", (card, project), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;

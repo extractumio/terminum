@@ -112,6 +112,7 @@ pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], kept: Press, 
         }
         let now = runs::change(tx, &id, |now| { now.state = Phase::Working; now.new_work(); })?;
         kept.went_into(tx, &now)?;
+        kept.reopens(tx, &all)?;
         kept.gave(tx, &now.id)?;
         recent::record(tx, &through)?;
         let mut open = false;
@@ -138,7 +139,7 @@ pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], kept: Press, 
 async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Press) -> Result<Next, String> {
     let (old, all) = (r.clone(), tasks.to_vec());
     store(app, move |tx| {
-        kept.manager_allows(tx, &all[0].id)?;
+        kept.allows(tx, &all)?;
         if let Some(release) = &kept.hold_release && let Some(not_done) = release.divert(tx)? {
             return Ok(Next::Kept(not_done));
         }
@@ -156,8 +157,9 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
         // an agent deleted since has no slot to take: its run's own settings start, or nothing waits for it
         let agent = agents::in_project(tx, &old.agent_id, &old.project)?;
         match &agent {
-            Some(a) => if let Some(kept) = wait_if_full(tx, a, &old.project, (&all[0], all.len() == 1), Some(&old.id), (&kept, None, &[]))? {
-                return Ok(Next::Kept(kept));
+            Some(a) => if let Some(full) = wait_if_full(tx, a, &old.project, (&all[0], all.len() == 1), Some(&old.id), (&kept, None, &[]))? {
+                if full.waits() { kept.reopens(tx, &all)?; }
+                return Ok(Next::Kept(full));
             },
             None => if let Some(full) = pool::check(tx, None, &old.project, Some(&old.id))? {
                 return Err(full.words);
@@ -166,8 +168,9 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
         if agent.is_none() {
             say(tx, &old, &format!("{} is no longer in the pool: this goes on with the settings it started with.", old.agent_name))?;
         }
+        kept.reopens(tx, &all)?;
         kept.goes_into(tx, &old)?;
-        kept.went_into(tx, &old)?;
+        kept.starts_in(tx, &old)?;
         // a run that goes on is the run it was, whoever has it go on (terminum-boss.md AC-327)
         let led = crate::boss::led::is_run(tx, &old.id)?;
         let preserve = kept.hold_release.is_some();

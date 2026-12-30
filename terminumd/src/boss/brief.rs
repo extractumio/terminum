@@ -145,7 +145,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
     let again = tx.query_row("SELECT brief IS 'read' FROM boss_chapters WHERE id = ?1", [chapter], |r| r.get(0)).map_err(sql)?;
     Ok(Kept { chapter, again, first, records: vec![
         ("Your working state, the notes you kept, the oldest first".into(), notes::list(tx, project)?),
-        ("Your questions to the owner that wait for their answer, the oldest first".into(), cards::open(tx, project)?),
+        ("Your questions to the owner, the oldest first: those that wait, and with their answer those of the last day".into(), cards::of_brief(tx, project, now)?),
         (format!("Your journal's last day, the oldest row first{older}"), rows),
     ] })
 }

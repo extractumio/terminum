@@ -268,7 +268,7 @@ fn ac198_a_held_task_that_leaves_the_queue_is_told_and_told_again_when_the_red_t
     std::fs::write(w.api.join("b.txt"), "f\n").unwrap();
     sh(&["add", "b.txt"]);
     sh(&["commit", "-qm", "t5"]);
-    crate::tasks::integration_queue::integrate_by_human(&w.s, &c, w.api.to_str()).unwrap();
+    crate::tasks::integration_queue::integrate_by_human(&w.s, &c, w.s.with(|tx| Ok(ops::get(tx, &c)?.session)).unwrap().as_deref(), w.api.to_str()).unwrap();
     sh(&["checkout", "-q", "main"]);
     assert_eq!(status(&w, &c), INTEGRATION);
     w.s.with(|tx| { let t = ops::get(tx, &bug)?; ops::place(tx, human, &t, "DONE", 300) }).unwrap();

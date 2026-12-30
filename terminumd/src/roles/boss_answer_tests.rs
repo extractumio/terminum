@@ -58,7 +58,12 @@ fn a_row(app: &Shared) -> i64 {
 /// The Boss's answer to `question` reached its agent.
 fn answered(app: &Shared, question: &str, run: Option<&str>, place: Place) -> i64 {
     let row = a_row(app);
-    app.tasks.with(|tx| answers::given(tx, &Answer::of(&json!({"question": question, "rule": RULE}), row).unwrap(), run, place)).unwrap();
+    app.tasks.with(|tx| {
+        answers::given(tx, &Answer::of(&json!({"question": question, "rule": RULE}), row).unwrap(), run.unwrap_or("none"))?;
+        // a text's, typed into a session, names no run
+        if run.is_none() { tx.execute("UPDATE boss_answers SET run = NULL, session = ?2, conversation = ?3 WHERE row = ?1", (row, place.pane, place.conversation)).map_err(sql)?; }
+        Ok(())
+    }).unwrap();
     row
 }
 
@@ -73,8 +78,9 @@ async fn ac326_a_standing_rule_answers_an_operational_question_alone() {
     let nowhere = Place::default();
     assert_eq!(may(&app, &task, nowhere, &q, RULE), Ok(()));
     assert_eq!(may(&app, &task, nowhere, &q, " Green, finished work\n is landed without asking. "), Ok(()), "its spaces are nothing");
+    assert_eq!(may(&app, &task, nowhere, &q, "1.  Green, finished   work is landed without asking."), Ok(()), "the line as it stands, its number with it");
     for (rule, says) in [("", "no rule"), ("Land everything.", "no line of them"), ("Green, finished work", "a part of a line"), ("I read it at night.", "a line of another part"),
-        ("Green, finished work is landed without asking.s", "a heading"), ("1. Green, finished work is landed without asking.", "its number is none of it")] {
+        ("Green, finished work is landed without asking.s", "a heading")] {
         assert_eq!(may(&app, &task, nowhere, &q, rule), Err(THEIRS.into()), "{says}");
     }
     assert_eq!(may(&app, &task, nowhere, "", RULE), Err(THEIRS.into()), "no question named");
@@ -271,12 +277,17 @@ async fn ac326_a_card_asks_the_owner_and_their_answer_wakes_the_boss() {
     };
     press("1/seen", json!({})).await;
     assert_eq!((told()["waiting"].clone(), told()["lines"].as_array().unwrap().len()), (json!(2), 1), "its line closed, it waits still");
-    let brief = |of: &str| app.tasks.with(|tx| Ok(json!(crate::boss::cards::open(tx, "api")?).to_string().contains(of))).unwrap();
+    let brief = |of: &str| app.tasks.with(|tx| Ok(json!(crate::boss::cards::of_brief(tx, "api", ops::now())?).to_string().contains(of))).unwrap();
     assert!(brief("Refunds are rounded down.") && brief("2099-01-01 09:00"), "a new conversation knows what it asked");
     let after = press("1", json!({"answer": " Leave it. "})).await;
     assert_eq!(after["cards"][1]["answer"], "Leave it.", "{after}: the open one first");
     assert!(press("1", json!({"answer": "Round it."})).await.to_string().contains("It was answered already"), "the first answer stands");
     assert!(press("1", json!({"answer": " "})).await.to_string().contains("An answer: 1 to 4000 characters."));
+    assert!(press("2", json!({"answer": "\u{1F600}".repeat(2001)})).await.to_string().contains("An answer: 1 to 4000 characters."), "each of these is two in a prompt's measure");
+    // an answer whose wake a restart lost is read all the same with the next brief, for a day
+    assert!(brief("Leave it."), "answered, it is told of still");
+    app.tasks.with(|tx| tx.execute("UPDATE boss_cards SET answered_at = answered_at - 86401 WHERE id = 1", []).map(drop).map_err(sql)).unwrap();
+    assert!(!brief("Leave it.") && brief("2099-01-01 09:00"));
     assert_eq!((told()["waiting"].clone(), told()["asked"].clone()), (json!(1), json!(1)));
     let (kind, data): (String, String) = app.tasks.with(|tx| tx.query_row("SELECT kind, data FROM boss_wakes", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)).unwrap();
     assert!(kind == "card" && data.contains("Leave it.") && data.contains("Refunds are rounded down."), "{data}");
@@ -301,4 +312,52 @@ async fn ac327_a_schedule_run_by_a_session_the_boss_wrote_to_is_the_boss_s_work(
     app.tasks.with(|tx| led::told(tx, "api", Place { conversation: Some("conv-m"), pane: Some(MANAGER) }, None, 5)).unwrap();
     manager("run_schedule", json!({"schedule": "SCH-1"})).await.unwrap();
     assert_eq!(led_run(), Some(true), "kept with its wait, so the run it becomes is held");
+}
+
+/// The question is this project's, and a text answers it only in the session that asked.
+#[tokio::test]
+async fn ac326_a_question_is_answered_in_its_own_project_and_session() {
+    let (app, task) = ruled("answer-where");
+    let q = asks(&app, &task, Some("operational"), Some("conv-2"));
+    let text = |conversation: &str| {
+        let answer = Answer::of(&json!({"question": q, "rule": RULE}), 1);
+        let text = kept::Kept { project: "api".into(), key: "tmux:local:t:%5".into(), answer, facts: kept::Facts { conversation: conversation.into(), tasks: vec![task.clone()], ..Default::default() }, ..Default::default() };
+        app.tasks.with(|tx| Ok(kept::may(tx, &text))).unwrap()
+    };
+    assert_eq!(text("conv-2"), Ok(()));
+    assert_eq!(text("conv-1"), Err("The question was asked in another session: answer it there, or with run_task.".into()));
+    assert_eq!(may(&app, &task, Place::default(), &q, RULE), Ok(()));
+    app.tasks.with(|tx| tx.execute("UPDATE tasks SET project = 'web' WHERE id = ?1", [ops::key_of(tx, &task)?]).map(drop).map_err(sql)).unwrap();
+    assert_eq!(may(&app, &task, Place { conversation: Some("conv-2"), pane: None }, &q, RULE), Err(THEIRS.into()), "moved to another project, it is that owner's");
+}
+
+/// A human's word that came as the Boss's was on its way is the one that stands.
+#[tokio::test]
+async fn ac326_a_human_s_answer_meanwhile_reverses_the_boss_s_as_it_is_kept() {
+    let (app, task) = ruled("answer-met");
+    let q = asks(&app, &task, Some("operational"), None);
+    app.tasks.with(|tx| ops::comment(tx, HUMAN, &task, "No: wait.", ops::now())).unwrap();
+    let run = app.tasks.with(|tx| runs::add(tx, &runs::Run { project: "api".into(), ..Default::default() }, &[ops::key_of(tx, &task)?], runs::Started::default(), 2)).unwrap();
+    let row = answered(&app, &q, Some(&run), Place::default());
+    assert_eq!((&page(&app, row)["answer"]["reversed"], &page(&app, row)["remarks"][0]["text"]), (&json!("answered by the owner"), &json!("No: wait.")));
+}
+
+/// The day holds for every task of the run the answer went to, and for a call that was judged before the owner's word.
+#[tokio::test]
+async fn ac326_the_day_holds_for_the_run_s_other_tasks_and_for_a_call_under_way() {
+    let (app, task) = ruled("answer-run");
+    let q = asks(&app, &task, Some("operational"), None);
+    let beside = app.tasks.with(|tx| Ok(super::task_in(tx, "api", "beside"))).unwrap();
+    let run = app.tasks.with(|tx| runs::add(tx, &runs::Run { project: "api".into(), ..Default::default() }, &[ops::key_of(tx, &task)?, ops::key_of(tx, &beside)?], runs::Started::default(), 2)).unwrap();
+    let row = answered(&app, &q, Some(&run), Place::default());
+    let comment = || async { call(&app, "add_comment", json!({"id": beside, "text": "x"}), FOR).await };
+    comment().await.unwrap();
+    // as its tool writes, past the judgment of the call
+    let who = crate::tasks::tools::Who { conversation: None, key: super::SEAT.into(), agent: "claude".into(), title: "api · Boss".into(), project: Some("api".into()), dir: None, supervisor: false };
+    let writes = |tool: &str| crate::tasks::tools::run(&app.tasks, &app.cfg.dir, &who, tool, &json!({"id": task, "text": "x"}));
+    writes("add_comment").unwrap();
+    app.tasks.with(|tx| answers::wrong(tx, "api", row, ops::now())).unwrap();
+    assert_eq!(comment().await.unwrap_err(), DECIDED);
+    assert_eq!(writes("add_comment").unwrap_err(), DECIDED);
+    writes("get_task").unwrap();
 }

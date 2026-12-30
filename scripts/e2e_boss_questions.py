@@ -12,6 +12,8 @@ private terminumd, tmux and git remote, scripts/fake_seat.cjs in the seat, scrip
     python3 scripts/e2e_boss_questions.py [part…]      (needs terminumd built: cd terminumd && cargo build)
 
 The parts (PARTS) run at once, each with a terminumd and a tmux of its own.
+
+TM_TEST_REAL_BOSS=1: instead, a real Sonnet model in the seat, woken three times (scripts/boss_real_questions.py).
 """
 import json
 import os
@@ -22,9 +24,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_boss_typing as sessions  # noqa: E402
+from boss_real_questions import real_questions  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
 from e2e_boss_history import Billing  # noqa: E402
-from e2e_boss_wakes import Boss, main  # noqa: E402
+from e2e_boss_wakes import Boss, main, REAL, SCALE  # noqa: E402
 from e2e_integration import commit, git, queue_from, repository  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, summary, wait_for  # noqa: E402
 
@@ -39,9 +42,9 @@ class Worker:
     """An agent of Billing's pool, the stand-in, which writes down each prompt it takes."""
 
     def __init__(self, billing, work):
-        self.billing, self.took = billing, work.parent / "worker.prompts"
+        self.billing, self.work, self.took = billing, work, work.parent / "worker.prompts"
         command = f"python3 -I {sessions.FAKE} {BIN} --kind claude --prompts {self.took}"
-        self.id = billing.call("/api/task-agents", "POST", {"project": billing.id, "name": "Builder", "kind": "claude", "command": command, "at_once": 2})["id"]
+        self.id = billing.call("/api/task-agents", "POST", {"project": billing.id, "name": "Fake", "kind": "claude", "command": command, "at_once": 4})["id"]
 
     def prompts(self):
         return self.took.read_text() if self.took.exists() else ""
@@ -85,18 +88,28 @@ def rule(boss, billing, worker):
     check("AC-326 for 24 hours nothing of the Boss's acts there", said[1] and said[0].startswith("The owner decided here."), said)
 
 
-def land(boss, billing, worker, work):
-    boss.call(method="PUT", body={"production": True})
+def integrates(billing):
     on = billing.call(f"/api/task-projects/{billing.id}/integration", "PUT", {"on": True, "verify": "true", "check": "true", "after": "", "publish": ""})
     check("setup: integration on", on.get("ok"), on)
+
+
+def queues(billing, worker, task):
+    """A commit for `task`, queued by its session."""
+    key = wait_for(lambda: (worker.of(task).get("session") or {}).get("key"), bool, 30)
+    sha = commit(str(worker.work), str(worker.work.parent / "refunds"), "refunds")
+    queued = queue_from(billing.t, sessions.tmux, key.rsplit(":", 1)[1], task, sha, worker.work.parent / "result.md")
+    check("setup: the worker queues its commit", queued.returncode == 0, queued.stdout + queued.stderr)
+    return sha
+
+
+def land(boss, billing, worker):
+    boss.call(method="PUT", body={"production": True})
+    integrates(billing)
     task = worker.task("Round refunds WORKS")
-    said = boss.tool("run_task", id=task, agent="Builder", why="it is due")
+    said = boss.tool("run_task", id=task, agent="Fake", why="it is due")
     prompts = wait_for(worker.prompts, lambda p: task in p, 40)
     check("AC-327 a run the Boss starts hears terminumd's second line", not said[1] and LINE in prompts, [said, prompts])
-    key = wait_for(lambda: (worker.of(task).get("session") or {}).get("key"), bool, 30)
-    sha = commit(str(work), str(work.parent / "refunds"), "refunds")
-    queued = queue_from(billing.t, sessions.tmux, key.rsplit(":", 1)[1], task, sha, work.parent / "result.md")
-    check("setup: the worker queues its commit", queued.returncode == 0, queued.stdout + queued.stderr)
+    sha = queues(billing, worker, task)
     card = lambda: next((t["queue"] for t in billing.call(f"/api/tasks?project={billing.id}&status=INTEGRATION")["tasks"] if t["id"] == task), {})  # noqa: E731
     held = wait_for(card, lambda q: q.get("held"), 20)
     check("AC-327 its commit is held, with Release and Take out, naming the commit", held.get("held", {}).get("commit") == sha and held["held"]["words"].startswith(HELD) and held["keys"][:2] == ["release", "take-out"], held)
@@ -124,11 +137,16 @@ def land(boss, billing, worker, work):
     check("AC-327 another commit's name releases nothing", "another commit" in other.get("error", "") and card().get("held"), other)
     said = release(sha)
     status = wait_for(lambda: worker.of(task)["status"], lambda s: s == "DONE", 60, last=True)
-    landed = subprocess.run(["git", "-C", str(work.parent / "origin.git"), "merge-base", "--is-ancestor", sha, "main"], capture_output=True).returncode == 0
+    landed = subprocess.run(["git", "-C", str(worker.work.parent / "origin.git"), "merge-base", "--is-ancestor", sha, "main"], capture_output=True).returncode == 0
     check("AC-327 the owner's Release lands the very commit", said.get("ok") and status == "DONE" and landed, [said, status, card(), billing.db("SELECT * FROM integration_entries"), billing.db("SELECT * FROM boss_commits")])
 
 
-PARTS = {"rule": lambda b, billing, w, work: rule(b, billing, w), "land": land}
+def real(boss, billing, worker):
+    integrates(billing)
+    real_questions(boss, billing, worker, lambda task: queues(billing, worker, task))
+
+
+PARTS = {"real": real} if REAL else {"rule": rule, "land": land}
 
 
 def part(run, scale):
@@ -143,7 +161,7 @@ def part(run, scale):
         billing = Billing(t, seat, work)
         boss = Boss(billing, seat)
         wait_for(boss.prompts, lambda p: p and p[0]["read"], 30)
-        run(boss, billing, Worker(billing, work), work)
+        run(boss, billing, Worker(billing, work))
     except Exception:
         print(t.log(), file=sys.stderr)
         raise
@@ -153,4 +171,4 @@ def part(run, scale):
 
 
 if __name__ == "__main__":
-    main(__file__, PARTS, 20, run_part=part)
+    main(__file__, PARTS, SCALE, run_part=part)

@@ -75,3 +75,28 @@ fn ac321_an_upgrade_that_loses_or_changes_a_row_fails_whole() {
     upgrade(&mut conn, &path, &after(anew("SELECT * FROM boss_journal"))).unwrap();     // the same rows in a table made anew
     assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was);
 }
+
+/// What the Boss's words set going before the upgrade was not kept, in a run, a wait, a schedule's firing and a queued commit: each
+/// counts as the Boss's work where the project had one, a human's own press aside (AC-327).
+#[test]
+fn ac327_an_upgrade_counts_what_it_does_not_know_as_the_boss_s_work() {
+    let path = crate::testutil::fresh_dir("led-upgrade").join("kanban.sqlite");
+    let mut conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let before = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE boss_told")).expect("its migration");
+    upgrade(&mut conn, &path, &MIGRATIONS[..before]).unwrap();
+    for project in ["had", "none"] {
+        conn.execute_batch(&format!("INSERT INTO projects (id, name, color, dir, place) VALUES ('{project}', '{project}', 1, '/w', 0);
+            INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body)
+                SELECT '{project}-' || value, value + (SELECT count(*) FROM tasks), '{project}', 'TODO', 'P2', value, 'human', 1, 't', '' FROM json_each('[1,2,3]');
+            INSERT INTO run_waits (task, agent_id, project, status, body, at) VALUES ('{project}-1', 'a', '{project}', 'TODO', '{{\"manager\":\"manager:{project}\"}}', 1),
+                ('{project}-2', 'a', '{project}', 'TODO', '{{\"comment\":\"mine\"}}', 1);
+            INSERT INTO events (id, task, author, kind, data, at) VALUES ('{project}-e', '{project}-3', 'dispatcher', 'why', '{{\"run_now_by\":\"manager:{project}\"}}', 1);
+            INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) VALUES ('{project}-3', '{project}', '{project}-sha', '', 'human', 1);")).unwrap();
+    }
+    conn.execute_batch("INSERT INTO boss_seats (project, state) VALUES ('had', 'off'); INSERT INTO boss_chapters (project, session, cause, began_at, ended_at) VALUES ('had', 's', 'turned on', 1, 2);").unwrap();
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    assert_eq!(read(&conn, "SELECT task || ' ' || coalesce(json_extract(body, '$.led'), 'human') FROM run_waits ORDER BY task"), ["had-1 1", "had-2 human", "none-1 human", "none-2 human"]);
+    assert_eq!(read(&conn, "SELECT id || ' ' || coalesce(json_extract(data, '$.led'), 'none') FROM events WHERE kind = 'why' ORDER BY id"), ["had-e 1", "none-e none"]);
+    assert_eq!(read(&conn, "SELECT commit_sha FROM boss_commits"), ["had-sha"]);
+}

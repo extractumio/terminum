@@ -35,7 +35,7 @@ impl Press {
         if !self.led && Voice::of(self.by()) != Voice::Boss {
             return Ok(());
         }
-        let place = Place { conversation: r.agent_session.as_deref(), pane: r.pane_key.as_deref() };
+        let place = place_of(r);
         if place.conversation.is_none() {
             // no conversation to mark: the run itself is the Boss's work from here on
             tx.execute("UPDATE runs SET led = 1 WHERE id = ?1", [&r.id]).map_err(sql)?;
@@ -45,29 +45,37 @@ impl Press {
 
     /// Run `run` begins with its words, or took them: the Boss's answer by a rule is given (AC-326).
     pub(in crate::dispatcher) fn gave(&self, tx: &Transaction, run: &str) -> Result<(), String> {
-        self.by_rule.as_ref().map_or(Ok(()), |answer| answers::given(tx, answer, Some(run), Place::default()))
+        self.by_rule.as_ref().map_or(Ok(()), |answer| answers::given(tx, answer, run))
     }
 
-    /// A human's press on `tasks`, with or without words: an answer of the Boss's it goes against is reversed (AC-326).
-    pub(super) fn overrules(&self, tx: &Transaction, tasks: &[Task], said: Option<&str>) -> Result<(), String> {
-        if !self.a_humans() || self.waited {
-            return Ok(());
-        }
-        for t in tasks {
-            match said {
-                _ if t.status == "DONE" => answers::reopened(tx, &t.key, ops::now())?,
-                Some(words) => answers::commented(tx, &t.key, words, ops::now())?,
-                None => {}
-            }
-        }
-        Ok(())
+    /// Whether it may go against an answer of the Boss's (AC-326): a human's own, new.
+    fn overrules(&self) -> bool {
+        self.a_humans() && !self.waited && !self.reply
     }
 
-    /// Its words went into the conversation of `r`, or `r` goes on by it: a human's are the last word there.
+    /// Its words are kept on `tasks`: an answer of the Boss's to one of them is reversed.
+    pub(super) fn answers(&self, tx: &Transaction, tasks: &[Task], words: &str) -> Result<(), String> {
+        if !self.overrules() { return Ok(()) }
+        tasks.iter().try_for_each(|t| answers::commented(tx, &t.key, words, ops::now()))
+    }
+
+    /// It starts, or waits for its slot: so is the answer one of `tasks` was finished by.
+    pub(in crate::dispatcher) fn reopens(&self, tx: &Transaction, tasks: &[Task]) -> Result<(), String> {
+        if !self.overrules() { return Ok(()) }
+        tasks.iter().filter(|t| t.status == "DONE").try_for_each(|t| answers::reopened(tx, &t.key, ops::now()))
+    }
+
+    /// Its words went into the conversation of `r`: a human's are the last word there.
     pub(in crate::dispatcher) fn went_into(&self, tx: &Transaction, r: &Run) -> Result<(), String> {
-        if !self.a_humans() {
-            return Ok(());
-        }
-        led::prompted(tx, Place { conversation: r.agent_session.as_deref(), pane: r.pane_key.as_deref() }, now_ms())
+        if self.a_humans() { led::prompted(tx, place_of(r), now_ms()) } else { Ok(()) }
     }
+
+    /// The conversation of `r` goes on by it in a new start, which takes its words once it stands.
+    pub(in crate::dispatcher) fn starts_in(&self, tx: &Transaction, r: &Run) -> Result<(), String> {
+        if self.a_humans() { led::lifted(tx, place_of(r), now_ms()) } else { Ok(()) }
+    }
+}
+
+fn place_of(r: &Run) -> Place<'_> {
+    Place { conversation: r.agent_session.as_deref(), pane: r.pane_key.as_deref() }
 }

@@ -32,10 +32,12 @@ pub(crate) const IS_HELD: &str = concat!("(", led::reaches!("e.project"), "
     AND NOT EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha = e.commit_sha AND bc.released_at IS NOT NULL)
     AND EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha IN (e.commit_sha, e.carries) AND bc.released_at IS NULL))");
 
-/// Task `t`'s `commit` is queued from `caller` in the place of `before`, if one: kept as the Boss's work where it is, or
-/// where the commit it replaces was. A commit already kept stays as it is, released or not.
-pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, before: Option<&str>, caller: led::Place) -> Result<(), String> {
-    let was = || tx.query_row("SELECT why FROM boss_commits WHERE project = ?1 AND commit_sha = ?2", (&t.project, before), |r| r.get(0)).optional().map_err(sql);
+/// Task `t`'s `commit` is queued from `caller`, before it takes the place of the one its entry has, if any: kept as the
+/// Boss's work where it is, or where the one it replaces was, or carried it. A commit already kept stays as it is, released
+/// or not.
+pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, caller: led::Place) -> Result<(), String> {
+    let was = || tx.query_row("SELECT c.why FROM integration_entries e JOIN boss_commits c ON c.project = e.project AND c.commit_sha IN (e.commit_sha, e.carries)
+        WHERE e.task = ?1 ORDER BY c.commit_sha = e.commit_sha DESC LIMIT 1", [&t.key], |r| r.get(0)).optional().map_err(sql);
     let why: Option<String> = match led::work(tx, t, caller)? { Some(why) => Some(why), None => was()? };
     let Some(why) = why else { return Ok(()) };
     tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING", (&t.project, commit, &t.key, why)).map(drop).map_err(sql)
@@ -96,7 +98,8 @@ pub(super) struct Parted {
 pub(super) fn part(repo: &Path, target: &str, queue: Vec<Queued>, work: &Work) -> Result<Parted, String> {
     let mut parted = Parted::default();
     for q in queue {
-        let free = work.held.is_empty() || work.released.contains(&q.commit);
+        // one that is not there merges into nothing, and stops no other's landing: whatever is built is judged again
+        let free = work.held.is_empty() || work.released.contains(&q.commit) || !there(repo, &q.commit)?;
         match if free { None } else { brought(repo, target, work, &q.commit)?.into_iter().next() } {
             Some(sha) => parted.held.push((q, sha)),
             None => parted.free.push(q),
@@ -105,16 +108,17 @@ pub(super) fn part(repo: &Path, target: &str, queue: Vec<Queued>, work: &Work) -
     Ok(parted)
 }
 
+fn there(repo: &Path, commit: &str) -> Result<bool, String> {
+    Ok(git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")])?.status.success())
+}
+
 /// Those of `work` that are held and that `commit` would bring onto `target`: what the target has landed, whoever brought
-/// it. What git could not say is an error, never a none: only a commit that is not there brings nothing, as nobody can merge it.
+/// it. What git could not say is an error, never a none.
 fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<String>, String> {
     let said = git(repo, &["rev-list", &format!("{target}..{commit}")])?;
     if said.status.success() {
         let new: HashSet<&str> = std::str::from_utf8(&said.stdout).map_err(|e| e.to_string())?.lines().collect();
         return Ok(work.held.iter().filter(|sha| new.contains(sha.as_str())).cloned().collect());
-    }
-    if !git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")])?.status.success() {
-        return Ok(Vec::new());
     }
     Err(format!("git could not compare {} with {}: {}", short(commit), short(target), String::from_utf8_lossy(&said.stderr).trim()))
 }
@@ -124,7 +128,7 @@ fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<S
 pub(super) enum Stop {
     /// of its tasks some are held now: it is built anew without them
     Tasks,
-    /// it holds a held commit no task of it brought: a fix did
+    /// it holds a held commit no task of it brought: a fix is one, or carries it
     Fix(String),
 }
 
@@ -134,6 +138,10 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
     let (queue, work) = store.snapshot(SCHEMA_VERSION, |tx| Ok((bs::queued_of(tx, b)?, work(tx, &b.project)?)))?;
     if work.held.is_empty() {
         return Ok(None);
+    }
+    // a fix is picked anew onto each target, by another name: what it is stands on the commit its agent gave
+    if let Some(fix) = b.fixes.iter().find(|fix| work.held.contains(fix)) {
+        return Ok(Some(Stop::Fix(fix.clone())));
     }
     // what its tasks bring by commits the owner released as they are
     let mut released = HashSet::new();
@@ -153,13 +161,26 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
 pub(super) fn stopped(store: &Store, p: &Place, b: &bs::Batch, stop: Stop, target: &str, now: i64) -> Result<(), String> {
     match stop {
         Stop::Tasks => again(store, p, b, target, now),
-        Stop::Fix(sha) => not_published(store, b, &format!("a fix of it carries {}. {HELD}", short(&sha)), now),
+        Stop::Fix(sha) => not_published(store, b, &format!("a fix of it is, or carries, {}. {HELD}", short(&sha)), now),
     }
 }
 
 /// The entries of `held` wait, each saying by which commit.
 pub(super) fn wait(tx: &Transaction, held: &[(Queued, String)]) -> Result<(), String> {
     held.iter().try_for_each(|(q, by)| tx.execute("UPDATE integration_entries SET carries = ?3 WHERE task = ?1 AND commit_sha = ?2", (&q.task, &q.commit, by)).map(drop).map_err(sql))
+}
+
+/// One held for the commit it carries is judged anew once the target has that commit, whoever landed it there.
+pub(super) fn carried(store: &Store) -> Result<(), String> {
+    let all = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT e.task, e.carries, p.dir, i.target FROM integration_entries e JOIN project_integration i ON i.project = e.project
+        JOIN projects p ON p.id = e.project WHERE i.is_on = 1 AND p.host IS NULL AND e.batch IS NULL AND e.carries IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))))?;
+    for (task, carries, dir, target) in all {
+        let (remote, branch) = target_of(&target)?;
+        if git(&local_dir(&dir), &["merge-base", "--is-ancestor", &carries, &format!("refs/remotes/{remote}/{branch}")])?.status.success() {
+            store.with(|tx| tx.execute("UPDATE integration_entries SET carries = NULL WHERE task = ?1 AND carries = ?2", (&task, &carries)).map(drop).map_err(sql))?;
+        }
+    }
+    Ok(())
 }
 
 /// Each held entry whose own checks ended, or that has none, is said once a commit: to its agent, and to the Boss, which asks the
@@ -189,11 +210,23 @@ fn said(commit: &str) -> String {
 /// How `commit`'s own Prepare and Verify ended.
 pub(crate) fn checks(tx: &Transaction, project: &str, task: &str, commit: &str) -> Result<String, String> {
     let passed: Option<bool> = tx.query_row("SELECT passed FROM integration_verify_results WHERE project = ?1 AND task = ?2 AND commit_sha = ?3 ORDER BY at DESC, rowid DESC LIMIT 1", (project, task, commit), |r| r.get(0)).optional().map_err(sql)?;
+    // a Prepare with no Verify beside it has no result of its own, but its entry's line
+    let prepared = || tx.query_row("SELECT EXISTS (SELECT 1 FROM integration_entries WHERE task = ?1 AND instr(char(10) || told, char(10) || ?2 || char(10)))", (task, ran(commit)), |r| r.get(0)).map_err(sql);
     Ok(match passed {
         Some(true) => "Its Prepare and Verify passed on it.",
         Some(false) => "Its Verify is red.",
+        None if prepared()? => "Its Prepare passed on it, and no Verify stood beside it.",
         None => "No Prepare or Verify of its own ran on it.",
     }.to_string())
+}
+
+fn ran(commit: &str) -> String {
+    format!("prepared {commit}")
+}
+
+/// Its project's Prepare and Verify ended green on `commit`, task `key`'s in the queue.
+pub(super) fn passed(tx: &Transaction, key: &str, commit: &str) -> Result<(), String> {
+    tx.execute("UPDATE integration_entries SET told = told || ?3 || char(10) WHERE task = ?1 AND commit_sha = ?2", (key, commit, ran(commit))).map(drop).map_err(sql)
 }
 
 /// The owner's Release of `commit`, the one their page showed, on task `id`: it lands as any other, and what it carries

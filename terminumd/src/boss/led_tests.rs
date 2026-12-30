@@ -51,3 +51,23 @@ fn ac327_a_prompt_of_the_boss_s_work_carries_the_second_line_unless_the_owner_sa
         Ok(())
     }).unwrap();
 }
+
+/// A human's start that goes on in a conversation the Boss wrote to is their word there once the agent took it; one that is
+/// missed was never heard.
+#[test]
+fn ac327_a_human_s_start_that_was_missed_leaves_the_boss_s_word_the_last() {
+    store("led-missed").with(|tx| {
+        let there = Place { conversation: Some("c1"), pane: None };
+        let task = ops::create(tx, HUMAN, NewTask { title: "t".into(), project: Some("api".into()), ..Default::default() }, 1)?.key;
+        let run = run_of(tx, HUMAN, false, &[task])?;
+        told(tx, "api", there, None, 5)?;
+        for heard in [false, true] {
+            lifted(tx, there, 6)?;
+            assert!(!took(tx, there)?, "their own start is not the Boss's work");
+            if heard { taken(tx, Some("c1"))?; }
+            missed(tx, &run)?;
+            assert_eq!(took(tx, there)?, !heard, "heard {heard}");
+        }
+        Ok(())
+    }).unwrap();
+}

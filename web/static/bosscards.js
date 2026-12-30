@@ -7,7 +7,8 @@ import { alertLine, button, onSend, showError, stamp } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
 import { $, api } from "./msgpage.js";
 
-/** What is typed on a card and not sent, by its ID; kept while the page is open, over a list read anew. */
+/** What is typed on a card and not sent, by its ID; kept while the page is open, over a list read anew and an answer of
+ *  another browser's. */
 const typed = new Map();
 let drawn = "";
 
@@ -33,7 +34,7 @@ function open(project, card, answered, again) {
     } catch (e) {
       busy(false);
       showError(error, e.message);
-      if (e.message.includes("already")) again();       // another browser's answer: the list shows it, what is typed here stays
+      if (e.message.includes("already")) { typed.set(card.id, answer); again(); }       // another browser's: this one stands beside it
     }
   };
   const key = (cls, words, chosen, name) => {
@@ -57,8 +58,11 @@ function open(project, card, answered, again) {
   return box;
 }
 
+const unsent = (card) => typed.get(card.id)?.trim() ?? "";
+
 const closed = (card) => part("article", "bossrow", part("div", "bossline1", el("strong", null, `Card ${card.id}`), el("span", "bosswhen", `answered ${stamp(card.answered_at)}`)),
-  el("p", "bossabout", card.about), part("div", "bossremark", el("p", "msay", "You"), el("p", "bosstext", card.answer)));
+  el("p", "bossabout", card.about), part("div", "bossremark", el("p", "msay", "You"), el("p", "bosstext", card.answer)),
+  ...(unsent(card) ? [labelled("Not sent: it was answered before, from another page", unsent(card))] : []));
 
 /** The part of `project`'s panel; `load()` reads it anew. A list that says what is shown already is not drawn again. */
 export function forYou(project) {
@@ -69,6 +73,7 @@ export function forYou(project) {
     const [asked, over] = [cards.filter((c) => c.answer === null), cards.filter((c) => c.answer !== null)];
     $("bosscards").replaceChildren(...(asked.length ? asked.map((c) => open(project(), c, draw, load)) : [el("p", "msay", "Nothing waits for you.")]));
     $("bossanswered").hidden = !over.length;
+    if (over.some(unsent)) $("bossanswered").open = true;
     $("bosspast").replaceChildren(...over.map(closed));
   }
   async function load() {

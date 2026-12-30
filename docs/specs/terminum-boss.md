@@ -735,6 +735,7 @@ sequenceDiagram
 | AC-326 | Server | A new card is told by the banner and its count alone: the seat's row has no status line until AC-328 is built. | `terminumd/src/tasks/marks.rs` |
 | AC-326 | Server | The owner's words typed in the session's own terminal after the Boss's answer do not count as a reversal: terminumd does not judge what they are about. A comment on the task, its reopening and Wrong do. | `commented` in `terminumd/src/boss/answers.rs` |
 | AC-327 | Server | A schedule that a session the Boss wrote to made or changed, without running it, holds nothing at its later firings. | `terminumd/src/boss/led.rs` |
+| AC-327 | Server | A human's prompt in the first minute after terminumd's start, or one that begins with the Boss's own first line, does not end the mark: the commit is held though a human spoke last, and their next prompt ends it. | `told` in `terminumd/src/boss/led.rs` |
 | AC-327 | Server | A Boss's run_task whose prompt terminumd could not type, the box not empty, leaves the session marked as one that took the Boss's words until a human prompts there: its commits are held though it read none. | `told` in `terminumd/src/boss/led.rs` |
 | AC-332 | Server | No mark of an expected process; the processes read under a pane carry no command name and no helper is told apart. | `terminumd/src/dispatcher/procs.rs` |
 
@@ -876,36 +877,39 @@ Store: table `boss_texts` (`tasks/schema86.sql`), one row a pane. Routes: the jo
 **Cards (AC-326).** A card is one row, written with the end of its call's row of the journal; its fields are the owner's to read, a secret in
 them left out by its shape. It is a line of the banner until it is closed there and counts among what waits until it is answered. The
 owner's answer is taken once, and a second browser's is refused with a word to look again. It is the owner's own words, which wake the Boss as a remark does, are kept
-behind the owner's draft, and stand in the next brief when the Boss was off. `default_at` changes nothing by itself: from then on the card is a line of the
-digest, and the Boss goes on with what it recommended. An open card stands in the brief.
+behind the owner's draft, and stand in the next brief when the Boss was off. Another browser that wrote an answer meanwhile keeps its words beside the one taken. `default_at` changes nothing by itself: from then on the card is a line of the
+digest, and the Boss goes on with what it recommended. An open card stands in the brief, and one answered in the last day with its answer, so a wake lost with a
+restart loses no answer. An answer is at most 4,000 characters, counted as a prompt's.
 Store: `boss_cards` (`tasks/schema89.sql`). Routes: `GET …/boss/cards`, `POST …/boss/cards/{card}` {answer}, `POST …/boss/cards/{card}/seen`, a signed-in
 page's alone. Code: `terminumd/src/boss/cards.rs`, `web/static/bosscards.js`.
 
 **An answer by a rule (AC-326).** The question is the last one of each task the call would go on with, or the one its session asked in the
 conversation, a task FAILED unanswered included; answered means that a human commented after it, that a human's answer is kept for it, or
 that the Boss's own answer reached the agent and stands. A kept human's answer refuses with a sentence of its own: their answer goes in as soon
-as its session can take it. The rule is compared as one line, without its number or bullet; a heading is none. A question whose asker offered to
+as its session can take it. The question must be of the Boss's project, and a text answers it only in the session that asked it. The rule is compared as one line, with its number or bullet or without; a heading is none. A question whose asker offered to
 close the task by the answer is the owner's, and so is one the owner decided before, by reversing an answer or by sending the task back to WAIT FOR HUMAN.
-The same judgment is made at the call, for a run that waited for a slot, and before a kept text is typed. An answer counts once it reached the agent: while a run it started is being watched
+The same judgment is made at the call, again where its tool writes, for a run that waited for a slot, on every task the run takes, and before a kept text is typed. An answer counts once it reached the agent: while a run it started is being watched
 it counts, and one that failed to start answered nothing, so the question waits for the owner again. A human's press for a run, or a kept human's
-answer, goes before the Boss's waiting one. Reversed: a human's comment while that question is the task's last and the task is not DONE,
-their taking it out of DONE, or Wrong. Their words are the remark, cut at a remark's length. For 24 hours the Boss's calls on that task, on those its
-run goes on with and into that session are refused; its kept texts and its waiting runs there end at once, a human's own waits stay.
+answer, goes before the Boss's waiting one. Reversed: a human's comment while that question is the task's last and the task is not DONE, one that came as the answer was
+on its way among them, their taking it out of DONE, or Wrong; a RUN they were only offered a place in the queue for reverses nothing. Their words are the remark, cut at a remark's length. For 24 hours the Boss's calls on that task, on those its
+run goes on with and into that session are refused; its kept texts and its waiting runs there end at once, and a run whose first prompt is not typed yet ends with a word of why; a human's own waits stay.
 Store: `boss_answers`, `boss_texts.answer`. Route: `POST …/boss/journal/{row}/wrong`, a signed-in page's alone. Code: `terminumd/src/boss/answers.rs`.
 
 **Whose work it is (AC-327).** Kept as it happens, by the agent's conversation: a mark from the Boss's text or its run's prompt until a human's next prompt
-there, however it was typed there, a human's typed answer to its question among them. A run is the Boss's work when the Boss started it, when such a session did, by run_task,
+there, however it was typed there, a human's typed answer to its question among them. A human's run that goes on in that conversation lifts the mark while it starts, and ends it once
+its agent took the prompt: one that did not start changes nothing. A run is the Boss's work when the Boss started it, when such a session did, by run_task,
 a schedule's run or Auto-Dispatcher's round, or when it goes on from one that was; a task is when the Boss created it. The mark goes
-through a wait for a slot and a restart of terminumd. What the store does not know, a run or a commit of before the upgrade in a project that ever had a Boss among
+through a wait for a slot and a restart of terminumd. What the store does not know, a run, a manager's wait or run_now, or a commit of before the upgrade in a project that ever had a Boss among
 it, counts as the Boss's work; an unanswered or unread question about production counts as Yes.
 
 **The hold (AC-327).** It stands on the commit, not on its place in the queue: queued by whomever, taken out, put back or queued again, the same commit is held until it is
-released, and one that replaces it is held for the same reason. A queued commit whose history carries a held one, not yet in the target, is held with it and says so. Prepare and Verify
+released, and one that replaces it, or one that carried it, is held for the same reason, for the same changes may stand in it under another name. Held work copied into a commit of its own before
+anything replaced it is not seen. A queued commit whose history carries a held one, not yet in the target, is held with it and says so; it is free once the target has that one. Prepare and Verify
 run on a held commit, so its card, the Boss and the owner have its checks' result; no batch takes it, and it holds none behind it back.
 A batch is parted by the hold as it is chosen, again just before each publish, and after a publish's target moved: a green candidate with a commit held since is built anew
-without it, and one whose fix carries a held commit is not published. What git cannot say is an error the column's head shows, and nothing is published. The hold's
-wake goes once a commit, when its checks have ended. Release and Take out are a signed-in page's; an agent's withdraw, move and integrate, the
-Supervisor's take-out alone excepted, are refused on a held entry. Release names the commit the page showed and is refused when another is in the queue; it releases
+without it, and one whose fix is, or carries, a held commit is not published. Whether a landing reaches production is read last, after every other look; a push begun by then goes. What git cannot say is an error the column's head shows, and nothing is published. The hold's
+wake goes once a commit, when its checks have ended. Release and Take out are a signed-in page's; an agent's withdraw and move, the
+Supervisor's take-out alone excepted, are refused on a held entry, its integrate only puts another commit in the place, and a manager's message in its session does not take it out. Release names the commit the page showed and is refused when another is in the queue; it releases
 with it the held commits its history carries. Answering that a landing does not reach production frees what is held; answering Yes holds again what was not released.
 Store: `boss_told`, `runs.led`, `boss_commits`, `integration_entries.carries` (`tasks/schema89.sql`). Route: `POST /api/integration/task/{id}/release` {commit}. Code:
 `terminumd/src/boss/led.rs`, `terminumd/src/integrate/held.rs`.

@@ -14,9 +14,16 @@ use crate::tasks::voice::Voice;
 use crate::tasks::{closeout, ops, ops::Task};
 
 impl Press {
+    /// The same in the transaction that admits the press, of each of `tasks` as they were read before: what goes with the
+    /// first may have changed since, and a Boss's press takes none of the others unjudged.
+    pub(in crate::dispatcher) fn allows(&self, tx: &Transaction, tasks: &[Task]) -> Result<(), String> {
+        if Voice::of(self.by()) == Voice::Boss { self.boss_allows(tx, &tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?; }
+        self.manager_allows(tx, &tasks[0].id)
+    }
+
     /// Read the current status in the transaction preparing or admitting the press, before any change.
     pub(in crate::dispatcher) fn manager_allows(&self, tx: &Transaction, id: &str) -> Result<(), String> {
-        if Voice::of(self.by()) == Voice::Boss { self.boss_allows(tx, id)?; }
+        if Voice::of(self.by()) == Voice::Boss { self.boss_allows(tx, &[id.to_string()])?; }
         if self.manager.is_none() { return Ok(()) }
         // going on would take a held one out of the queue, which is the owner's to do (terminum-boss.md AC-327)
         goes_with(tx, id)?.iter().try_for_each(|t| crate::integrate::held::keeps(tx, t))?;
@@ -27,15 +34,15 @@ impl Press {
         Err(format!("{} is DONE{evidence}. To run it again on purpose, call run_task with reopen \"yes\".", task.id))
     }
 
-    /// Of task `id` and those its run would bring, and in the conversation it would go on in, no question waits for its owner
+    /// Of the tasks `ids` and those their run would bring, and in the conversation the first would go on in, no question waits for its owner
     /// but the one this press answers by a rule, and none was decided by them (AC-326); no human's own RUN waits for a slot;
     /// and none is the Supervisor's to have started by a human or the project's manager.
-    fn boss_allows(&self, tx: &Transaction, id: &str) -> Result<(), String> {
-        let task = ops::get(tx, id)?;
+    fn boss_allows(&self, tx: &Transaction, ids: &[String]) -> Result<(), String> {
+        let task = ops::get(tx, &ids[0])?;
         let last = runs::last_of(tx, &task.key)?;
         let place = match &last { Some(run) if !self.fresh => Place { conversation: run.agent_session.as_deref(), pane: run.pane_key.as_deref() }, _ => Place::default() };
-        answers::may(tx, &task.project, std::slice::from_ref(&task.id), place, self.by_rule.as_ref())?;
-        for t in goes_with(tx, id)? {
+        answers::may(tx, &task.project, ids, place, self.by_rule.as_ref())?;
+        for t in ids.iter().map(|id| goes_with(tx, id)).collect::<Result<Vec<_>, _>>()?.concat() {
             if waits::protecting(tx, &t.key)?.is_some_and(|w| w.by_human() && !w.for_tasks()) {
                 return Err(format!("The owner's own RUN of {} waits for a slot: it goes first.", t.id));
             }

@@ -202,3 +202,22 @@ async fn ac318_one_failed_start_counts_once() {
     }
     assert_eq!(failed(), ["Start failed: its agent ended with exit 1".to_string(), format!("Start failed: {NO_AGENT}"), format!("Third start failed, no other follows: {NO_AGENT}")]);
 }
+
+/// The owner's own answer came between a text's Enter and its record: theirs stands (AC-326).
+#[test]
+fn ac326_a_text_that_answered_as_the_owner_did_is_reversed_as_it_is_kept() {
+    use super::answers::{self, Answer};
+    use crate::tasks::store::{DISPATCHER, HUMAN};
+    let s = billing("met");
+    let how = s.with(|tx| {
+        let task = ops::create(tx, HUMAN, ops::NewTask { title: "Old routes".into(), project: Some("b".into()), ..Default::default() }, 1)?;
+        let question = ops::log(tx, &task.key, DISPATCHER, "comment", "Which one?", Some(&serde_json::json!({"questions": true, "asked_in": "c1"})), 2)?;
+        tx.execute("INSERT INTO boss_journal (id, project, at, kind, what) VALUES (1, 'b', 3, 'act', 'send_to_session')", []).map_err(sql)?;
+        ops::comment(tx, HUMAN, &task.id, "Keep v1.", 4)?;
+        let facts = kept::Facts { conversation: "c1".into(), tasks: vec![task.id], ..Default::default() };
+        let text = kept::Kept { project: "b".into(), key: PANE.into(), text: "Take v2.".into(), facts, ..Default::default() };
+        answers::typed(tx, &text, &Answer::of(&serde_json::json!({"question": question, "rule": "Take the newer."}), 1).unwrap())?;
+        tx.query_row("SELECT how FROM boss_answers", [], |r| r.get::<_, Option<String>>(0)).map_err(sql)
+    }).unwrap();
+    assert_eq!(how.as_deref(), Some("answered by the owner"));
+}

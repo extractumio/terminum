@@ -402,7 +402,6 @@ fn fail(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) 
 /// ones are FAILED, one FAILED before fails anew, by this cause (terminum-kanban.md AC-296); none: `words` only said.
 fn fail_start(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) -> Result<(), String> {
     let (at, mut failed) = (ops::now(), !run.open.is_empty());
-    crate::boss::answers::missed(tx, &run.id)?;
     fail_task(tx, run, cause, words)?;
     for id in run.ids.iter().filter(|id| !run.open.contains(id)) {
         failed |= crate::tasks::failure::again(tx, DISPATCHER, id, cause, words, at)?;

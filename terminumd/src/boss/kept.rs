@@ -162,7 +162,8 @@ pub(crate) fn work(tx: &Transaction, key: &str) -> Result<(Vec<String>, Option<r
 /// Whether `text` may go to its session and to the open tasks it had: no question of the owner's stands there but the one it
 /// answers by a rule (AC-326).
 pub(crate) fn may(tx: &Transaction, text: &Kept) -> Result<(), String> {
-    answers::may(tx, &text.project, &text.facts.tasks, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, text.answer.as_ref())
+    answers::may(tx, &text.project, &text.facts.tasks, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, text.answer.as_ref())?;
+    text.answer.as_ref().map_or(Ok(()), |answer| answers::asked_there(tx, answer, &text.facts.conversation))
 }
 
 /// The owner decided otherwise on the tasks `keys` or in the session at `place`: `project`'s texts for them are dropped.

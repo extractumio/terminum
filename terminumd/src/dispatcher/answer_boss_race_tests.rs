@@ -159,3 +159,16 @@ async fn ac322_a_text_cut_off_and_replaced_keeps_its_row() {
     assert_eq!(ended, ("partly".into(), "Not known to be sent: terminumd stopped while typing it; its words may be in the session already.".into()));
     assert!(b.stage.typed_nothing());
 }
+
+/// The owner says that a landing there reaches production while the text waits for the pane: it goes with terminumd's second line,
+/// or not at all (AC-327).
+#[tokio::test]
+async fn ac327_a_text_worded_before_the_owner_said_production_is_worded_anew() {
+    let b = Billing::new("boss-production", "claude", "").await;
+    let said = b.meanwhile(async { b.stage.app.tasks.with(|tx| seat::change(tx, "billing", &Change { production: Some(true), ..Change::default() })).unwrap() }).await;
+    kept_for(&said, "what a landing there reaches changed as it was typed");
+    assert!(b.stage.typed_nothing());
+    b.later();
+    b.beat().await;
+    assert_eq!(b.prompts(1).await, format!("PROMPT:From the project's Boss, not the human.|{}|{TEXT}", crate::boss::led::SECOND_LINE));
+}

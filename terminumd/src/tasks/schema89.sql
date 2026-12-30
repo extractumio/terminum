@@ -4,13 +4,15 @@
 
 -- A session that took words of the Boss's, or a run of its going on, since its last human's prompt, by its
 -- conversation. `pane_key`: where, NULL once a human prompted another conversation there; `row`: the journal's row of
--- a text, by which the mark goes when nothing was typed. `at`: unix ms.
+-- a text, by which the mark goes when nothing was typed. `lifted`: a human's start goes on there and its agent did not
+-- take the prompt yet; it counts again where that start is missed. `at`: unix ms.
 CREATE TABLE boss_told (
   id INTEGER PRIMARY KEY,
   conversation TEXT NOT NULL,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
   pane_key TEXT,
   row INTEGER,
+  lifted INTEGER NOT NULL DEFAULT 0 CHECK (lifted IN (0, 1)),
   at INTEGER NOT NULL
 );
 CREATE INDEX boss_told_conversation ON boss_told (conversation);
@@ -25,6 +27,11 @@ INSERT INTO boss_told (conversation, project, pane_key, at)
 -- Whether a run was started by such a session, or goes on from one of the Boss's work; NULL: not known.
 ALTER TABLE runs ADD COLUMN led INTEGER CHECK (led IN (0, 1));
 UPDATE runs SET led = 0 WHERE NOT EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = runs.project AND c.began_at <= runs.last_walk);
+-- A manager's press that waits for a slot, and its schedule's run about to start: whether a Boss's words set it going was not kept.
+UPDATE run_waits SET body = json_set(body, '$.led', json('true')) WHERE json_extract(body, '$.manager') IS NOT NULL
+  AND EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = run_waits.project);
+UPDATE events SET data = json_set(data, '$.led', json('true')) WHERE kind = 'why' AND json_extract(data, '$.run_now_by') GLOB 'manager:*'
+  AND EXISTS (SELECT 1 FROM tasks t JOIN boss_chapters c ON c.project = t.project WHERE t.id = events.task);
 
 -- A commit queued for integration as the Boss's work, and why it is; `released_at`: the owner released that very commit.
 CREATE TABLE boss_commits (
