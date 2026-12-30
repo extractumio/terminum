@@ -125,10 +125,10 @@ fn in_batch(id: &str, batch: i64) -> String {
     format!("{id} is in batch {batch}, under check: take it out first (withdraw_integration), which checks the batch again without it.")
 }
 
-/// Task `t`'s `commit` in its project's queue with `result`, by `me`: its entry kept or replaced in its place, the task
-/// in INTEGRATION, its history saying so. `caller`: the session it is queued from, by which the Boss's work is told and
-/// held (terminum-boss.md AC-327).
-fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, me: &str, caller: Place, at: i64) -> Result<(), String> {
+/// Task `t`'s `commit` in its project's queue with `result`, `by` whom and from which session, by which the Boss's work is
+/// told and held (terminum-boss.md AC-327): its entry kept or replaced in its place, the task in INTEGRATION, its history
+/// saying so.
+fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, (me, caller): (&str, Place), at: i64) -> Result<(), String> {
     let before = entry_of(tx, &t.key)?;
     if let Some(batch) = before.as_ref().and_then(|e| e.batch) {
         return Err(in_batch(&t.id, batch));
@@ -176,7 +176,7 @@ pub(crate) fn restore_entry(tx: &Transaction, t: &Task, event: String, entry: He
     if !s.on || s.target != entry.target || t.status != "IN PROGRESS" || latest.as_deref() != Some(&event) {
         return Err("The task or integration target changed. Use the board to queue its current commit.".into());
     }
-    enter(tx, t, &s, &entry.commit, &entry.result, &entry.author, Place { conversation: None, pane: t.session.as_deref() }, at)
+    enter(tx, t, &s, &entry.commit, &entry.result, (&entry.author, Place { conversation: None, pane: t.session.as_deref() }), at)
 }
 
 /// A human's Integrate on a card (AC-193): its session's folder's HEAD queued as integrate would, with no result
@@ -208,7 +208,7 @@ pub fn integrate_by_human(store: &Store, id: &str, folder: Option<&str>) -> Resu
         }
         let human = ops::user_name(tx, super::store::HUMAN)?;
         let result = format!("Queued by {human}: no result from its agent.");
-        enter(tx, &current, &settings, &commit, &result, super::store::HUMAN, Place { conversation: None, pane: current.session.as_deref() }, at)?;
+        enter(tx, &current, &settings, &commit, &result, (super::store::HUMAN, Place { conversation: None, pane: current.session.as_deref() }), at)?;
         use crate::supervisor::holds::{Kind, board_release};
         board_release(tx, &t.project, Kind::TakeOut, &t.key, super::store::HUMAN, at)?;
         queued_words(tx, &ops::get(tx, id)?, &s)
@@ -232,7 +232,7 @@ pub fn integrate(store: &Store, who: &Who, args: &Value) -> Result<(String, Vec<
             return Err(format!("{} was returned for a red check: commit a fix first, or ask a human to queue it.", short(&commit)));
         }
         let me = author(tx, who)?;
-        enter(tx, &t, &s, &commit, &result, &me, Place { conversation: who.conversation.as_deref(), pane: Some(&who.key) }, at)?;
+        enter(tx, &t, &s, &commit, &result, (&me, Place { conversation: who.conversation.as_deref(), pane: Some(&who.key) }), at)?;
         if !changed.iter().any(|moved| moved == id) {
             changed.push(id.to_string());
         }

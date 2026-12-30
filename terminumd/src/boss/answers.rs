@@ -32,7 +32,7 @@ pub(crate) struct Answer {
 impl Answer {
     /// The answer `args` give, none where they name neither a question nor a rule.
     pub fn of(args: &Value, row: i64) -> Option<Answer> {
-        let given = |name: &str| args[name].as_str().map(|s| one_line(s)).unwrap_or_default();
+        let given = |name: &str| args[name].as_str().map(one_line).unwrap_or_default();
         let (question, rule) = (given("question"), given("rule"));
         (!question.is_empty() || !rule.is_empty()).then_some(Answer { question, rule, row })
     }

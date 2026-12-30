@@ -170,7 +170,7 @@ fn ac327_a_commit_that_carries_the_boss_s_waits_too() {
     go(&w, &r, 4);
     assert_eq!(status(&w, &on_it), "INTEGRATION");
     assert_eq!(hold(&w, &on_it), Some(format!("it carries {ours}'s commit, and the Boss started its run")));
-    assert_eq!(w.s.with(|tx| bs::next_project(tx)).unwrap(), None, "a queue of held commits takes no turn from another project's");
+    assert_eq!(w.s.with(bs::next_project).unwrap(), None, "a queue of held commits takes no turn from another project's");
     release(&w.s, &on_it, &carrying, 9).unwrap();
     go(&w, &r, 6);
     assert_eq!(status(&w, &on_it), "DONE");

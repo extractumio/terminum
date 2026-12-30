@@ -67,7 +67,9 @@ fn made(tx: &Transaction, key: &str) -> Result<bool, String> {
 /// Why run `id` is the Boss's work, none where it is not. What is not known of a run is held against it where its project
 /// ever had a Boss.
 fn run(tx: &Transaction, id: &str) -> Result<Option<String>, String> {
-    let known: Option<(Option<String>, Option<bool>, Option<String>, bool)> = tx.query_row("SELECT r.started_by, r.led, r.agent_session,
+    // who started it, whether such a session did, its conversation, whether its project ever had a Boss
+    type Known = (Option<String>, Option<bool>, Option<String>, bool);
+    let known: Option<Known> = tx.query_row("SELECT r.started_by, r.led, r.agent_session,
         EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = r.project) FROM runs r WHERE r.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(sql)?;
     let Some((by, led, conversation, had)) = known else { return Ok(None) };
     if by.is_some_and(|by| by.starts_with("boss:")) {
