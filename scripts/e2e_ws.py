@@ -219,6 +219,16 @@ class WS:
     def close(self):
         self.s.close()
 
+    def leave(self):
+        """Closed as a browser closes it: what it sent before is read. A bare close() while terminumd still writes to the
+        page ends the connection there and then, with what it had not read yet."""
+        try:
+            self.s.sendall(bytes([0x88, 0x80]) + bytes(4))
+            self.until(lambda m: False, 5)
+        except (EOFError, OSError):
+            pass                                # terminumd closed it, as it should
+        self.close()
+
 
 def unix_request(path, method, url, body=None):
     """(status, decoded JSON or text) of a request on a Unix socket."""
