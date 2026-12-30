@@ -138,5 +138,5 @@ fn ac329_an_upgrade_finds_a_boss_s_first_day() {
         INSERT INTO boss_answers (row, project, task, question, rule) SELECT id, project, 't', 'q', 'r' FROM boss_journal WHERE project = 'old'").unwrap();
     upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
     assert_eq!(read(&conn, "SELECT project || ' ' || coalesce(first_on, 'none') || ' ' || (coalesce(counted_from, 0) > 900) FROM boss_seats ORDER BY project"), ["never none 0", "old 100 1", "press 70 1"]);
-    assert_eq!(read(&conn, "SELECT given_at || '' FROM boss_answers"), ["800"]);
+    assert_eq!(read(&conn, "SELECT coalesce(given_at, 'unknown') FROM boss_answers"), ["unknown"], "its call is not the time it was given");
 }

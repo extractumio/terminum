@@ -200,7 +200,7 @@ def claude_itself(t, boss, billing, work):
         # what it is judged by: a turn's end reports the conversation's total, whatever turns came meanwhile
         week = wait_for(lambda: boss.call("/measure")["periods"][0], lambda p: p["spent"] and p["spent"]["count"] == len(Looking.served) * CALL, 40)
         check("AC-329 the panel's Measure counts each model call of its own once, and its looks", len(Looking.served) >= 5 and week["spent"]["count"] == len(Looking.served) * CALL and week["spent"]["share"] == 1
-              and week["looks"]["count"] == billing.db("SELECT count(*) FROM boss_looks")[0][0] >= 2 and week["looks"]["a_day"] is None and week["answers"] == {"count": 0, "reversed": 0, "few": True}, [len(Looking.served), week])
+              and week["looks"]["count"] == billing.db("SELECT count(*) FROM boss_looks")[0][0] >= 2 and week["looks"]["a_day"] is None and week["answers"] == {"count": 0, "reversed": 0, "few": True, "since": None}, [len(Looking.served), week])
     check("AC-328 the seat's row counts the project's work where it has nothing else to say", wait_for(boss.row, lambda r: r.get("counts"), 30)["counts"] == {"run": 0, "landed": None, "waits": 0}, boss.row())
 
 

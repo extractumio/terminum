@@ -420,7 +420,8 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         }
         Err(miss) => Err(miss),
     };
-    let took = pasted.is_ok() || unknown;
+    let confirmed = pasted.is_ok();
+    let took = confirmed || unknown;
     let shown = match pasted {
         Ok(()) => shown(server, pane, to.kind, text, to.first).await,
         Err(miss) => Err(miss),
@@ -440,7 +441,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     };
     if let Some((server, _)) = app.tmux.resolve(&key) {
         let words = if entered.is_ok() { format!("{text}<Enter>") } else { text.to_string() };
-        crate::inputs::prompted(app, who, &server, pane, &words, entered.as_ref().err().map(Miss::to_string), took.then_some(at));
+        crate::inputs::prompted(app, who, &server, pane, &words, entered.as_ref().err().map(Miss::to_string), confirmed.then_some(at));
     }
     (entered, took)
 }

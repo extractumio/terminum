@@ -27,6 +27,7 @@ pub(super) fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, St
     r.new_work();
     r.turn_starts();
     crate::boss::led::taken(tx, r.agent_session.as_deref())?;
+    crate::boss::answers::took(tx, &r.id)?;
     let agent = ops::pool_user(tx, &r.agent_id, &r.agent_name)?;
     for id in &r.ids {
         let task = ops::key_of(tx, id)?;

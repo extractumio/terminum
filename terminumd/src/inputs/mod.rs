@@ -277,8 +277,8 @@ pub fn wrote(app: &crate::app::Shared, who: Who, kind: &'static str, server: &Ar
     later(app, server, pane, row, project.map(|(i, n)| (i.to_string(), n.to_string())));
 }
 
-/// A prompt terminumd pasted `at` (unix ms), its Enter sent or not (`error`). None: tmux took none of it, so its row says
-/// that nothing was sent.
+/// A prompt terminumd pasted `at` (unix ms), its Enter sent or not (`error`). None: tmux did not say that it took the paste,
+/// so its row says that nothing was sent.
 pub fn prompted(app: &crate::app::Shared, who: Who, server: &Arc<Server>, pane: &str, text: &str, error: Option<String>, at: Option<i64>) {
     let mut row = Row::once(who, "prompt", server.key(pane), text, error);
     match at { Some(at) => row.at = at, None => row.bytes = 0 }

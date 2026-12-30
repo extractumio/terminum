@@ -152,11 +152,18 @@ pub(crate) fn acts(tx: &Transaction, keys: &[String], place: Place) -> Result<()
     if decided { Err(DECIDED.into()) } else { Ok(()) }
 }
 
-/// `answer` goes to its agent with run `run`: from here on it counts.
+/// `answer` goes to its agent with run `run`: from here on it counts. It is given with it where the run is at work, else
+/// once its agent takes its words (`took`).
 pub(crate) fn given(tx: &Transaction, answer: &Answer, run: &str) -> Result<(), String> {
     if answer.his { return Ok(()) }
-    record(tx, answer, Some(run), Place::default())?;
+    let at_work = !runs::by_id(tx, run)?.is_starting();
+    record(tx, answer, Some(run), Place::default(), at_work)?;
     met(tx, answer)
+}
+
+/// The agent of run `run` took its first words: what they answer is given.
+pub(crate) fn took(tx: &Transaction, run: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_answers SET given_at = ?2 WHERE run = ?1 AND given_at IS NULL", (run, ops::now())).map(drop).map_err(sql)
 }
 
 /// A human answered the question while the words of `answer` were on their way: theirs stands, as over any answer of the Boss's.
@@ -173,10 +180,10 @@ pub(crate) fn called_off(tx: &Transaction, run: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers a JOIN runs r ON r.id = a.run WHERE a.run = ?1 AND a.reversed_at IS NOT NULL AND r.prompt IS NOT NULL)", [run], |r| r.get(0)).map_err(sql)
 }
 
-fn record(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place) -> Result<(), String> {
+fn record(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place, given: bool) -> Result<(), String> {
     tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, session, conversation, given_at)
         SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6, ?7 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
-        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation, ops::now())).map(drop).map_err(sql)
+        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation, given.then(ops::now))).map(drop).map_err(sql)
 }
 
 /// Run `run`, still starting, ends there: what it was to answer is not answered.
@@ -188,7 +195,7 @@ pub(crate) fn missed(tx: &Transaction, run: &str) -> Result<(), String> {
 pub(super) fn typed(tx: &Transaction, text: &kept::Kept, answer: &Answer) -> Result<(), String> {
     if answer.his { return Ok(()) }
     let (user, at) = (seat::user(tx, &text.project)?.0, ops::now());
-    record(tx, answer, None, Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) })?;
+    record(tx, answer, None, Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, true)?;
     let task: String = tx.query_row("SELECT t.slug FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?1", [&answer.question], |r| r.get(0)).map_err(sql)?;
     ops::comment_as(tx, &user, Some(Voice::Boss), &task, &answer.said(&text.text), at)?;
     // another task of the session may be the one in work: the words are there all the same
@@ -241,11 +248,10 @@ fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 
-/// How many answers `project`'s Boss gave from `from` up to `to`, a kept one as it was typed, and how many of them its owner
-/// reversed; none whose run did not take its words, or not yet.
+/// How many answers `project`'s Boss gave from `from` up to `to`, each as its agent took it, and how many of them its owner
+/// reversed.
 pub(super) fn counted(tx: &Transaction, project: &str, from: i64, to: i64) -> Result<(i64, i64), String> {
-    tx.query_row("SELECT count(*), count(a.reversed_at) FROM boss_answers a WHERE a.project = ?1 AND a.given_at >= ?2 AND a.given_at < ?3
-        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.run AND r.prompt IS NOT NULL)", (project, from, to), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
+    tx.query_row("SELECT count(*), count(a.reversed_at) FROM boss_answers a WHERE a.project = ?1 AND a.given_at >= ?2 AND a.given_at < ?3", (project, from, to), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
 /// What the journal's rows of answers that reached their agent say beside their act, as SQL on `boss_journal`: the question,

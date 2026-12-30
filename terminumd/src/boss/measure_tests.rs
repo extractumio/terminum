@@ -99,6 +99,24 @@ fn ac329_a_task_brought_back_or_moved_here_as_it_waits_waits_anew() {
     assert_eq!(told["before"]["waits"], Value::Null, "and says nothing of the time before");
 }
 
+/// As the board has it (terminum-kanban.md AC-112): a main task with a subtask open stands in TODO.
+#[test]
+fn ac329_a_main_task_waits_once_no_subtask_of_its_is_open() {
+    let s = judged("family");
+    s.with(|tx| {
+        let up = task(tx, "main", NOW - 6 * DAY)?;
+        let kid = |title: &str, at: i64| ops::create(tx, HUMAN, NewTask { title: title.into(), parent: Some(up.id.clone()), project: Some("b".into()), ..Default::default() }, at);
+        let (first, second) = (kid("first", NOW - 6 * DAY)?, kid("second", NOW - 6 * DAY)?);
+        ops::move_to(tx, DISPATCHER, &up.id, "WAIT FOR HUMAN", NOW - 5 * DAY)?;
+        ops::move_to(tx, DISPATCHER, &first.id, "DONE", NOW - 4 * DAY)?;
+        ops::archive(tx, HUMAN, &second.id, true, NOW - 3 * DAY)?;
+        kid("third", NOW - 3 * DAY + HOUR)?;
+        assert_eq!(waits::waits(tx, "b")?, [(NOW - 3 * DAY, Some(NOW - 3 * DAY + HOUR))]);
+        ops::move_to(tx, HUMAN, &up.id, "DONE", NOW - DAY).map(drop)
+    }).unwrap();
+    assert_eq!(both(&told(&s), "waits")[0], json!({"count": 1, "median": HOUR, "longest": HOUR, "over_day": 0, "since": NOW - 6 * DAY}));
+}
+
 #[test]
 fn ac329_a_number_with_no_source_is_none_and_never_a_zero() {
     let s = judged("sources");
@@ -130,22 +148,24 @@ fn ac329_a_number_with_no_source_is_none_and_never_a_zero() {
 #[test]
 fn ac329_the_answers_and_those_the_owner_reversed() {
     let s = judged("answers");
-    // called at `called`, given at `given`, by run `by`
-    let answer = |called: i64, given: i64, by: Option<&'static str>, how: Option<&'static str>| s.with(move |tx| {
+    // called at `called`, taken by its agent at `given`; none: not yet, or never
+    let answer = |called: i64, given: Option<i64>, how: Option<&'static str>| s.with(move |tx| {
         let t = task(tx, "asked", ON)?;
         let row = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "run_task", ..Default::default() }, called)?;
-        tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, given_at, reversed_at, how) VALUES (?1, 'b', ?2, 'q', 'r', ?3, ?4, ?5, ?6)", (row, t.key, by, given, how.map(|_| NOW), how)).map(drop).map_err(sql)
+        tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, given_at, reversed_at, how) VALUES (?1, 'b', ?2, 'q', 'r', ?3, ?4, ?5)", (row, t.key, given, how.map(|_| NOW), how)).map(drop).map_err(sql)
     }).unwrap();
-    s.with(|tx| run(tx, "INSERT INTO runs (id, project, agent_id, kind, command, folder, state, prompt) VALUES ('took', 'b', 'a', 'claude', 'claude', '/w', 'closed', NULL), ('starts', 'b', 'a', 'claude', 'claude', '/w', 'starting', 'Go on'), ('gone', 'b', 'a', 'claude', 'claude', '/w', 'gone', 'Go on')")).unwrap();
     for (at, how) in [(NOW - 8 * DAY, None), (NOW - DAY, None), (NOW - DAY, Some("marked wrong")), (NOW - HOUR, None)] {
-        answer(at, at, None, how);
+        answer(at, Some(at), how);
     }
-    answer(NOW - 7 * DAY - HOUR, NOW - 7 * DAY + HOUR, Some("took"), None);          // kept, and typed two hours later
-    answer(NOW - HOUR, NOW - HOUR, Some("starts"), None);
-    answer(NOW - HOUR, NOW - HOUR, Some("gone"), None);
-    assert_eq!(both(&told(&s), "answers"), [json!({"count": 4, "reversed": 1, "few": true}), json!({"count": 5, "reversed": 1, "few": true})], "by when each was given; none whose words did not go in");
-    (0..6).for_each(|_| answer(NOW - HOUR, NOW - HOUR, None, None));
-    assert_eq!(both(&told(&s), "answers"), [json!({"count": 10, "reversed": 1, "few": false}), json!({"count": 11, "reversed": 1, "few": false})], "from ten on, a share");
+    answer(NOW - 7 * DAY - HOUR, Some(NOW - 7 * DAY + HOUR), None);                 // kept, and typed two hours later
+    answer(NOW - HOUR, None, None);
+    answer(NOW - HOUR, None, Some("marked wrong"));                                 // called off before its run took it
+    let counts = |count: i64, reversed: i64| json!({"count": count, "reversed": reversed, "few": count < 10, "since": null});
+    assert_eq!(both(&told(&s), "answers"), [counts(4, 1), counts(5, 1)], "by when each was given; none whose words did not go in");
+    (0..6).for_each(|_| answer(NOW - HOUR, Some(NOW - HOUR), None));
+    assert_eq!(both(&told(&s), "answers"), [counts(10, 1), counts(11, 1)], "from ten on, a share");
+    s.with(|tx| run(tx, &format!("UPDATE boss_seats SET counted_from = {}", NOW - 2 * DAY))).unwrap();
+    assert_eq!(told(&s)["periods"][1]["answers"]["since"], NOW - 2 * DAY, "a Boss from before the update: when its answers were given was not noted");
 }
 
 #[test]
@@ -303,6 +323,12 @@ fn ac328_the_row_counts_what_runs_what_landed_today_and_what_waits() {
     s.with(|tx| run(tx, "UPDATE boss_seats SET missed = 'restarted'")).unwrap();
     let late = shown(at);
     assert!(late["says"].as_str().unwrap().starts_with("No look since ") && late["counts"].is_null(), "said instead: {late}");
+    // several reasons at once: what needs a press first, a look missed before it, the owner's own draft last
+    let of = |draft: bool| s.with(move |tx| Ok(row::row(&seat::of(tx, "b")?.unwrap(), false, draft, true, None))).unwrap();
+    let (missed, long) = (of(true), "The Boss's conversation is long");
+    assert!(missed["says"].as_str().unwrap().ends_with(&format!(" · {long}")) && missed["press"] == "restart", "{missed}");
+    s.with(|tx| run(tx, "UPDATE boss_seats SET missed = NULL")).unwrap();
+    assert_eq!((of(true)["says"].as_str().unwrap(), of(true)["press"].as_str()), (long, Some("restart")));
     press(&s, false).unwrap();
     assert_eq!(shown(at)["counts"], Value::Null, "an ending Boss counts nothing");
 }

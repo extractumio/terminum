@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 -- What a project's Boss is judged by (terminum-boss.md AC-329). A row of its spending is what its conversation's total grew
 -- by, as its hooks report it; the seat says when its Boss was first turned on, and since when its
--- tokens, and its texts beside a human's keys, are counted: the input log's typed rows end at their last key from now on.
+-- tokens, its answers, and its texts beside a human's keys, are counted: the input log's typed rows end at their last key from now on.
 CREATE TABLE boss_usage (
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
@@ -28,6 +28,6 @@ UPDATE boss_seats SET first_on = (SELECT min(at) FROM (
   UNION ALL SELECT boss_seats.started_at));
 UPDATE boss_seats SET counted_from = unixepoch() WHERE first_on IS NOT NULL;
 
--- When an answer in the owner's place went to its agent; a kept one is given long after its call.
+-- When the agent took an answer in the owner's place, long after its call where the text was kept; none: not yet, or it is
+-- from before this column, when nobody noted it. So these too are counted from counted_from on.
 ALTER TABLE boss_answers ADD COLUMN given_at INTEGER;
-UPDATE boss_answers SET given_at = (SELECT at FROM boss_journal WHERE id = boss_answers.row);

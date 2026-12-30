@@ -59,9 +59,10 @@ fn a_row(app: &Shared) -> i64 {
 fn answered(app: &Shared, question: &str, run: Option<&str>, place: Place) -> i64 {
     let row = a_row(app);
     app.tasks.with(|tx| {
-        answers::given(tx, &Answer::of(&json!({"question": question, "rule": RULE}), row).unwrap(), run.unwrap_or("none"))?;
+        if let Some(run) = run { return answers::given(tx, &Answer::of(&json!({"question": question, "rule": RULE}), row).unwrap(), run); }
         // a text's, typed into a session, names no run
-        if run.is_none() { tx.execute("UPDATE boss_answers SET run = NULL, session = ?2, conversation = ?3 WHERE row = ?1", (row, place.pane, place.conversation)).map_err(sql)?; }
+        tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, session, conversation, given_at) SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
+            (row, question, RULE, place.pane, place.conversation, ops::now())).map_err(sql)?;
         Ok(())
     }).unwrap();
     row
@@ -158,6 +159,8 @@ async fn ac326_an_answer_counts_only_once_its_agent_has_it() {
     // while its start is watched it counts; the watcher's end takes it back (dispatcher's ac326), and so does a closed window
     let run = app.tasks.with(|tx| Ok(runs::last_of(tx, &ops::key_of(tx, &task)?)?.unwrap().id)).unwrap();
     assert!(marked());
+    let given = || app.tasks.with(|tx| tx.query_row("SELECT given_at IS NOT NULL FROM boss_answers", [], |r| r.get::<_, bool>(0)).map_err(sql)).unwrap();
+    assert!(!given(), "AC-329: not given yet");
     app.tasks.with(|tx| runs::change(tx, &run, |r| { r.state = runs::Phase::Closed; r.prompt = Some("Go".into()); }).map(drop)).unwrap();
     assert_eq!((may(&app, &task, Place::default(), &q, RULE), marked()), (Ok(()), false));
     status(&app, &task, "WAIT FOR HUMAN");

@@ -9,7 +9,11 @@ use serde_json::{json, Value};
 use super::answers;
 use crate::dashboard::median;
 use crate::dispatcher::usage::Totals;
-use crate::tasks::ops::{rows, sql, ARCHIVED};
+use crate::tasks::ops::{rows, sql};
+
+#[path = "measure_waits.rs"]
+mod waits;
+use waits::Stretch;
 
 const DAY: i64 = 86_400;
 /// The days of the two periods, and of the one before the Boss.
@@ -47,7 +51,7 @@ impl Span {
 pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value, String> {
     let seat: Option<(Option<i64>, Option<i64>, bool)> = tx.query_row("SELECT first_on, counted_from, state = 'on' FROM boss_seats WHERE project = ?1", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
     let Some((Some(first), counted_from, is_on)) = seat else { return Ok(json!({"on_since": null})) };
-    let (waits, board, presses) = (waits(tx, project)?, board(tx, project)?, presses(tx, project)?);
+    let (waits, board, presses) = (waits::waits(tx, project)?, board(tx, project)?, presses(tx, project)?);
     let log = log(tx)?.max(counted_from);
     let on = |span: Span| on_for(first, &presses, is_on, span);
     let periods = PERIODS.map(|days| {
@@ -55,7 +59,7 @@ pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value
         Ok(json!({
             "days": days, "from": span.from, "to": span.to, "on": on(span),
             "waits": span.told(board, |span| Ok(waited(&waits, span)))?,
-            "answers": answered(tx, project, span)?,
+            "answers": span.told(counted_from, |span| answered(tx, project, span))?,
             "texts": span.told(log, |span| texts(tx, project, span))?,
             "looks": looks(tx, project, span, on(span))?,
             "spent": span.told(counted_from, |span| spent(tx, project, span, on(span)))?,
@@ -101,37 +105,8 @@ fn a_day(total: i64, on: i64) -> Option<f64> {
     (on >= DAY).then(|| total as f64 * DAY as f64 / on as f64)
 }
 
-/// Each stay of the project's tasks in WAIT FOR HUMAN: from when, until when. One begins as the task comes to wait on the
-/// project's board: moved there, brought back from the archive, or moved here from another project as it waits, whose own
-/// stays are not this one's; it ends as the task is moved on or archived.
-fn waits(tx: &Transaction, project: &str) -> Result<Vec<(i64, Option<i64>)>, String> {
-    let events: Vec<(String, i64, Option<bool>, Option<bool>)> = rows(tx, "SELECT e.task, e.at, CASE e.kind WHEN 'move' THEN json_extract(e.data, '$.to') IS 'WAIT FOR HUMAN' END,
-            CASE e.kind WHEN 'archive' THEN coalesce(substr(e.text, 1, length(?2)) = ?2, 0) END
-        FROM tasks t JOIN events e ON e.task = t.id AND e.kind IN ('move', 'archive', 'project') WHERE t.project = ?1 ORDER BY e.task, e.rowid",
-        (project, ARCHIVED), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    let mut waits: Vec<(i64, Option<i64>)> = Vec::new();
-    let (mut task, mut first, mut waiting, mut archived) = ("", 0, false, false);
-    for (of, at, moved, put_away) in &events {
-        if task != of {
-            (task, first, waiting, archived) = (of, waits.len(), false, false);
-        }
-        let mut stood = waiting && !archived;
-        if moved.is_none() && put_away.is_none() {
-            waits.truncate(first);
-            stood = false;
-        }
-        (waiting, archived) = (moved.unwrap_or(waiting), put_away.unwrap_or(archived));
-        match (stood, waiting && !archived) {
-            (true, false) => waits.last_mut().expect("the one that stood").1 = Some(*at),
-            (false, true) => waits.push((*at, None)),
-            _ => {}
-        }
-    }
-    Ok(waits)
-}
-
 /// Those of `waits` that stood at some time in `span`, each as long as it had lasted by its end or the period's.
-fn waited(waits: &[(i64, Option<i64>)], span: Span) -> Value {
+fn waited(waits: &[Stretch], span: Span) -> Value {
     let long: Vec<i64> = waits.iter().filter(|(began, ended)| *began < span.to && ended.is_none_or(|at| at > span.from))
         .map(|(began, ended)| ended.map_or(span.to, |at| at.min(span.to)) - began).collect();
     json!({"count": long.len(), "median": median(long.clone()), "longest": long.iter().max(), "over_day": long.iter().filter(|s| **s > DAY).count()})
