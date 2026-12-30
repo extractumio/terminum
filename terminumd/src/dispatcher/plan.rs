@@ -60,10 +60,9 @@ pub struct Facts {
     pub failed: Option<String>,
     /// activity since the last walk (§9)
     pub active: bool,
-    /// a hook or a human's key said so
-    pub touched: bool,
-    /// a hook of a report's turn came since the last walk; that turn runs (terminum-boss.md AC-334)
-    pub reported: bool,
+    /// a human's key said so
+    pub human: bool,
+    /// it gives a project's Boss a report (terminum-boss.md AC-334)
     pub reporting: bool,
     /// a program other than the agent and its shell runs in the pane
     pub program: Option<String>,

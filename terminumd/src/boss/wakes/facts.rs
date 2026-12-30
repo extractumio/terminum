@@ -10,7 +10,7 @@ use super::quiet::Silence;
 use super::{find, left_out, quiet, tasks_of, Kind, Told, Wake};
 use crate::app::Shared;
 use crate::boss::{journal, lives, reports};
-use crate::roles::bossasked::words;
+use crate::roles::bossasked::{words, LastWords};
 use crate::transcript::turns::Source;
 use crate::transcript::words::Of;
 pub(super) use crate::boss::looks::size;
@@ -38,8 +38,6 @@ const CARD: usize = 1000;
 const NAMED: usize = 5;
 /// A status block: as many lines that begin with a label of their own ("Tests: …").
 const LABELS: usize = 3;
-/// A turn's last words are in its transcript this long after its end, ms, or not at all.
-const WRITTEN: i64 = 60_000;
 
 /// The facts of wakes as one text, and which ones it tells of.
 #[derive(Clone, Debug, PartialEq)]
@@ -282,13 +280,10 @@ async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
             least.push(plan(app, key, *came));
         }
         if let Some((source, of)) = said {
-            let late = crate::inputs::now_ms() - of.at >= WRITTEN / crate::dispatcher::scale();
             match words(app, key, source, of).await {
-                Ok(Some((text, _))) => body = Some(Body { title: "Its last words then, its own account".into(), lines: text.lines().map(str::to_string).collect(), cut: false, end: false, whole: "get_session gives them".into() }),
-                // its agent may write them a moment after its hook: a later beat looks again
-                Ok(None) if !late => return None,
-                Ok(None) => least.push("Its transcript has no last words of that turn.".into()),
-                Err(why) => least.push(format!("Its last words are not known: {why}.")),
+                LastWords::Said(text) => body = Some(Body { title: "Its last words then, its own account".into(), lines: text.lines().map(str::to_string).collect(), cut: false, end: false, whole: "get_session gives them".into() }),
+                LastWords::NotYet => return None,        // a later beat looks again
+                LastWords::None(why) => least.push(format!("Its last words are not known: {why}.")),
             }
         } else if wake.kind == Kind::Turn {
             if let Some((State::Failed, why)) = app.hooks.ended_as(key).filter(|(_, why)| came.is_none() && !why.is_empty()) {

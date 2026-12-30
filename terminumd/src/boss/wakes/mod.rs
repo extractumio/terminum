@@ -230,9 +230,10 @@ pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
     let data = &wake.data;
     if wake.kind == Kind::Report {
-        // told whatever became of its session, but not once that is another project's
-        let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2)";
-        return Ok((!there(tx, its, (wake.stay, project))?).then_some("the session is another project's"));
+        // told whatever became of its session, but not once that was another project's
+        let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2
+            AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
+        return Ok((!there(tx, its, (wake.stay, project))?).then_some("the session went to another project"));
     }
     if wake.stay.is_some() && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
         return Ok(Some("the session closed, left the project, or began another conversation"));

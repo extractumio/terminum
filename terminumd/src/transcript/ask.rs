@@ -11,7 +11,7 @@ use super::lines::Budget;
 use super::rows::{Place, Row, Rows, Which};
 use super::search::{Found, Query};
 use super::turns::{Conversation, Since, Source, Turns};
-use super::words::Of;
+use super::words::{Of, Words};
 use crate::files::Refused;
 use crate::inputs::now_ms;
 
@@ -51,7 +51,7 @@ pub enum Answer {
     Rows(Result<Option<Rows>, Refused>),
     Item(Result<Option<Row>, Refused>),
     Search(Result<Found, String>),
-    Words(Result<Option<(String, i64)>, Refused>),
+    Words(Result<Option<Words>, Refused>),
     Size(Result<Option<i64>, Refused>),
 }
 

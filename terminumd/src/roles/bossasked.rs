@@ -64,12 +64,32 @@ pub(super) async fn asks(app: &Shared, key: &str, request: Request) -> Result<An
     })
 }
 
-/// The last words of the turn `of` that ended in `source`'s conversation, read where pane `key` runs, and when they were
-/// said; none where its transcript does not have them, yet or at all; or why they were not read.
-pub(crate) async fn words(app: &Shared, key: &str, source: Source, of: Of) -> Result<Option<(String, i64)>, String> {
-    match read(app, key, Ask::Words(source, of)).await? {
-        Answer::Words(said) => said.map_err(|e| why(&e)),
-        _ => Err(OTHER_ANSWER.into()),
+/// What was read of a turn's last words.
+#[derive(Debug, PartialEq)]
+pub(crate) enum LastWords {
+    Said(String),
+    /// not there, or not whole: its agent may write them a moment after its hook
+    NotYet,
+    /// the transcript has none, or was not read: this says which
+    None(String),
+}
+
+/// How long after a turn's end its words may come yet, ms.
+const WRITTEN: i64 = 60_000;
+
+/// The last words of the turn `of` that ended in `source`'s conversation, read where pane `key` runs.
+pub(crate) async fn words(app: &Shared, key: &str, source: Source, of: Of) -> LastWords {
+    let late = crate::inputs::now_ms() - of.at >= WRITTEN / crate::dispatcher::scale();
+    let said = match read(app, key, Ask::Words(source, of)).await {
+        Ok(Answer::Words(said)) => said.map_err(|e| (why(&e), matches!(e, Refused::Outside))),
+        Ok(_) => Err((OTHER_ANSWER.into(), true)),
+        Err(error) => Err((error, false)),
+    };
+    match said {
+        Ok(Some(words)) if words.last || late => LastWords::Said(words.text),
+        Err((why, stays)) if stays || late => LastWords::None(why),
+        Ok(None) if late => LastWords::None("its transcript has none of that turn".into()),
+        _ => LastWords::NotYet,
     }
 }
 

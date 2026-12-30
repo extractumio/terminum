@@ -12,7 +12,7 @@ use crate::app::Shared;
 use crate::boss::answers::OWNERS;
 use crate::boss::kept::Kept;
 use crate::boss::{lives, reports, typing};
-use crate::dispatcher::{scale, Missed};
+use crate::dispatcher::{human_there, scale, Missed};
 use crate::inputs::now_ms;
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
@@ -25,40 +25,44 @@ const COLD: i64 = 50 * 60_000;
 
 pub(super) async fn ask(app: &Shared, actor: &Actor, args: &Value, why: &str) -> Result<String, String> {
     let name = arg(args, "session")?.to_string();
-    let cold = opt(args, "cold").map(|said| if said == "yes" { Ok(()) } else { Err("cold: yes, or leave it out.") }).transpose()?.is_some();
-    let held = typing::still(app).await;
-    let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), reason: why.to_string(), ..Kept::default() }).await?;
+    let mut cold = opt(args, "cold").map(|said| if said == "yes" { Ok(()) } else { Err("cold: yes, or leave it out.") }).transpose()?.is_some();
     let waits = || Err(format!("Not asked: {name} waits with a question; get_session has it."));
     let in_use = || Err(format!("Not asked: {name} is at work, or a human is typing. Read it with get_history."));
-    lives::caught_up(app).await?;
-    let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
-    let (asked, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, bosssend::takes(tx, &of, &run, &one), last(tx, &one.facts.conversation)?))).await?;
-    if asked {
-        return Err("Already asked.".into());
-    }
-    // a prompt would clear it, in its window or on its task
-    if at.asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
-        return waits();
-    }
-    may?;
-    if app.hooks.working(&text.key) {
-        return in_use();
-    }
-    // of one whose end was not heard the gate says that
-    if !cold && !last.runs && last.ended.is_none_or(|at| now_ms() - at >= COLD / scale()) {
-        let size = size(app, &text.key, last.source).await;
-        // one that never had a turn has nothing to read again
-        if last.ended.is_some() || size.is_some() {
-            let what = size.map_or_else(|| "whole conversation".to_string(), |n| format!("{} tokens", grouped(n)));
-            return Err(format!("Not asked: {name} is cold, and a question makes it read its {what} again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes."));
+    loop {
+        let held = typing::still(app).await;
+        let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), reason: why.to_string(), ..Kept::default() }).await?;
+        lives::caught_up(app).await?;
+        let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
+        let (asked, asks, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, reports::asks(tx, &one.facts.conversation)?, bosssend::takes(tx, &of, &run, &one), last(tx, &one.facts.conversation)?))).await?;
+        if asked {
+            return Err("Already asked.".into());
         }
-    }
-    match typing::ask(app, &text, &at, &held).await? {
-        Ok(()) => Ok(format!("{name} is asked for a report. You are woken once it is given, or will not be: end your turn.")),
-        Err(missed) if missed.asks() => waits(),
-        Err(missed) if missed.in_use() => in_use(),
-        Err(Missed::NoEnter(why)) => Err(format!("Not sent: {why}.")),
-        Err(missed) => Err(format!("Not asked: {missed}.")),
+        // a prompt would clear it, in its window or on its task
+        if at.asks || asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
+            return waits();
+        }
+        may?;
+        if at.works || app.hooks.working(&text.key) || human_there(app, &text.key).await {
+            return in_use();
+        }
+        // of one whose end was not heard the gate says that
+        if !cold && !last.runs && last.ended.is_none_or(|at| now_ms() - at >= COLD / scale()) {
+            drop(held);                                  // its transcript may be read on another machine: no Boss waits for that
+            let size = size(app, &text.key, last.source).await;
+            if last.ended.is_some() || size.is_some() {
+                let what = size.map_or_else(|| "whole conversation".to_string(), |n| format!("{} tokens", grouped(n)));
+                return Err(format!("Not asked: {name} is cold, and a question makes it read its {what} again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes."));
+            }
+            cold = true;                                 // it never had a turn, and has nothing to read again: looked at anew, and asked
+            continue;
+        }
+        return match typing::ask(app, &text, &at, &held).await? {
+            Ok(()) => Ok(format!("{name} is asked for a report. You are woken once it is given, or will not be: end your turn.")),
+            Err(missed) if missed.asks() => waits(),
+            Err(missed) if missed.in_use() => in_use(),
+            Err(Missed::NoEnter(why)) => Err(format!("Not sent: {why}.")),
+            Err(missed) => Err(format!("Not asked: {missed}.")),
+        };
     }
 }
 

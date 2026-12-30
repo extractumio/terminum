@@ -67,7 +67,8 @@ pub(super) async fn close(app: &Shared, run: &Run, (server, pane): (&Arc<Server>
     let wanted = run.id.clone();
     if !store(app, move |tx| {
         let r = runs::by_id(tx, &wanted)?;
-        Ok(still(tx, &r)? && !super::pool::others_open(tx, &r)?)
+        // a report asked of it waits for its end, whatever its hooks said until now (terminum-boss.md AC-334)
+        Ok(still(tx, &r)? && !super::pool::others_open(tx, &r)? && !super::report::since_last_walk(tx, &r, ops::now())?.1)
     }).await? {
         return Ok(Some("it is no longer idle".into()));
     }

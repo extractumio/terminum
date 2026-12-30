@@ -401,7 +401,7 @@ struct Target<'a> {
 async fn paste_and_enter<F, Fut>(app: &Shared, server: &Server, text: &str, to: Target<'_>, who: crate::inputs::Who, check: F) -> (Result<(), Miss>, bool)
 where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     let (pane, client) = (to.pane, to.client);
-    let (key, by_boss) = (server.key(pane), app.sent.of_boss(&who));
+    let (key, by_boss) = (server.key(pane), who.sender == crate::inputs::BOSS);
     let buffer = match crate::page::typing::load_buffer(app, client, server, text).await {
         Ok(buffer) => buffer,
         Err(e) => return (Err(other(e)), false),
@@ -424,10 +424,10 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     let entered = match shown {
         Ok(()) => async {
             check(true).await?;
-            match by_boss { Some(typed) => typed.remember(&key, text), None => app.dispatcher.remember_typed(&key, text) }
+            if by_boss { app.sent.bosses.remember(&key, text) } else { app.dispatcher.remember_typed(&key, text) }
             guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| {
                 // refused: who sends these words now is the human at the pane
-                let _ = by_boss.is_some_and(|typed| !client.may_have_gone(&e) && typed.has(&key, text, true));
+                let _ = by_boss && !client.may_have_gone(&e) && app.sent.bosses.has(&key, text, true);
                 other(format!("tmux did not take Enter: {e}"))
             })
         }.await,

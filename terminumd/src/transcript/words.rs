@@ -22,18 +22,27 @@ pub struct Of {
     pub until: Option<i64>,
 }
 
+/// What the main agent said last in a turn, redacted, line by line as it said it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Words {
+    pub text: String,
+    /// nothing of the turn stands after them: before its end is written, what stands last is a tool's
+    pub last: bool,
+}
+
 impl Conversation<'_> {
-    /// The last words of the main agent in turn `of`, redacted, line by line as it said them, and when; none where the
-    /// transcript has none of it.
-    pub(super) fn words_of(&self, of: &Of) -> io::Result<Option<(String, i64)>> {
+    /// The last words of turn `of`; none where the transcript has none of it.
+    pub(super) fn words_of(&self, of: &Of) -> io::Result<Option<Words>> {
         let Some(from) = self.find_turn(&of.turn, of.at)? else { return Ok(None) };
         let until = of.until.unwrap_or(i64::MAX);
-        let mut last = None;
+        let mut words: Option<(String, bool)> = None;
         let read = self.each(&self.main.file, false, "", from, None, |_, said| {
             for one in said {
                 match one {
                     Said::Turn(turn) if turn != of.turn => return false,
-                    Said::Item(i) if i.kind == Kind::Answer && i.at <= until && self.source.sees(i.at) => last = Some((i.text, i.at)),
+                    Said::Item(i) if i.at > until || !self.source.sees(i.at) => {}
+                    Said::Item(i) if i.kind == Kind::Answer => words = Some((i.text, true)),
+                    Said::Item(_) => if let Some((_, last)) = &mut words { *last = false },
                     _ => {}
                 }
             }
@@ -42,10 +51,11 @@ impl Conversation<'_> {
         if !read.whole {
             return Err(io::Error::other("the turn is too long to be read at once"));
         }
-        Ok(last.map(|(text, at)| {
+        Ok(words.map(|(text, last)| {
             let text = crate::sent::redact(&text);
-            let head = crate::inputs::text::cut(text.trim(), MOST);
-            (if head.len() < text.trim().len() { format!("{head}…") } else { head.to_string() }, at)
+            let text = text.trim();
+            let cut = crate::inputs::text::cut(text, MOST).len() < text.len();
+            Words { text: if cut { format!("{}…", crate::inputs::text::cut(text, MOST - 1)) } else { text.to_string() }, last }
         }))
     }
 }
@@ -57,7 +67,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn words(source: &Source, turn: &str, until: Option<i64>) -> Option<(String, i64)> {
+    fn words(source: &Source, turn: &str, until: Option<i64>) -> Option<Words> {
         let budget = budget();
         Conversation::open(source, &budget).unwrap().words_of(&Of { turn: turn.into(), at: NOON + 65_000, until: until.map(|s| NOON + s * 1000) }).unwrap()
     }
@@ -73,14 +83,21 @@ mod tests {
             prompt(120, "p3", "And the docs"), says(121, "Written.", "end_turn"),
         ]);
         let source = lab.source("claude", ONE);
-        assert_eq!(words(&source, "p2", Some(65)), Some(("Task: BILL-12\nDone: the importer, API_TOKEN=[redacted]\nLeft: docs".into(), NOON + 64_000)), "what it said to the plan's question later is no report");
-        assert_eq!(words(&source, "p2", None).unwrap().0, "All steps are marked.");
-        assert_eq!(words(&source, "p1", None).unwrap().0, "Tests are red.", "never a later turn's");
+        assert_eq!(words(&source, "p2", Some(65)), Some(Words { text: "Task: BILL-12\nDone: the importer, API_TOKEN=[redacted]\nLeft: docs".into(), last: true }), "what it said to the plan's question later is no report");
+        assert_eq!(words(&source, "p2", None).unwrap().text, "All steps are marked.");
+        assert_eq!(words(&source, "p1", None).unwrap().text, "Tests are red.", "never a later turn's");
         assert_eq!((words(&source, "p9", None), words(&source, "p2", Some(60))), (None, None), "none of it is there yet");
         lab.add(&lab.claude(ONE), &[prompt(200, "p4", "Report"), says(201, &"long ".repeat(900), "end_turn")]);
         let budget = budget();
-        let long = Conversation::open(&source, &budget).unwrap().words_of(&Of { turn: "p4".into(), at: NOON + 202_000, until: None }).unwrap().unwrap().0;
-        assert!(long.chars().count() <= MOST + 1 && long.ends_with('…'), "{}", long.chars().count());
+        let long = Conversation::open(&source, &budget).unwrap().words_of(&Of { turn: "p4".into(), at: NOON + 202_000, until: None }).unwrap().unwrap().text;
+        assert_eq!((long.chars().count(), long.ends_with('…')), (MOST, true));
+        // its end is not written yet: what stands last is a tool's
+        lab.add(&lab.claude(ONE), &[prompt(300, "p5", "Report"), says(301, "I look.", "tool_use"), calls(302, "t2", "Bash", json!({"command": "git log"})), result(303, "p5", "t2", "3 commits", false)]);
+        let of = Of { turn: "p5".into(), at: NOON + 304_000, until: None };
+        let read = |source: &Source| Conversation::open(source, &budget).unwrap().words_of(&of).unwrap().unwrap();
+        assert_eq!(read(&source), Words { text: "I look.".into(), last: false });
+        lab.add(&lab.claude(ONE), &[says(304, "Left: docs", "end_turn")]);
+        assert_eq!(read(&source), Words { text: "Left: docs".into(), last: true });
     }
 
     #[test]
@@ -95,7 +112,7 @@ mod tests {
             turn(60, "task_started", "t2"), done(60, "UserMessage", "text", "Report"), done(62, "AgentMessage", "Text", "Task: BILL-12\nLeft: docs"), turn(62, "task_complete", "t2"),
         ]);
         let source = lab.source("codex", ONE);
-        assert_eq!(words(&source, "t2", None).unwrap().0, "Task: BILL-12\nLeft: docs");
-        assert_eq!(words(&source, "t1", None).unwrap().0, "Fixed.");
+        assert_eq!(words(&source, "t2", None).unwrap().text, "Task: BILL-12\nLeft: docs");
+        assert_eq!(words(&source, "t1", None).unwrap().text, "Fixed.");
     }
 }

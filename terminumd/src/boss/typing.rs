@@ -24,7 +24,7 @@ pub(crate) const ASKS: &str = "boss.ask";
 
 /// The words that go into the pane for a text of the Boss's: terminumd's own lines, the second where a landing `reaches`
 /// production (AC-327), then the text.
-fn worded(text: &str, reaches: bool) -> String {
+pub(crate) fn worded(text: &str, reaches: bool) -> String {
     let second = if reaches { format!("{}\n", led::SECOND_LINE) } else { String::new() };
     format!("{FIRST_LINE}\n{second}{text}")
 }

@@ -47,7 +47,8 @@ fn ac320_five_parts_each_terminums_text_until_the_owner_writes_it() {
 #[test]
 fn ac320_the_default_rules_say_how_a_request_and_a_report_are_taken() {
     for words in ["Restate it in one line", "make its tasks and run them", "Object only where the work is costly to reverse or contradicts a priority: once", "with your evidence", "Then the owner decides",
-        "about to give a go-ahead to land", "the session's plan or last words disagree", "counts tool errors", "did its checks run", "as your card of the session did", "a prompt of a human that the report does not speak of", "one search and one item"] {
+        "about to give a go-ahead to land", "the session's plan or last words disagree", "counts tool errors", "did its checks run", "as your card of the session did", "a prompt of a human that the report does not speak of", "one search and one item",
+        "the project's checks ran after the session's last change of a file and ended green", "If you find no such run, or only an older one, or two that disagree, give no go-ahead: ask the session to run them"] {
         assert!(texts::RULES.contains(words), "{words}");
     }
     for words in ["A release, a tag, a publication.", "A write to production.", "Reading a password, a key or another secret", "your own tools, limits, constitution or journal"] {

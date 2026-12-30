@@ -7,7 +7,7 @@ use serde_json::json;
 use super::super::bossread::tests::{Billing, SEVEN, THREE};
 use super::*;
 use crate::boss::lives::{Began, End, Heard, Over};
-use crate::transcript::tests::{prompt, says, ONE};
+use crate::transcript::tests::{calls, prompt, says, ONE};
 
 impl Billing {
     /// %7's agent begins `turn` of `sender`'s and ends it, now.
@@ -15,7 +15,7 @@ impl Billing {
         let at = now_ms();
         self.app.tasks.with(|tx| {
             lives::heard(tx, &Heard { key: SEVEN.into(), agent: "claude".into(), session: ONE.into(), path: self.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some((turn.into(), sender.into())), at })?;
-            lives::ended(tx, &Over { agent: "claude".into(), session: ONE.into(), end: End::Turn(turn.into(), "ended"), at: at + 1 })
+            lives::ended(tx, &Over { agent: "claude".into(), session: ONE.into(), end: End::Turn(turn.into(), "ended"), running: Vec::new(), at: at + 1 })
         }).unwrap();
     }
 }
@@ -32,8 +32,12 @@ async fn ac334_the_last_report_is_in_get_session_beside_the_last_words() {
         assert_eq!(reports::stands(tx, &text, false)?, Ok(()));
         Ok(())
     }).unwrap();
-    b.lab.add(&b.lab.claude(ONE), &[prompt(300, "r1", "Report"), says(301, "Task: BILL-12\nLeft: the docs, API_TOKEN=hunter2", "end_turn")]);
+    // its hook comes before its agent wrote the end down
+    b.lab.add(&b.lab.claude(ONE), &[prompt(300, "r1", "Report"), says(300, "I look at the plan.", "tool_use"), calls(300, "t9", "Bash", json!({"command": "git log"}))]);
     b.answers("r1", reports::REPORT);
+    let said = known().await;
+    assert!(said.contains(": its transcript does not have it yet. It has within a minute.\n") && !said.contains("| I look"), "{said}");
+    b.lab.add(&b.lab.claude(ONE), &[says(301, "Task: BILL-12\nLeft: the docs, API_TOKEN=hunter2", "end_turn")]);
     let said = known().await;
     assert!(said.contains("Its last report to you, ") && said.contains(":\n| Task: BILL-12\n| Left: the docs, API_TOKEN=[redacted]\n"), "{said}");
     let turns = b.read("get_history", json!({"session": "%7", "from": "start"})).await;

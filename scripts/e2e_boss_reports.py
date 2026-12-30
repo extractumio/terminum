@@ -139,17 +139,23 @@ def over_a_restart(t, boss, s):
 
 
 def replies(boss, s):
-    """The end of a turn that a text of the Boss's began: at once for the first three, then after the 5 minutes."""
-    waited = []
-    for n in range(1, 5):
+    """The end of a turn that a text of the Boss's began: at once for the first three, then after the 5 minutes, and at once
+    again once a human prompted there."""
+    waited, missing = [], []
+    for n in range(1, 6):
+        if n == 5:
+            s.human("Go on")
         s.says(f"Applied finding {n}.")
         time.sleep(QUIET)
         said = wait_for(lambda: boss.tool("send_to_session", session=s.pane, text=f"Apply finding {n}.", why=WHY), lambda r: r[0].startswith("Typed into"), 20)  # noqa: B023
         said_of, after = s.woken(f"| Applied finding {n}.", 45)
         waited.append(round(after, 1))
+        if said_of.startswith("none of these"):
+            missing.append(said_of)
         if n == 1:
             check("AC-334 a turn the Boss's text began wakes it with that turn's last words", said[0].startswith("Typed into") and "The turn that your text began ended " in said_of, [said, said_of])
-    check("AC-334 three such wakes come at once, the next waits for the five minutes", max(waited[:3]) < 10 and waited[3] > 300 / WARM - 3, waited)
+    check("AC-334 three such wakes come at once, the next waits for the five minutes", not missing and max(waited[:3]) < 10 and waited[3] > 300 / WARM - 3, [waited, missing])
+    check("AC-334 with a human's prompt there they come at once again", not missing and waited[4] < 10, [waited, missing])
 
 
 def a_worker(boss, work):
@@ -224,6 +230,8 @@ def closed(t, boss, billing, work):
     check("AC-334 and 30 minutes with no end", "30 minutes passed, and that turn has no end: the request is closed." in said_of and 1800 / SHORT - 2 < waited < 1800 / SHORT + 12, [waited, said_of])
     late.says(REPORT)
     late.ends()
+    said_of = late.woken("Its turn ended ")[0]
+    check("AC-334 that turn's end, once it comes, is told as any other's", "and no human has typed there since." in said_of and not any(SHOWN in w for w in late.wakes()), late.wakes())
     time.sleep(max(0, 3000 / SHORT + 2 - (time.time() - since)))
     ok, said = cold.refused("Not asked: {} is cold, and a question makes it read its 310,000 tokens again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes.")
     check("AC-334 a cold session is not asked, and what that would cost is said", ok, said)

@@ -16,6 +16,11 @@ fn text(tx: &Transaction) -> Result<Kept, String> {
     Ok(Kept { key: SEVEN.into(), project: "b".into(), title: "Importer".into(), facts: Facts { conversation: "one".into(), stay: lives::stay(tx, SEVEN)?, ..Facts::default() }, ..Kept::default() })
 }
 
+/// Turn `turn` of %7 ends, and leaves `running` in the background.
+fn leaves(tx: &Transaction, turn: &str, running: &[&str], at: i64) -> Result<(), String> {
+    lives::ended(tx, &Over { agent: "claude".into(), session: "one".into(), end: lives::End::Turn(turn.into(), "ended"), running: running.iter().map(|id| (*id).to_string()).collect(), at: at * 1000 })
+}
+
 /// %7's turn p1 is over, and a report is asked at `at`.
 fn ask(tx: &Transaction, at: i64) -> Result<(), String> {
     let text = text(tx)?;
@@ -77,50 +82,123 @@ async fn ac334_another_prompt_its_agent_s_end_and_thirty_minutes_close_it_and_sa
     assert_eq!(close("report-agent", &|tx| { runs(tx)?; said_over(tx, "one", lives::End::Agent, NOW + 5) }), one("gone", Some("r1")));
     assert_eq!(close("report-closed", &|tx| { runs(tx)?; members(tx, &[SEAT], &[], NOW + 5)?; pass(tx, "b", (NOW + 6) * 1000) }), one("gone", Some("r1")));
     assert_eq!(close("report-soon", &|tx| { runs(tx)?; pass(tx, "b", NOW * 1000 + OPEN / scale() - 1) }), vec![], "not yet");
+    // one that ends later is told as any other turn's end is (AC-323)
+    assert_eq!(close("report-later", &|tx| { runs(tx)?; pass(tx, "b", NOW * 1000 + OPEN / scale())?; ends(tx, "one", "r1", "ended", NOW + 1900)?; assert!(!holds(tx, "b", 1, "r1")?); Ok(()) }), one("late", Some("r1")));
     assert_eq!(close("report-late", &|tx| { runs(tx)?; assert!(is_over(tx, "b", NOW * 1000 + OPEN / scale())?); pass(tx, "b", NOW * 1000 + OPEN / scale()) }), one("late", Some("r1")));
     // no other prompt than its own: the agent went on by itself before the words came to it, and an older turn's end came late
     assert_eq!(close("report-behind", &|tx| { prompt(tx, "a1", ITS_OWN, NOW + 1)?; ends(tx, "one", "a1", "ended", NOW + 2) }), vec![]);
 }
 
 #[tokio::test]
-async fn ac334_an_end_held_by_the_plan_s_question_or_by_its_own_work_is_not_the_report_s() {
+async fn ac334_what_it_says_to_the_plan_s_question_is_not_the_report_s() {
     billing("report-paused").tasks.with(|tx| {
         ends(tx, "one", "p1", "ended", NOW - 400)?;
         ask(tx, NOW)?;
         prompt(tx, "r1", REPORT, NOW + 1)?;
-        paused(tx, 1, Pause::Held((NOW + 10) * 1000))?;
-        paused(tx, 1, Pause::Held((NOW + 15) * 1000))?;
+        held(tx, 1, "p1", (NOW + 5) * 1000)?;
+        held(tx, 1, "r1", (NOW + 10) * 1000)?;
+        held(tx, 1, "r1", (NOW + 15) * 1000)?;
         ends(tx, "one", "r1", "ended", NOW + 20)?;
-        let until: i64 = tx.query_row("SELECT json_extract(data, '$.place.until') FROM boss_wakes WHERE kind = 'report'", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(until, (NOW + 10) * 1000 + APART, "what it said before the first question");
+        let until = |tx: &Transaction| tx.query_row("SELECT json_extract(data, '$.place.until') FROM boss_wakes WHERE kind = 'report'", [], |r| r.get::<_, i64>(0)).map_err(sql);
+        assert_eq!(until(tx)?, (NOW + 10) * 1000, "what it said before the first question of that turn");
+        // another machine's clock is not this one's to the second
         tx.execute("DELETE FROM boss_wakes", []).map_err(sql)?;
-        // background work of its own: its end begins a turn of the agent's, whose end is the report's
-        ask(tx, NOW + 100)?;
-        prompt(tx, "r2", REPORT, NOW + 101)?;
-        paused(tx, 1, Pause::GoesOn)?;
-        ends(tx, "one", "r2", "ended", NOW + 110)?;
-        assert_eq!((told(tx)?, holds(tx, "b", 1, "r2")?), (vec![], true));
-        prompt(tx, "a1", ITS_OWN, NOW + 200)?;
-        ends(tx, "one", "a1", "ended", NOW + 210)?;
-        assert_eq!((told(tx)?, holds(tx, "b", 1, "a1")?), (one("given", Some("a1")), true));
+        ask(tx, NOW + 50)?;
+        prompt(tx, "r2", REPORT, NOW + 51)?;
+        held(tx, 1, "r2", (NOW + 60) * 1000)?;
+        tx.execute("UPDATE session_lives SET pane_key = 'tmux:devbox.example:t:%7' WHERE pane_key = ?1", [SEVEN]).map_err(sql)?;
+        ends(tx, "one", "r2", "ended", NOW + 61)?;
+        assert_eq!(until(tx)?, (NOW + 60) * 1000 + APART);
         Ok(())
     }).unwrap();
 }
 
-#[test]
-fn ac334_only_background_work_begun_in_its_turn_is_the_report_s() {
-    let all = Background::default();
-    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_string()).collect::<HashSet<_>>();
-    all.prompted("k", true);
-    assert!(!all.left("k", ids(&["server"])), "what ran before terminumd started is not known");
-    all.prompted("k", true);
-    assert!(!all.left("k", ids(&["server"])), "it ran before");
-    all.prompted("k", true);
-    assert!(all.left("k", ids(&["server", "t1"])) && all.left("k", ids(&["t1"])), "its own, until that ends");
-    assert!(!all.left("k", ids(&["server"])) && !all.left("k", ids(&["t2"])), "then it is over");
-    all.prompted("k", true);
-    all.prompted("k", false);
-    assert!(!all.left("k", ids(&["t3"])), "another prompt's");
+/// The IDs of its background work are kept in the store: a restart between the turns changes nothing.
+#[tokio::test]
+async fn ac334_only_background_work_begun_since_it_was_asked_is_the_report_s() {
+    billing("report-background").tasks.with(|tx| {
+        leaves(tx, "p1", &["server"], NOW - 400)?;
+        ask(tx, NOW)?;
+        prompt(tx, "r1", REPORT, NOW + 1)?;
+        leaves(tx, "r1", &["server"], NOW + 10)?;
+        assert_eq!(told(tx)?, one("given", Some("r1")), "it ran before");
+        tx.execute("DELETE FROM boss_wakes", []).map_err(sql)?;
+        ask(tx, NOW + 100)?;
+        prompt(tx, "r2", REPORT, NOW + 101)?;
+        let its = |tx: &Transaction, turn: &str| goes_on(tx, "b", ("claude", "one"), turn);
+        assert!(!its(tx, "a1")?);
+        leaves(tx, "r2", &["server", "tests"], NOW + 110)?;
+        assert_eq!((told(tx)?, holds(tx, "b", 1, "r2")?, its(tx, "a1")?), (vec![], true, true), "its own runs on");
+        // its end begins a turn of the agent's, which goes on with the report: its end is the report's
+        prompt(tx, "a1", ITS_OWN, NOW + 200)?;
+        assert!(its(tx, "a1")? && !its(tx, "a2")?);
+        leaves(tx, "a1", &["server"], NOW + 210)?;
+        assert_eq!((told(tx)?, holds(tx, "b", 1, "a1")?, its(tx, "a1")?), (one("given", Some("a1")), true, true), "also where Dispatcher hears of it later");
+        assert!(!goes_on(tx, "b", ("claude", "two"), "a1")?);
+        Ok(())
+    }).unwrap();
+}
+
+/// One conversation in two panes: the request goes with the first, and the second is asked anew.
+#[tokio::test]
+async fn ac334_a_conversation_resumed_in_another_pane_closes_its_request() {
+    const EIGHT: &str = "tmux:local:t:%8";
+    billing("report-resumed").tasks.with(|tx| {
+        members(tx, &[SEAT, SEVEN, EIGHT], &[], NOW - 500)?;
+        ends(tx, "one", "p1", "ended", NOW - 400)?;
+        ask(tx, NOW)?;
+        prompt(tx, "r1", REPORT, NOW + 1)?;
+        lives::heard(tx, &Heard { key: EIGHT.into(), agent: "claude".into(), session: "one".into(), path: "/t/one".into(), began: Began::Before, turn: None, at: (NOW + 5) * 1000 })?;
+        assert!(is_over(tx, "b", (NOW + 6) * 1000)?);
+        let there = text(tx)?;
+        let there = Kept { key: EIGHT.into(), facts: Facts { stay: lives::stay(tx, EIGHT)?, ..there.facts }, ..there };
+        assert_eq!(stands(tx, &there, false)?, Ok(()), "before the beat that would close it");
+        assert_eq!(told(tx)?, one("gone", Some("r1")));
+        assert_eq!(rows(tx, "SELECT l.pane_key FROM boss_asks a JOIN session_lives l ON l.id = a.life", [], |r| r.get::<_, String>(0))?, [EIGHT]);
+        Ok(())
+    }).unwrap();
+}
+
+/// A question that no mark of its pane carries: Codex asks it beside its turn, and terminumd started since.
+#[tokio::test]
+async fn ac334_a_question_the_store_alone_knows_of_is_not_cleared() {
+    billing("report-asks").tasks.with(|tx| {
+        ends(tx, "one", "p1", "asks", NOW - 400)?;
+        assert_eq!(stands(tx, &text(tx)?, false)?, Err(Missed::question()));
+        assert!(!asked(tx, "b", SEVEN)?);
+        Ok(())
+    }).unwrap();
+}
+
+/// Codex has no hook for a failure: its screen's, as the list has it, closes the request.
+#[tokio::test]
+async fn ac334_a_turn_that_failed_on_its_screen_alone_closes_its_request() {
+    let app = billing("report-screen");
+    app.tasks.with(|tx| { ends(tx, "one", "p1", "ended", NOW - 400)?; ask(tx, NOW) }).unwrap();
+    let listed = |state: &str| *app.layout.write() = json!([{"items": [{"id": SEVEN, "state": state, "why": "rate limit"}]}]);
+    let how = async || { failed_there(&app, "b").await.unwrap(); app.tasks.with(told).unwrap() };
+    listed("failed");
+    assert_eq!(how().await, vec![], "the failure of a turn before it");
+    app.tasks.with(|tx| prompt(tx, "r1", REPORT, NOW + 1)).unwrap();
+    listed("working");
+    assert_eq!(how().await, vec![]);
+    listed("failed");
+    assert_eq!(how().await, one("failed", Some("r1")));
+}
+
+/// Its prompt is known by the open request, over a restart between the Enter and its hook too, and by nothing else.
+#[tokio::test]
+async fn ac334_its_prompt_is_the_one_an_open_request_waits_for() {
+    let app = billing("report-prompt");
+    let said = |key: &str, session: &str, prompt: &str| (key.to_string(), json!({"event": "UserPromptSubmit", "agent": "claude", "session": session, "turn": "r1", "prompt": prompt}));
+    let words = super::super::typing::worded(WORDS, false);
+    let is = async |(key, ev): (String, Value)| answers(&app, &key, &ev).await;
+    assert!(!is(said(SEVEN, "one", &words)).await, "nothing was asked: a human's own");
+    app.tasks.with(|tx| { ends(tx, "one", "p1", "ended", NOW - 400)?; ask(tx, NOW) }).unwrap();
+    assert!(is(said(SEVEN, "one", &words)).await && is(said(SEVEN, "one", &super::super::typing::worded(WORDS, true))).await);
+    assert!(!is(said(SEVEN, "one", WORDS)).await && !is(said(SEVEN, "one", "Go on")).await && !is(said(SEVEN, "two", &words)).await && !is(said(SEAT, "one", &words)).await);
+    app.tasks.with(|tx| prompt(tx, "r1", REPORT, NOW + 1)).unwrap();
+    assert!(!is(said(SEVEN, "one", &words)).await, "its turn runs");
 }
 
 #[tokio::test]
@@ -132,7 +210,16 @@ async fn ac334_the_boss_turned_off_and_a_session_gone_to_another_project_leave_n
         members(tx, &[SEAT], &[SEVEN], NOW + 5)?;
         assert_eq!((told(tx)?, is_over(tx, "b", (NOW + 6) * 1000)?), (vec![], false), "it is Payroll's: nothing of it is told");
         members(tx, &[SEAT, SEVEN], &[], NOW + 10)?;
+        // one closed before it left is not told to the Boss it came back to either
         ask(tx, NOW + 11)?;
+        prompt(tx, "r1", REPORT, NOW + 12)?;
+        ends(tx, "one", "r1", "ended", NOW + 13)?;
+        let waits = |tx: &Transaction| crate::boss::wakes::tests::waiting_kinds(tx, NOW + 20);
+        assert_eq!(waits(tx)?, ["report"]);
+        members(tx, &[SEAT], &[SEVEN], NOW + 14)?;
+        members(tx, &[SEAT, SEVEN], &[], NOW + 15)?;
+        assert_eq!(waits(tx)?, Vec::<String>::new());
+        ask(tx, NOW + 21)?;
         turned_off(tx, "b")?;
         assert!(!asked(tx, "b", SEVEN)?);
         Ok(())
@@ -143,7 +230,7 @@ async fn ac334_the_boss_turned_off_and_a_session_gone_to_another_project_leave_n
 async fn ac334_an_over_of_an_unknown_conversation_closes_nothing() {
     billing("report-unknown").tasks.with(|tx| {
         ask(tx, NOW)?;
-        lives::ended(tx, &Over { agent: "claude".into(), session: "two".into(), end: lives::End::Agent, at: NOW * 1000 })?;
+        lives::ended(tx, &Over { agent: "claude".into(), session: "two".into(), end: lives::End::Agent, running: Vec::new(), at: NOW * 1000 })?;
         assert_eq!(told(tx)?, vec![]);
         Ok(())
     }).unwrap();

@@ -42,7 +42,7 @@ async fn panes_of(server: &Server) -> Option<(HashMap<String, Pane>, Option<Stri
 
 
 /// What the list says of a pane: waiting, failed, and its turn ended: an interrupt fires no Stop, its screen says so (AC-123).
-fn listed(app: &Shared, key: &str) -> (Option<String>, Option<String>, bool) {
+pub(super) fn listed(app: &Shared, key: &str) -> (Option<String>, Option<String>, bool) {
     let layout = app.layout.read();
     let item = crate::page::marks::find_item(&layout, key);
     let why = || item.and_then(|it| it["why"].as_str().or(it["tool"].as_str())).unwrap_or("").to_string();
@@ -128,7 +128,8 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
     if seen > GAP {
         r.idle_for = 0;                            // it reads the agent's state first: no ending act for one idle period (AC-130, AC-131)
     }
-    let dt = if seen > (GAP / scale()).max(1) { 0 } else { seen.max(0) * scale() };
+    let (spent, open) = super::report::take_since_last_walk(tx, &r, now)?;
+    let dt = if seen > (GAP / scale()).max(1) { 0 } else { (seen - spent).max(0) * scale() };
     let mut facts = read.facts;
     facts.dt = dt;
     facts.active |= r.open_tools > 0;
@@ -138,7 +139,7 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
     if read.ended && !hooks.working(&read.key) {
         r.open_tools = 0;
     }
-    facts.without_report(&r, hooks.working(&read.key));
+    facts.without_report(&mut r, spent > 0, open, hooks.working(&read.key));
     facts.others_open = plan::close_near(&r, dt) && super::pool::others_open(tx, &r)?;
     r.last_walk = now;
     let mut acts = plan::step(&mut r, &facts);
@@ -357,7 +358,7 @@ impl<'a> RunPane<'a> {
         // the 5 minutes from running: a prompt's own helpers come and go, and must not leave it open for good
         let program = p.filter(|p| p.exit.is_some() && !crate::tmux::titles::is_shell(&p.command)).map(|p| p.command.clone());
         let job = under && p.is_some_and(|p| p.exit.is_some());
-        let touched = app.dispatcher.take_active(&self.key);
+        let (touched, human) = app.dispatcher.take_active(&self.key);
         let facts = Facts {
             pane: p.is_some(),
             marked: p.is_some_and(|p| p.mark == self.run.id),
@@ -367,8 +368,7 @@ impl<'a> RunPane<'a> {
             waiting: self.waiting,
             failed: self.failed,
             active: touched || self.busy || job || background,
-            touched,
-            reported: app.dispatcher.take_reported(&self.key),
+            human,
             program,
             watched: app.pages.watched(&self.key),
             memory: self.memory,

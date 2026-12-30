@@ -48,11 +48,16 @@ pub(in crate::boss) fn prompts(tx: &Transaction, key: &str, session: &str, turn:
 }
 
 pub(in crate::boss) fn over(tx: &Transaction, session: &str, end: End, at: i64) -> Result<(), String> {
-    lives::ended(tx, &Over { agent: "claude".into(), session: session.into(), end, at: at * 1000 })
+    lives::ended(tx, &Over { agent: "claude".into(), session: session.into(), end, running: Vec::new(), at: at * 1000 })
 }
 
 pub(in crate::boss) fn ends(tx: &Transaction, session: &str, turn: &str, how: &'static str, at: i64) -> Result<(), String> {
     over(tx, session, End::Turn(turn.into(), how), at)
+}
+
+/// The kinds of the wakes that wait and still have their cause.
+pub(in crate::boss) fn waiting_kinds(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
+    Ok(standing(tx, "b", at)?.iter().map(|w| w.kind.word().to_string()).collect())
 }
 
 fn turns_due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {

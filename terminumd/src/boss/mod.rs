@@ -101,8 +101,6 @@ pub struct Boss {
     pub(crate) lanes: Mutex<crate::page::typing::Queue>,
     /// the briefs answered whose conversation did not go on yet, by project (AC-320)
     answered: Mutex<brief::Answers>,
-    /// what ran in the background as the sessions' turns ended (AC-334)
-    background: reports::Background,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
     marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it

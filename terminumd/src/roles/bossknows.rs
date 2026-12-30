@@ -4,7 +4,7 @@
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use super::bossasked::{asked, cursors, no_history, still, when, why, words, Asked, SEAT};
+use super::bossasked::{asked, cursors, no_history, still, when, why, words, Asked, LastWords, SEAT};
 use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::agentapi::plan_lines;
@@ -99,9 +99,9 @@ async fn report(app: &Shared, asked: &Asked, place: Option<reports::Place>) -> O
     let source = asked.session.talks.iter().find(|t| t.number == place.conversation)?.clone();
     let head = format!("Its last report to you, {}", when(place.at));
     Some(match words(app, &asked.session.key, source, Of { turn: place.turn, at: place.at, until: place.until }).await {
-        Ok(Some((words, _))) => format!("{head}:\n{}\n\n", words.lines().map(|line| format!("| {}", crate::termtext::clean(line, false))).collect::<Vec<_>>().join("\n")),
-        Ok(None) => format!("{head}: its transcript has it no more.\n\n"),
-        Err(why) => format!("{head}: {why}.\n\n"),
+        LastWords::Said(words) => format!("{head}:\n{}\n\n", words.lines().map(|line| format!("| {}", crate::termtext::clean(line, false))).collect::<Vec<_>>().join("\n")),
+        LastWords::NotYet => format!("{head}: its transcript does not have it yet. It has within a minute.\n\n"),
+        LastWords::None(why) => format!("{head}: {why}.\n\n"),
     })
 }
 

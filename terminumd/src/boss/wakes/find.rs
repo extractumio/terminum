@@ -47,6 +47,7 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
     if let Err(error) = quiet::look(app, seat).await {
         tracing::warn!(event = "boss.subagents", project = %seat.project, %error);
     }
+    reports::failed_there(app, &seat.project).await?;
     let (project, pane) = (seat.project.clone(), seat.pane.clone().unwrap_or_default());
     // most beats find nothing new, and leave the store's writer to others
     let (from, asking, ended, waiting, passed, closed) = snapshot(app, move |tx| {
@@ -66,13 +67,19 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
         for event in asked(tx, &project, from)? {
             raise(tx, &project, &event, now)?;
         }
+        let mut answers = Vec::new();
         for (turn, title) in nobodys {
             let task = tasks_of(tx, &project, &turn.key)?.into_iter().next().map(|t| t.id);
             if raise(tx, &project, &turn.event(title, task), now)? && turn.at_once {
-                reports::answered(tx, &project, turn.stay)?;
+                answers.push(turn);
             }
         }
-        standing(tx, &project, now)
+        let standing = standing(tx, &project, now)?;
+        // one that a prompt came after meanwhile counts for none
+        for turn in answers.iter().filter(|a| standing.iter().any(|w| w.kind == Kind::Turn && w.data["conversation"] == a.conversation && w.data["turn"] == a.turn.as_str())) {
+            reports::answered(tx, &project, turn.stay)?;
+        }
+        Ok(standing)
     }).await
 }
 

@@ -11,7 +11,7 @@ use crate::dispatcher::answer::later::{quiet, READS, UNREAD};
 use crate::dispatcher::answer::AT_WORK;
 use crate::dispatcher::runs;
 use crate::inputs::Who;
-use crate::tmux::turnmark;
+use crate::tmux::{turnmark, Server};
 
 pub(crate) const ANOTHER: &str = "it holds another conversation than the one the text was sent to";
 const HUMAN_THERE: &str = "a human was at its keys within the last minute";
@@ -35,6 +35,11 @@ impl Missed {
     /// Whether the pane is in use: its agent works, or a human is at its keys.
     pub(crate) fn in_use(&self) -> bool {
         matches!(self, Missed::NotNow(why) if [WORKING, AT_WORK, MOVED, HUMAN_THERE, HUMAN_TYPED, DRAFT].contains(&why.as_str()))
+    }
+
+    /// A question stands there, which a prompt would clear.
+    pub(crate) fn question() -> Missed {
+        not_now(ASKS)
     }
 
     /// Whether a question stands there.
@@ -65,6 +70,8 @@ pub(crate) struct Front {
     /// its last turn, where it is named; whether its hooks say it ended leaving a question to the user
     pub turn: Option<String>,
     pub asks: bool,
+    /// its mark says another turn runs than the last its hooks' record knows
+    pub works: bool,
     /// what its hooks' record said of all three, and the pane's own mark as it stood
     heard: Option<(String, String, bool)>,
     mark: String,
@@ -88,11 +95,30 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
     let named = |said: &str| Some(said.to_string()).filter(|s| !s.is_empty());
     let heard = app.hooks.last_turn(key);
     let (session, turn, asks) = heard.as_ref().map_or((None, None, false), |(session, turn, asks)| (named(session), named(turn), *asks));
-    // the mark's turn is this conversation's alone, and its question that turn's
+    // the mark's turn is this conversation's alone
     let marked = mark.as_ref().filter(|m| session.as_ref().is_none_or(|s| *s == m.session));
-    let asks = asks || marked.is_some_and(|m| m.asks && turn.as_ref().is_none_or(|t| *t == m.turn));
+    // a turn terminumd heard nothing of (its hooks did not reach it) speaks by the mark alone
+    let works = marked.is_some_and(|m| !m.over && turn.as_ref().is_some_and(|t| *t != m.turn));
+    let asks = asks || marked.is_some_and(|m| m.asks);
     let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
-    Ok(Front { run: run.to_string(), turn, asks, heard, mark: said.to_string(), conversation: session.or(mark.map(|m| m.session)) })
+    Ok(Front { run: run.to_string(), turn, asks, works, heard, mark: said.to_string(), conversation: session.or(mark.map(|m| m.session)) })
+}
+
+/// That nobody was at the keys of `pane` for a minute, by a page or a terminal attached by hand.
+async fn nobody_at(app: &Shared, server: &Server, pane: &str) -> Result<(), Missed> {
+    match tokio::time::timeout(READS, human_at(app, server, pane, quiet())).await {
+        Ok(Ok(false)) => Ok(()),
+        Ok(Ok(true)) => Err(not_now(HUMAN_THERE)),
+        Ok(Err(_)) | Err(_) => Err(not_now(UNREAD)),
+    }
+}
+
+/// Whether a human was at the keys of pane `key` within a minute.
+pub(crate) async fn human_there(app: &Shared, key: &str) -> bool {
+    match app.tmux.resolve(key) {
+        Some((server, pane)) => nobody_at(app, &server, &pane).await.is_err_and(|missed| missed.in_use()),
+        None => false,
+    }
 }
 
 /// Whether run `id`'s session takes no words but its own prompt's: a Supervisor round's, a batch's integration task's,
@@ -110,20 +136,17 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
     let (server, pane) = app.tmux.resolve(key).ok_or_else(|| not_now(UNREAD))?;
     let (server, pane) = (&*server, pane.as_str());
     let later = &app.dispatcher.later;
+    if at.works {
+        return Err(not_now(WORKING));
+    }
     if !later.settled() {
         return Err(not_now("terminumd started less than a minute ago and does not know who typed before"));
     }
     if later.just_typed(key) || app.dispatcher.typed.awaited(key, quiet()) || app.sent.managers.awaited(key, quiet()) {
         return Err(not_now("other words were typed into it within the last minute"));
     }
-    let nobody = || async move {
-        match tokio::time::timeout(READS, human_at(app, server, pane, quiet())).await {
-            Ok(Ok(false)) => Ok(()),
-            Ok(Ok(true)) => Err(HUMAN_THERE.to_string()),
-            Ok(Err(_)) | Err(_) => Err(UNREAD.to_string()),
-        }
-    };
-    nobody().await.map_err(Missed::NotNow)?;
+    let nobody = || async move { nobody_at(app, server, pane).await.map_err(|missed| missed.to_string()) };
+    nobody_at(app, server, pane).await?;
     let turn = match tokio::time::timeout(READS, holds(app, server, pane, Some(conversation))).await.unwrap_or(Err(super::NotHeld::NotRead)) {
         Ok(turn) => turn,
         Err(why) => return Err(not_now(why.why(ANOTHER))),
@@ -132,6 +155,8 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
         return Err(not_now(MOVED));
     }
     let since = Instant::now().checked_sub(quiet()).unwrap_or_else(Instant::now);
+    // tmux judges the mark `at` saw with the paste and the Enter, also where the hooks' record admits them
+    let turn = turn.or_else(|| Some(at.mark.clone()).filter(|mark| turnmark::parse(mark).is_some_and(|m| m.over && m.session == conversation)));
     let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref(), asker: Some(conversation) };
     let open = match open_theirs(app, server, pane, by, text, since).await {
         Ok(open) => open,

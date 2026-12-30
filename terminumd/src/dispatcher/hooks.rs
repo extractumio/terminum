@@ -65,7 +65,9 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
         r.agent_session = Some(id.to_string());
     }
     if event == "UserPromptSubmit" {
-        r.report_turn = ev["received_report"] == true;     // only its answer to a Boss's request for a report (terminum-boss.md AC-334)
+        // only its answer to a Boss's request for a report, one that its own work in the background goes on with too (terminum-boss.md AC-334)
+        let of = |name: &str| ev[name].as_str().unwrap_or_default();
+        r.report_turn = ev["received_report"] == true || ev["own"] == true && r.report_turn && crate::boss::reports::goes_on(tx, &r.project, (of("agent"), of("session")), of("turn"))?;
     }
     let mut moved = false;
     let mut active = !r.nudge_turn;                    // the turn our request started is no new work (AC-123)
@@ -162,7 +164,7 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);
         }
-        Whose::Sub => app.dispatcher.touched(key),     // activity, and no more
+        Whose::Sub => app.dispatcher.touched(key, false),     // activity, and no more
         Whose::Stale => {}
     }
 }
@@ -230,6 +232,9 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         }
         return Ok(applied);
     }
+    if ev["own"] == true {
+        crate::boss::lives::caught_up(app).await?;      // how the turn before it ended for the project's Boss
+    }
     let ended = ev["event"] == "SessionEnd" && ev["reason"] != "clear";
     let k = key.clone();
     let done = store(app, move |tx| {
@@ -244,8 +249,7 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         Ok(Some((r, changed, active)))
     }).await?;
     let Some((r, moved, active)) = done else { return Ok(false) };
-    if active { app.dispatcher.touched(&key); }
-    if r.report_turn { app.dispatcher.reported(&key); }
+    if active { app.dispatcher.touched(&key, false); }
     if moved { super::told_all(app, &r); }
     if ended { app.dispatcher.soon.notify_one(); }
     Ok(true)

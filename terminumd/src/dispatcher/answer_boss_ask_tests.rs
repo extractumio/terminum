@@ -104,6 +104,13 @@ async fn ac334_a_session_that_waits_with_a_question_keeps_it() {
     b.stage.marked("claude conv-1 t2 asked");
     assert_eq!(b.ask(json!({})).await.unwrap_err(), waits);
     b.untouched();
+    // a later turn whose hooks reached the pane alone: its question, and its work
+    let b = Billing::new("ask-unheard", "claude", "").await;
+    b.stage.marked("claude conv-1 t2 asked");
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), format!("Not asked: {} waits with a question; get_session has it.", b.stage.pane));
+    b.stage.marked("claude conv-1 t2 working");
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), format!("Not asked: {} is at work, or a human is typing. Read it with get_history.", b.stage.pane));
+    b.untouched();
     // the question of its task, which is its owner's
     let b = Billing::new("ask-owner", "claude", "").await;
     b.stage.app.tasks.with(|tx| {
@@ -124,6 +131,10 @@ async fn ac334_a_cold_session_is_asked_only_where_the_boss_says_so() {
     assert_eq!(b.ask(json!({})).await.unwrap_err(), format!("Not asked: {} is cold, and a question makes it read its whole conversation again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes.", b.stage.pane));
     assert_eq!(b.ask(json!({"cold": "no"})).await.unwrap_err(), "cold: yes, or leave it out.");
     b.untouched();
+    // who types there comes first
+    b.stage.app.inputs.human(&b.stage.key());
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), format!("Not asked: {} is at work, or a human is typing. Read it with get_history.", b.stage.pane));
+    b.later();
     b.ask(json!({"cold": "yes"})).await.unwrap();
     assert_eq!(b.prompts(1).await, format!("PROMPT:From the project's Boss, not the human.|{WORDS}"));
 }
@@ -161,41 +172,105 @@ async fn ac334_what_comes_while_the_words_wait_for_the_pane_leaves_no_request() 
     }
 }
 
-/// A report's turn in the session of a finished task, and one that fails (AC-123's exception).
+/// The pane's mark changes as the words are about to go in, and no hook reaches terminumd: tmux refuses them.
 #[tokio::test]
-async fn ac334_its_turn_reopens_no_task_and_its_failure_fails_none() {
-    let b = Billing::new("ask-task", "claude", "").await;
+async fn ac334_a_turn_its_mark_alone_tells_of_takes_no_words() {
+    let b = Billing::new("ask-marked", "claude", "").await;
+    b.stage.marked("claude conv-1 t1 over");
+    let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        b.stage.marked("claude conv-1 t2 asked");
+        drop(held);
+    };
+    assert!(tokio::join!(b.ask(json!({})), change).0.unwrap_err().starts_with("Not asked: "));
+    b.untouched();
+}
+
+/// terminumd restarted between the Enter and the prompt's hook: what it typed is forgotten, the request is not.
+#[tokio::test]
+async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
+    let b = Billing::new("ask-restart", "claude", "").await;
+    b.ask(json!({})).await.unwrap();
+    b.prompts(1).await;
+    assert!(b.stage.app.sent.bosses.has(&b.stage.key(), &typing::worded(WORDS, false), true));
+    b.begins("t2").await;
+    assert_eq!(b.sender("t2"), "report");
+    b.hook("Stop", json!({"turn": "t2"})).await;
+    assert_eq!(b.told(), ["given"]);
+}
+
+/// The session of a task's run, as Dispatcher holds it: the task and the run.
+fn held_by_a_run(b: &Billing) -> (String, String) {
     let (task, id) = b.stage.app.tasks.with(|tx| {
         let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Import".into(), project: Some("billing".into()), session: Some(b.stage.key()), ..Default::default() }, 1)?;
         let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
         let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default(), led: false }, 2)?;
         runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); r.agent_session = Some("conv-1".into()); r.turn_ended = true; r.idle_for = 40; })?;
-        tx.execute("UPDATE tasks SET status = 'DONE' WHERE id = ?1", [&task.key]).map_err(sql)?;
         Ok((task.id, id))
     }).unwrap();
-    let status = || b.stage.app.tasks.with(|tx| ops::get(tx, &task)).unwrap().status;
-    let of_run = || b.stage.app.tasks.with(|tx| Ok(runs::in_pane(tx, &b.stage.key())?.unwrap())).unwrap();
     b.stage.tm.read(&["set-option", "-p", "-t", &b.stage.pane, "@terminum-run", &id]);
     b.stage.app.dispatcher.track_pane(&b.stage.key(), &id, "billing", true);
+    (task, id)
+}
+
+/// Dispatcher takes its hooks in turn, a moment later.
+async fn comes(b: &Billing, what: &str, is: impl Fn(&Run) -> bool) {
+    let of_run = || b.stage.app.tasks.with(|tx| Ok(runs::in_pane(tx, &b.stage.key())?.unwrap())).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async { while !is(&of_run()) { tokio::time::sleep(std::time::Duration::from_millis(10)).await; } }).await.unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// What a report leaves running in the background, and the turn the agent begins as that ends, are the report's too: that
+/// turn's failure fails no task. Its session is not closed meanwhile, whatever Dispatcher heard of it.
+#[tokio::test]
+async fn ac334_its_own_background_work_is_no_work_of_the_task_either() {
+    let b = Billing::new("ask-goes-on", "claude", "").await;
+    let (task, id) = held_by_a_run(&b);
+    b.stage.app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = 'IN PROGRESS'", []).map(drop).map_err(sql)).unwrap();
+    let hearing = tokio::spawn(crate::dispatcher::hooks::hearing(b.stage.app.clone()));
+    let run = || b.stage.app.tasks.with(|tx| runs::by_id(tx, &id)).unwrap();
+    b.ask(json!({})).await.unwrap();
+    b.prompts(1).await;
+    // its prompt's hook has not come yet
+    let closed = crate::dispatcher::acts::close(&b.stage.app, &run(), (&b.stage.app.tmux.local, &b.stage.pane), "Closed.", false, std::time::Instant::now(), |_, _| Ok(true)).await;
+    assert_eq!(closed.unwrap().as_deref(), Some("it is no longer idle"));
+    b.begins("t2").await;
+    b.hook("Stop", json!({"turn": "t2", "background": true, "background_ids": ["tests"]})).await;
+    comes(&b, "its first turn is over", |r| r.report_turn && r.turn_ended).await;
+    b.hook("UserPromptSubmit", json!({"turn": "t3", "prompt": "<task-notification>\n<task-id>tests</task-id>", "own": true})).await;
+    comes(&b, "it goes on", |r| r.report_turn && !r.turn_ended).await;
+    b.hook("StopFailure", json!({"turn": "t3", "error": "rate_limit"})).await;
+    comes(&b, "it failed", |r| r.turn_ended).await;
+    assert_eq!((b.stage.app.tasks.with(|tx| ops::get(tx, &task)).unwrap().status.as_str(), b.told()), ("IN PROGRESS", vec!["failed".to_string()]));
+    // a turn of the agent's own after it is the task's again
+    b.hook("UserPromptSubmit", json!({"turn": "t4", "prompt": "<task-notification>", "own": true})).await;
+    comes(&b, "it works again", |r| !r.report_turn && !r.turn_ended).await;
+    hearing.abort();
+}
+
+/// A report's turn in the session of a finished task, and one that fails (AC-123's exception).
+#[tokio::test]
+async fn ac334_its_turn_reopens_no_task_and_its_failure_fails_none() {
+    let b = Billing::new("ask-task", "claude", "").await;
+    let (task, _) = held_by_a_run(&b);
+    b.stage.app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = 'DONE'", []).map(drop).map_err(sql)).unwrap();
+    let status = || b.stage.app.tasks.with(|tx| ops::get(tx, &task)).unwrap().status;
+    let of_run = || b.stage.app.tasks.with(|tx| Ok(runs::in_pane(tx, &b.stage.key())?.unwrap())).unwrap();
     let hearing = tokio::spawn(crate::dispatcher::hooks::hearing(b.stage.app.clone()));
     b.ask(json!({})).await.unwrap();
     b.prompts(1).await;
-    // Dispatcher takes its hooks in turn, a moment later
-    let comes = async |what: &str, is: &dyn Fn(&Run) -> bool| {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async { while !is(&of_run()) { tokio::time::sleep(std::time::Duration::from_millis(10)).await; } }).await.unwrap_or_else(|_| panic!("{what}"));
-    };
     b.begins("t2").await;
-    comes("the report's turn runs", &|r| r.report_turn && !r.turn_ended).await;
+    comes(&b, "the report's turn runs", |r| r.report_turn && !r.turn_ended).await;
     assert_eq!((status().as_str(), of_run().idle_for), ("DONE", 40));
     b.stage.app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = 'IN PROGRESS'", []).map(drop).map_err(sql)).unwrap();
     b.hook("StopFailure", json!({"turn": "t2", "error": "rate_limit"})).await;
-    comes("it failed", &|r| r.turn_ended).await;
+    comes(&b, "it failed", |r| r.turn_ended).await;
     assert_eq!((status().as_str(), b.told()), ("IN PROGRESS", vec!["failed".to_string()]));
     // the human's next one is the task's again
     b.hook("UserPromptSubmit", json!({"turn": "t3", "prompt": "Go on"})).await;
-    comes("the human's turn runs", &|r| !r.report_turn && !r.turn_ended).await;
+    comes(&b, "the human's turn runs", |r| !r.report_turn && !r.turn_ended).await;
     b.hook("StopFailure", json!({"turn": "t3", "error": "rate_limit"})).await;
-    comes("it failed too", &|r| r.turn_ended).await;
+    comes(&b, "it failed too", |r| r.turn_ended).await;
     assert_eq!(status(), "FAILED");
     hearing.abort();
 }
@@ -213,7 +288,7 @@ async fn ac334_the_plan_s_question_ends_no_report_and_its_answer_is_none() {
     b.hook("Stop", json!({"turn": "t2", "stop_check": true, "stop_active": true})).await;
     assert_eq!(b.told(), ["given"]);
     let until = b.stage.app.tasks.with(|tx| tx.query_row("SELECT json_extract(data, '$.place.until') FROM boss_wakes WHERE kind = 'report'", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
-    assert!((before - 5000..=before + 1000).contains(&until), "{until} {before}");
+    assert!((before - 5000..=before).contains(&until), "{until} {before}");
 }
 
 /// Work the report's own turn started in the background, by the IDs its Stop lists, keeps the request open.
