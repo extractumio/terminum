@@ -96,6 +96,8 @@ pub struct Boss {
     clocks: Mutex<HashMap<String, looks::Clock>>,
     /// the conversations of the seats that end and begin (AC-325)
     chapters: chapters::Chapters,
+    /// what the owner's pages typed for the seats, in one lane each: whichever page of theirs typed it
+    pub(crate) lanes: Mutex<crate::page::typing::Queue>,
     /// the briefs answered whose conversation did not go on yet, by project (AC-320)
     answered: Mutex<HashMap<String, brief::Answered>>,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
@@ -118,6 +120,11 @@ impl Boss {
 
     fn holds_pane(&self, key: &str, project: &str) {
         self.panes.lock().insert(key.to_string(), project.to_string());
+    }
+
+    /// The project whose seat pane `key` is.
+    pub(crate) fn seat_of(&self, key: &str) -> Option<String> {
+        self.panes.lock().get(key).cloned()
     }
 
     /// Whether `key` is the pane of a seat that is on, or whose agent is ending.

@@ -6,10 +6,13 @@
 
 mod hold;
 mod kept;
+pub(crate) mod late;
 pub(super) mod open;
 mod size;
 #[cfg(test)]
 mod keys_tests;
+#[cfg(test)]
+mod late_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,12 +29,12 @@ use super::start::{Place, MARK};
 use super::{brief, lives, typing, Seen};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
-use crate::dispatcher::{by_hand_since, human_at, human_since as typed_since, read_screen, same_prompt, scale, type_into_seat, SeatMiss as Miss};
+use crate::dispatcher::{by_hand_since, human_at, human_since, read_screen, same_prompt, scale, type_into_seat, Keys, SeatMiss as Miss};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tmux::Server;
 
-pub(super) use hold::{gone, held, keep, let_go, queued, starts};
+pub(super) use hold::{held, keep, let_go, let_in, queued, starts};
 pub(super) use kept::{before, heard as of_hook, Begins, Chapter, Heard, Said, COLUMN};
 
 /// The words that ask for a chapter's note: fixed, nothing of the project's in them (CLAUDE.md §2).
@@ -108,6 +111,19 @@ pub(super) async fn watch(app: &Shared, s: &Seat, seen: Seen, place: Option<&Pla
     let Some(since) = hold::since(app, &s.project) else {
         return if s.begins.is_some() && seen != Seen::Unread { cut(app, s, place, calm).await } else { Ok(false) };
     };
+    if s.state == State::On && (seen == Seen::Gone || hold::astray(app, &s.project, s.pane.as_deref())) {
+        hold::let_in(app, &s.project);                 // its pane is another's by now, or none: they are told lost (late.rs)
+        return Ok(false);
+    }
+    if !hold::queued(app, &s.project) {
+        if late::coming(app, &s.project) {
+            return Ok(false);
+        }
+        let project = s.project.clone();
+        store(app, move |tx| kept::went_in(tx, &project)).await?;
+        hold::gone(app, &s.project);
+        return Ok(true);
+    }
     let asks = match place {
         Some((server, pane)) => matches!(read_screen(server, pane, "claude").await, Ok(Screen::Asks)),
         None => false,
@@ -148,7 +164,7 @@ pub(super) async fn step(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &st
         return Ok(Some(true));
     }
     let compacted = s.heard && s.owed.is_none() && s.chapter.as_ref().is_some_and(|c| c.compacted);
-    let due = compacted && app.hooks.turn_ended(&key).is_some() && may(app, s, &key);
+    let due = compacted && app.hooks.turn_over(&key) && may(app, s, &key);
     Ok((due && ask(app, s, server, pane, Why::Compacted).await?).then_some(true))
 }
 
@@ -177,7 +193,7 @@ async fn ask(app: &Shared, s: &Seat, server: &Server, pane: &str, why: Why) -> R
         app.boss.chapters.asked.lock().insert(s.project.clone(), Asked { why, at: Instant::now(), turn: None });
         Ok(())
     };
-    match type_into_seat(app, server, pane, mark(s), NOTE, "boss.note", false, go).await {
+    match type_into_seat(app, server, pane, mark(s), NOTE, "boss.note", Keys::Come, go).await {
         Ok(()) => {
             tracing::info!(event = "boss.chapter", project = %s.project, ?why, "asked for its note");
             Ok(true)
@@ -207,7 +223,7 @@ async fn call_off(app: &Shared, s: &Seat, why: &str) -> Result<bool, String> {
 /// owner's word meanwhile, or a turn that does not come or does not end, calls it off. Whether it did anything.
 async fn noted(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str, asked: Asked) -> Result<bool, String> {
     let (key, waited) = (server.key(pane), asked.at.elapsed());
-    if typed_since(app, server, pane, asked.at).await {
+    if human_since(app, server, pane, asked.at).await {
         return call_off(app, s, "the owner typed there").await;
     }
     let over = app.hooks.turn_ended(&key).filter(|(_, _, turn, _)| Some(turn) == asked.turn.as_ref());
@@ -225,15 +241,10 @@ async fn clear(app: &Shared, s: &Seat, server: &Server, pane: &str, asked: &Aske
     // a Turn off waits for this, and nothing is typed after it
     let _still = typing::still(app).await;
     let queue = server.typing(pane).lock_owned().await;
-    // a key that waits in the queue now was typed before it: it goes in, and nothing is cleared
-    if typed_since(app, server, pane, asked.at).await {
-        drop(queue);
-        return call_off(app, s, "the owner typed there").await;
-    }
-    keep(app, &s.project, queue, s.chapter.as_ref().map(|c| c.id));
+    keep(app, &s.project, server.key(pane), queue, s.chapter.as_ref().map(|c| c.id));
     let (was, why) = (s.clone(), asked.why.words());
     let go = async { store(app, move |tx| kept::clears(tx, &was, why, ops::now())).await };
-    match type_into_seat(app, server, pane, mark(s), CLEAR, "boss.chapter", true, go).await {
+    match type_into_seat(app, server, pane, mark(s), CLEAR, "boss.chapter", Keys::Held(Some(asked.at)), go).await {
         // it may stand in the box with no Enter: no key of the owner's goes in behind it, and `back` ends the wait
         Err(Miss { why, took: Some(true) }) => tracing::warn!(event = "boss.chapter", project = %s.project, why, "/clear may stand in the box"),
         Err(Miss { why, .. }) => return call_off(app, s, &why).await,
@@ -266,7 +277,7 @@ async fn cut(app: &Shared, s: &Seat, place: Option<&Place>, calm: bool) -> Resul
     let mut queue = None;
     if let Some((server, pane)) = place.filter(|_| calm && s.state == State::On && s.begins == Some(Begins::Cleared)) {
         let held = server.typing(pane).lock_owned().await;
-        let theirs = typed_since(app, server, pane, app.files.started).await || match read_screen(server, pane, "claude").await {
+        let theirs = human_since(app, server, pane, app.files.started).await || match read_screen(server, pane, "claude").await {
             Ok(Screen::Empty | Screen::Unknown) => false,
             Ok(Screen::Holds(text)) => text != CLEAR,  // it ended before the Enter
             Ok(Screen::Asks) | Err(_) => true,
@@ -280,7 +291,7 @@ async fn cut(app: &Shared, s: &Seat, place: Option<&Place>, calm: bool) -> Resul
     app.boss.chapters.cuts.lock().insert(s.project.clone(), Instant::now());
     tracing::warn!(event = "boss.chapter", project = %s.project, again = queue.is_some(), "a new conversation was cut short");
     if let Some(queue) = queue {
-        keep(app, &s.project, queue, None);
+        keep(app, &s.project, s.pane.clone().unwrap_or_default(), queue, None);
         super::again(app, s, place.cloned(), "terminumd restarted as a new conversation began", None).await?;
     }
     Ok(true)
@@ -299,7 +310,7 @@ pub(super) async fn started(app: &Shared, project: &str) -> Result<(), String> {
 pub(super) fn hook(app: &Shared, project: &str, key: &str, ev: &Value) {
     let of = |field: &str| ev[field].as_str().unwrap_or_default();
     let said = match of("event") {
-        "SessionStart" | "UserPromptSubmit" if brief::asks(of("prompt")) => Said::Taken,
+        "SessionStart" | "UserPromptSubmit" if let Some(chapter) = brief::asked(of("prompt")) => Said::Taken(chapter),
         "PreCompact" | "PostCompact" => Said::Compacts,
         "SessionStart" if of("source") == "compact" => Said::Compacts,
         "SessionStart" | "UserPromptSubmit" => Said::Runs,
@@ -311,9 +322,6 @@ pub(super) fn hook(app: &Shared, project: &str, key: &str, ev: &Value) {
     let heard = |said| lives::Said::Seat(Heard { project: project.into(), key: key.into(), session: of("session").into(), said, at: ops::now() });
     if said != Said::Runs {
         lives::push(app, heard(Said::Runs));           // each names the conversation that goes on
-    }
-    if said == Said::Taken {
-        hold::let_in(app, project);
     }
     lives::push(app, heard(said));
 }

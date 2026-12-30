@@ -377,6 +377,8 @@ Scenario: AC-325 edge — his keys around the rotation
   Then the rotation is called off for 10 minutes
   When he types after it and before the brief is taken
   Then his keys are held on the pane's typing queue and go in after the brief; the row says "Starting a new chapter…"
+  When keys that waited cannot go in: the seat's pane is gone or another's, its agent ended, `/clear` stands in its box, or tmux refuses them
+  Then they are typed nowhere, the page that typed them says so, and the row says "A new chapter was cut short: …" as below
   When terminumd restarts between `/clear` and the brief's taking
   Then the seat starts as after an exit (AC-318) and its row says, until he types there again: "A new chapter was cut short: what you typed around 10:15 may not have reached the Boss."
 
@@ -802,7 +804,8 @@ in this one shows both texts before the next save. The Boss's model reads every 
 a save with a secret by its shape is refused, the line quoted with its value left out. Words are counted with twelve characters as
 one at least: a text with no spaces is bounded too.
 A chapter owes its brief from its beginning until the Boss went on after get_brief's answer: the next hook or call of its
-main agent, but a new prompt or a call that failed, which say that the turn or the answer was cut. The seat's hooks are kept in the
+main agent, but a new prompt or a call that failed, which say that the turn or the answer was cut, and the hook of a call that begins, which may
+be get_brief's own, late. Two that read it at once are told of the wakes once. The seat's hooks are kept in the
 order they came. terminumd types the prompt once the agent stands idle
 at an empty box, again after 60 s while the brief is unread, three times at most; unread 180 s after the last, the seat's
 row says "The Boss has not read its brief: press Restart"; a prompt tmux did not take into the box costs no try. get_brief gives the brief of the chapter that goes on alone, as often as
@@ -821,8 +824,8 @@ Store: tables `boss_constitutions` and `boss_notes`, columns `brief…` of `boss
 queue. Into the seat: the brief's prompt, "Look.", a wake's words, the note request, `/clear`: fixed
 words alone, their facts, the owner's answers and remarks among them, carried by the prompt hook's
 added context, never typed. There the gate goes by the seat's mark in place of a run's, and by the idle agents' exit's checks
-(`terminum-agents.md` AC-153): Claude Code in front, its turn over, its box empty, no key of a human's in the two seconds before; a key at a terminal
-attached by hand between the paste and the Enter keeps the Enter from going. Into another session:
+(`terminum-agents.md` AC-153): Claude Code in front, its turn over, its box empty, no key of a human's in the two seconds before. Between the paste and the Enter a
+key from a page waits on the queue and goes in behind them; one at a terminal attached by hand, which waits for nothing, keeps the Enter from going. Into another session:
 the first line and the Boss's text (AC-322), or the first line and the report's fixed words (AC-334), which `CLAUDE.md` §2 and
 `SECURITY.md` name once it is built.
 
@@ -861,16 +864,17 @@ session's in `judged` of `sessions.rs`).
 
 **Chapters (AC-325).** A chapter is one conversation of the seat, by its hooks: its number, cause, dates, note, and the size it started
 at. The size is read at a turn's end from the transcript's last lines, once the brief is read: the tokens the last message of the main
-agent read, cached or not, never a sum. The rotation is one row of the journal, open from the note's request to the brief's: it says why,
+agent read, cached or not, never a sum; for a minute after the turn's end, as those lines may come late. The rotation is one row of the journal, open from the note's request to the brief's: it says why,
 and how it ended. The request goes as a look would; what follows it waits for that turn's end, with a note or none. It is called off, for
 ten minutes, by a human's key or prompt since the request, a turn that failed or did not end in ten minutes, a request not taken in one, and
 whatever keeps the gate from typing. `/clear` that may stand in the box with no Enter is awaited as one that went, and no key of the owner's goes
 in behind it: once no conversation came of it in 30 s the seat's agent is started anew, unless other words stand in the box or the owner pressed a key
 at a terminal attached by hand since.
 From before `/clear` is typed terminumd holds the pane's typing queue, having looked for the owner's keys once more with it in hand, and from
-before the agent is started, whoever starts it: his keys wait in it, on a lane of his page that holds up no other pane's and outlives the page, and go in
-the moment the hook says that the brief's prompt was taken. The store knows of the hold before it matters and until it is over, so a terminumd
-that starts and finds one it does not hold knows that the keys were lost with the one before: it says when, and starts a cleared seat's agent anew unless
+before the agent is started, whoever starts it: his keys wait in it, on the seat's own lane, one for all his pages, which holds up no other pane's and
+outlives them, and go in once the store has the hook's word that the prompt of this chapter's brief was taken. The hold is that of the pane the seat
+has: one of another is let go. As they go in, what waited a second or more is looked at again: the seat's pane, its mark, its agent, no `/clear` in the box. The
+store knows of the hold before it matters and until they went, so a terminumd that starts and finds one it does not hold knows that the keys were lost with the one before: it says when, and starts a cleared seat's agent anew unless
 he typed there since or words stand in its box. The hold ends without a brief, and the keys go in, when the Boss is turned off, the agent does not start or asks a question of its
 own, or two minutes passed.
 A compaction is told by the client's hooks before it and after it, in a turn or, asked for by the owner, between two; either leaves the chapter
@@ -989,7 +993,7 @@ once another stands under its name.
 | Digest | 60 lines; 9,000 characters, beside a wake's facts 3,000; a wake's screen excerpt 40 lines |
 | Wake | a turn's end unanswered 5 minutes; a subagent silent 20 minutes; those waiting joined; behind the owner's draft his own answers all kept, ten of the others; 9,000 characters of facts a prompt, 30,000 a brief; facts not printed typed again after 1 to 15 minutes |
 | The owner's turn | a mark lives 10 s |
-| Chapter | soft: start + 40,000 tokens; hard: start + 100,000; a note of 300 words; the owner quiet for 10 minutes; the request taken within 60 s, answered within 10 minutes; back within 30 s of `/clear`; the owner's keys held for 2 minutes at most |
+| Chapter | soft: start + 40,000 tokens; hard: start + 100,000; a note of 300 words; the owner quiet for 10 minutes; the request taken within 60 s, answered within 10 minutes; back within 30 s of `/clear`; the owner's keys held for 2 minutes at most; the transcript read for 60 s after a turn's end |
 | Seat | three failed starts in 10 minutes stop the restarts; a start failed when its agent reported no session, or ended, within 60 s of it; one whose screen asks a question of its own, or holds the owner's draft, is waited for |
 | Typed text | 2,000 characters; one kept a session; 24 hours; 60 s after a human's key |
 | History | 50 turns a call; 100 rows of a turn, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days, a line cut at 300 characters; each call 200 MB, 10 s, and 2 s more to look a Codex rollout through for its subagents' names |
@@ -1035,7 +1039,7 @@ it read, with the owner there to see it.
 - [x] AC-322 — typed, kept, refused and the human first in `scripts/e2e_boss_typing.py` on a private tmux with stand-in agents, a worker's session, a restart of terminumd and the off among them; what is refused, dropped, cut off and said in the journal in `dispatcher::answer::tests::boss_text`; the paragraph in `cli::mcp::tests::boss`, followed by a real model in the same script behind `TM_TEST_REAL_BOSS`; the panel and the row in `webBossPanel` and `webBoss` of `web/test/e2e_all.mjs`.
 - [ ] AC-323 — a turn's end, a task that waits, a silent subagent and a remark, each once with its facts, joined, behind the owner's draft, passed, over a restart of terminumd, none while off and the last 15 minutes in the brief, in `scripts/e2e_boss_wakes.py` on a private tmux with stand-in agents; Claude Code giving its model all of them whole in the same script; what ends a wake, the clocks, the facts' room and their receipt in `boss::wakes::tests`. Open: the events and facts of §7's first row of AC-323.
 - [ ] AC-324 — the two rhythms, each line of the digest, what is cut and what stays due, the pause, the missed look's restart and one report, the tokens and the acts under a look in `boss::looks` tests with a clock of their own; both rhythms, the digest by the prompt hook and with a wake, the draft, the Boss's turn and a seat that takes none in `scripts/e2e_boss_look.py` on a private tmux with stand-in agents; Claude Code answering a quiet look in one model call, and one that acts, on a stand-in for its model in the same script, a real model behind `TM_TEST_REAL_BOSS`; the panel in `webBossPanel` of `web/test/e2e_all.mjs`. Open: the expected process of §7's first row of AC-324.
-- [x] AC-325 — a rotation at the soft size with its note, its open list and its row, the owner's keys before `/clear`, after it, over a closed page and at the agent's start, terminumd restarted in between, a `/clear` with no new conversation, the long conversation's row and the compaction in `scripts/e2e_boss_chapters.py` on a private tmux with a stand-in agent, Claude Code itself on a stand-in for its model, a real model behind `TM_TEST_REAL_BOSS`; a key that waits as `/clear` is due, one at a terminal attached by hand, words in the box, a restart he typed after, a `/clear` with no Enter and what ends a hold in `boss::chapters` tests, with the note, the size and the open list; the lane in `page::typing` tests, a message's size in `cli::hooktokens`; the row's press and Past chapters in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
+- [x] AC-325 — a rotation at the soft size with its note, its open list and its row, the owner's keys before `/clear`, after it, over closed pages and at the agent's start, terminumd restarted in between, a `/clear` with no new conversation, the long conversation's row and the compaction, in a turn and between two, in `scripts/e2e_boss_chapters.py` on a private tmux with a stand-in agent, Claude Code itself on a stand-in for its model, a real model behind `TM_TEST_REAL_BOSS`; a key that waits as `/clear` is due, one at a terminal attached by hand, words in the box, a restart he typed after, a `/clear` with no Enter, what ends a hold, words that waited for a pane that is another's by then and a terminumd that ends as they go in in `boss::chapters` tests, with the note, the size and the open list; the lane in `page::typing` tests, a message's size in `cli::hooktokens`; the row's press and Past chapters in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
 - [ ] AC-326 — the card's fields, its answer taken once, its line, its count and its close, each refusal of an answer by both tools, a kept text's and a subtask's, a human's kept answer and waiting run, and each way of a reversal with what it calls off in `roles::boss::tests::answers`; a run that did not start in `dispatcher::api::manager_tests`; a question answered by a rule, reversed by the owner, and a card asked and answered in `scripts/e2e_boss_questions.py` on a private tmux with stand-in agents; For you and Wrong in `webBossCards`, the banner's line in `webTaskLines` of `web/test/e2e_all.mjs`, wide and phone. Open: §7's first two rows of AC-326.
 - [x] AC-327 — the second line on each text and prompt, whose work a session, a run and a task are, over waits, a schedule's run and Auto-Dispatcher's round in `boss::led::tests`, `roles::boss::tests::answers` and `dispatcher::fire::tests`; each kind of held commit, one that replaces or carries it, the batch parted at its choice and before its publish, Release bound to its commit, the refusals, a fact that cannot be read in `integrate::held::tests`; a commit held, told to the Boss, refused under another commit's name and landed by Release in `scripts/e2e_boss_questions.py`, on a private tmux and a private remote; the keys and words in `webCardKeys` and `webBoss` of `web/test/e2e_all.mjs`, wide and phone; the default rules' words in `boss::constitution::tests`.
 - [x] AC-330 — both agents' lines, turns, rows, items, subagents, the search, a file half written, cut, copied, swapped or out of its folder against fixture transcripts in `transcript::tests`; whose time it is over a move, a restore, a resume elsewhere and 30 days in `boss::lives::tests`; each tool's answer, its cursor, the card, the seat's chapters, typed prompts and secrets left out in `roles::bossread::tests` and `roles::bossfind::tests`; the cursor over a restart of terminumd, a chapter, and Claude Code's own session on a stand-in for its model, its clear and its closed terminal, in `scripts/e2e_boss_history.py`; a host's through its Agent in `scripts/e2e_remote_boss.py`, whose route no page reaches in `routes::tests`.

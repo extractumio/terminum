@@ -96,7 +96,7 @@ async fn run(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> Result
         _ => opened(app, &project, &name).await?,
     };
     let key = server.key(&pane);
-    chapters::starts(app, &project, &server, &pane, fresh).await;
+    chapters::starts(app, &project, &server, &pane).await;
     let run = window_command(&folder, &line, &tmux_of(&server), "seat");
     let (a, p, k, m, w, y) = (app.clone(), was.clone(), key.clone(), mark.clone(), words, why.to_string());
     // a session of its project first: a full project has no place for it

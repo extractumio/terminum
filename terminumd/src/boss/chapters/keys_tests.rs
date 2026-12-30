@@ -94,7 +94,7 @@ fn cleared(app: &Shared) {
 /// It does, and his keys wait.
 async fn clearing(app: &Shared, stage: &Stage) {
     cleared(app);
-    keep(app, "b", stage.server.typing(&stage.pane).lock_owned().await, now(app).chapter.map(|c| c.id));
+    keep(app, "b", now(app).pane.unwrap(), stage.server.typing(&stage.pane).lock_owned().await, now(app).chapter.map(|c| c.id));
 }
 
 #[tokio::test]
@@ -116,13 +116,13 @@ async fn ac325_a_key_at_a_terminal_attached_by_hand_keeps_the_words_from_going()
     let _ = client.stdin.as_mut().unwrap().write_all(b"x");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let goes = async { Ok(()) };
-    let went = type_into_seat(&app, &stage.server, &stage.pane, (MARK, "mark"), CLEAR, "boss.chapter", true, goes).await;
+    let went = type_into_seat(&app, &stage.server, &stage.pane, (MARK, "mark"), CLEAR, "boss.chapter", Keys::Held(Some(at)), goes).await;
     clearing(&app, &stage).await;
     let ended = back(&app, &now(&app), &stage.server, &stage.pane, at).await;
     let _ = client.kill();
     let _ = client.wait();
     assert!(there, "a terminal shows the pane");
-    assert_eq!(went.err().map(|miss| (miss.why, miss.took)), Some(("a human typed in it".to_string(), None)), "his keys there wait on no queue");
+    assert_eq!(went.err().map(|miss| (miss.why, miss.took)), Some(("the owner typed there".to_string(), None)), "his keys there wait on no queue");
     assert!(ended.unwrap() && !held(&app, "b"), "nor is its agent ended over what they did");
     assert_eq!(rows(&app)[0].2, "Called off: no new conversation came of /clear, and the owner typed there.");
 }

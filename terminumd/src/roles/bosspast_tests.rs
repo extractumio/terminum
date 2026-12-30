@@ -174,7 +174,12 @@ async fn ac320_a_brief_whose_answer_was_cut_is_owed_still() {
     b.brief(1).await;
     assert!(brief::went_on(&b.app, "api", Some(TWO)).is_none() && b.owed());
     hook("Notification");
-    b.goes_on().await;
+    hook("PreToolUse");                                // the brief's own call, its hook late
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(b.owed(), "nothing came of the answer yet");
+    let stored = brief::went_on(&b.app, "api", Some(ONE)).unwrap();
+    hook("UserPromptSubmit");                          // the next one, before the store has it
+    stored.await.unwrap();
     assert!(!b.owed(), "it went on");
 }
 

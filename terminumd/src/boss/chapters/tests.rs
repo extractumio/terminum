@@ -49,12 +49,14 @@ async fn ac325_a_rotation_ends_one_chapter_and_the_next_says_why() {
     assert!(heard(&app, "next", Said::Runs, NOW + 6));
     assert_eq!((cause(&app).as_str(), says(&app).as_str()), ("the conversation had grown long", "Starting a new chapter…"), "until its brief is taken");
     // the prompt of another conversation takes no brief of this one's
-    assert!(!heard(&app, "boss", Said::Taken, NOW + 7));
-    assert!(now(&app).begins.is_some());
-    assert!(heard(&app, "next", Said::Taken, NOW + 8));
+    let id = now(&app).chapter.unwrap().id;
+    assert!(!heard(&app, "boss", Said::Taken(id), NOW + 7) && !heard(&app, "next", Said::Taken(id - 1), NOW + 7), "nor does another chapter's prompt");
+    assert_eq!(now(&app).begins, Some(Begins::Cleared));
+    assert!(heard(&app, "next", Said::Taken(id), NOW + 8));
+    assert_eq!(now(&app).begins, Some(Begins::Started), "until the owner's keys went in; nothing starts over for them");
+    app.tasks.with(|tx| kept::went_in(tx, "b")).unwrap();
     assert_eq!((now(&app).begins, says(&app).as_str()), (None, ""));
     assert_eq!(rows(&app)[0].2, "Conversation 2 goes on, the note of the one before in its brief.");
-    let id = now(&app).chapter.unwrap().id;
     let note = app.tasks.with(|tx| kept::before(tx, "b", id)).unwrap();
     assert_eq!(note.as_deref(), Some("Asked for the refunds; API_TOKEN=[redacted] is theirs."));
     // the owner's own /clear is no rotation
@@ -196,23 +198,29 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
     let seat = now(&app);
     assert_eq!(row(&seat, false, false, true)["press"], "restart");
     assert_eq!(row(&seat, false, false, false)["press"], json!(null));
-    // once it stood still after a turn's end it is asked about at the next one's
+    // its last lines may come after a turn's end: a minute later it is asked about at the next one's
     let long = "The Boss's conversation is long".to_string();
     assert_eq!(measured().await, (false, true, long.clone()));
-    transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 60_000]);
-    assert_eq!(measured().await, (false, true, long));
+    transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 91_000]);
+    assert_eq!(measured().await, (true, false, String::new()), "it had stood still at one look");
+    let later = || app.boss.chapters.sizes.lock().get_mut("b").unwrap().ended_at(Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+    later();
+    transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 91_000, 152_000]);
+    assert_eq!(measured().await, (false, false, String::new()));
     over("p2");
+    assert_eq!(measured().await, (true, true, long));
+    transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 91_000, 152_000, 60_000]);
     assert_eq!(measured().await, (true, false, String::new()));
     // the next conversation has a size of its own
     assert!(heard(&app, "next", Said::Runs, NOW));
     assert!(!size::grown(&app, &now(&app)) && says(&app).is_empty());
 }
 
-/// A hook of the seat's agent.
-fn hook(app: &Shared, event: &str, session: &str, more: serde_json::Value) {
+/// A hook of the agent in the seat's pane `key`.
+pub(super) fn hook(app: &Shared, key: &str, event: &str, session: &str, more: serde_json::Value) {
     let mut ev = json!({"event": event, "session": session, "agent": "claude"});
     ev.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-    super::super::heard(app, SEAT, &ev);
+    super::super::heard(app, key, &ev);
 }
 
 #[tokio::test]
@@ -220,7 +228,7 @@ async fn ac320_the_seat_s_hooks_are_kept_in_the_order_they_came() {
     let app = billing("chapters-order");
     app.boss.took(&[now(&app)]);
     for n in 0..20 {
-        hook(&app, "SessionStart", &format!("s{n}"), json!({"source": "clear"}));
+        hook(&app, SEAT, "SessionStart", &format!("s{n}"), json!({"source": "clear"}));
     }
     lives::caught_up(&app).await.unwrap();
     let list = app.tasks.with(|tx| seat::chapters(tx, "b")).unwrap();
@@ -233,21 +241,26 @@ async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     let app = billing("chapters-hold");
     app.boss.took(&[now(&app)]);
     let queue = Arc::new(tokio::sync::Mutex::new(()));
-    keep(&app, "b", queue.clone().lock_owned().await, Some(1));
+    keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, Some(1));
     let was = now(&app);
     app.tasks.with(|tx| kept::clears(tx, &was, "x", NOW)).unwrap();
-    hook(&app, "SessionStart", "next", json!({"source": "clear"}));
-    hook(&app, "UserPromptSubmit", "next", json!({"prompt": "my own words"}));
+    hook(&app, SEAT, "SessionStart", "next", json!({"source": "clear"}));
+    hook(&app, SEAT, "UserPromptSubmit", "next", json!({"prompt": "my own words"}));
     lives::caught_up(&app).await.unwrap();
     assert!(queue.try_lock().is_err() && held(&app, "b"), "no brief was taken yet");
+    let asks = |id: i64| hook(&app, SEAT, "UserPromptSubmit", "next", json!({"prompt": format!("Your brief is brief_{id}. Read it whole with it")}));
     let id = now(&app).chapter.unwrap().id;
-    hook(&app, "UserPromptSubmit", "next", json!({"prompt": format!("Your brief is brief_{id}. Read it whole with it")}));
-    assert!(queue.try_lock().is_ok(), "at once");
+    asks(id - 1);
     lives::caught_up(&app).await.unwrap();
+    assert!(queue.try_lock().is_err(), "an older conversation's brief, which it is refused");
+    asks(id);
+    lives::caught_up(&app).await.unwrap();
+    assert!(queue.try_lock().is_ok() && held(&app, "b") && now(&app).begins == Some(Begins::Started), "the store forgets it once they went");
+    assert!(watched(&app).await);
     assert!(!held(&app, "b") && now(&app).begins.is_none());
     // one that is over takes no newer one with it
-    keep(&app, "b", queue.clone().lock_owned().await, None);
-    gone(&app, "b");
+    keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, None);
+    hold::gone(&app, "b");
     assert!(held(&app, "b"));
     let_go(&app, "b", Outcome::Partly, "x".into()).await.unwrap();
     assert!(!held(&app, "b") && queue.try_lock().is_ok());
@@ -270,7 +283,7 @@ async fn ac325_his_keys_wait_for_no_conversation_that_does_not_come() {
         let app = billing(&format!("chapters-watch-{case}"));
         let (queue, seat) = (Arc::new(tokio::sync::Mutex::new(())), now(&app));
         app.tasks.with(|tx| { kept::asks(tx, &seat, "x", NOW)?; kept::clears(tx, &seat, "x", NOW) }).unwrap();
-        keep(&app, "b", queue.clone().lock_owned().await, Some(1));
+        keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, Some(1));
         assert!(!watched(&app).await && queue.try_lock().is_err(), "{case}: it may come yet");
         sql_of(&app, change);
         was(&app, seconds);

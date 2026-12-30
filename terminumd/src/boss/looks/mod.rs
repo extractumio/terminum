@@ -156,7 +156,7 @@ async fn miss(app: &Shared, s: &Seat, server: &Server, pane: &str) -> Result<boo
         // kept with the start it makes: one that cannot be made is a failed start, as any (AC-318)
         let mut was = s.clone();
         was.missed = Some(Missed::Restarted);
-        super::chapters::keep(app, &s.project, queue, None);
+        super::chapters::keep(app, &s.project, server.key(pane), queue, None);
         super::again(app, &was, Some(place), &none_since(s.digest, ops::now()).to_lowercase(), None).await?;
         return Ok(true);
     }

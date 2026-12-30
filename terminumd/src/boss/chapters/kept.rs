@@ -73,7 +73,16 @@ pub(super) fn clears(tx: &Transaction, was: &Seat, why: &str, at: i64) -> Result
 
 /// The owner's keys wait for the seat's new conversation no more, and a rotation under way ends so, `words` in its row.
 pub(super) fn over(tx: &Transaction, project: &str, outcome: Outcome, words: &str, at: i64) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET begins_at = NULL, begins_why = NULL WHERE project = ?1", [project]).map_err(sql)?;
+    went_in(tx, project)?;
+    ended(tx, project, outcome, words, at)
+}
+
+/// None of the owner's keys waits for the seat's new conversation any more.
+pub(super) fn went_in(tx: &Transaction, project: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_seats SET begins_at = NULL, begins_why = NULL WHERE project = ?1", [project]).map(drop).map_err(sql)
+}
+
+fn ended(tx: &Transaction, project: &str, outcome: Outcome, words: &str, at: i64) -> Result<(), String> {
     for row in ops::rows(tx, "SELECT id FROM boss_journal WHERE project = ?1 AND kind = 'seat' AND what = ?2 AND outcome IS NULL", (project, ROTATION), |r| r.get::<_, i64>(0))? {
         journal::end(tx, row, outcome, words, None, at)?;
     }
@@ -90,6 +99,11 @@ pub(super) fn cut(tx: &Transaction, was: &Seat, at: i64) -> Result<bool, String>
     Ok(cut)
 }
 
+/// Keys the owner typed at `at` did not reach the seat of `project`: its row says so, as of a conversation cut short.
+pub(super) fn lost(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
+    tx.execute("UPDATE boss_seats SET cut_at = ?2 WHERE project = ?1", (project, at)).map(drop).map_err(sql)
+}
+
 /// The owner typed into the seat again since one was cut short.
 pub(super) fn typed_again(tx: &Transaction, project: &str) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET cut_at = NULL WHERE project = ?1", [project]).map(drop).map_err(sql)
@@ -100,8 +114,8 @@ pub(super) fn typed_again(tx: &Transaction, project: &str) -> Result<(), String>
 pub enum Said {
     /// it goes on in the seat
     Runs,
-    /// it took the prompt of its brief
-    Taken,
+    /// it took the prompt of this chapter's brief
+    Taken(i64),
     /// its client compacts it, or has
     Compacts,
 }
@@ -123,12 +137,17 @@ pub(in crate::boss) fn heard(tx: &Transaction, h: &Heard) -> Result<bool, String
     }
     let Some(seat) = seat::in_pane(tx, &h.key)?.filter(|s| s.state == State::On) else { return Ok(false) };
     let Some(chapter) = seat.chapter.filter(|c| c.session == h.session) else { return Ok(false) };
-    if h.said == Said::Compacts {
+    let Said::Taken(id) = h.said else {
         tx.execute("UPDATE boss_chapters SET compacted = 1 WHERE id = ?1", [chapter.id]).map_err(sql)?;
         return Ok(false);                              // its turn goes on: the beat after its end
+    };
+    if id != chapter.id {
+        return Ok(false);                              // another conversation's prompt, typed again
     }
     let words = format!("Conversation {} goes on, {}.", seat::number(tx, &seat.project, chapter.id)?, if before(tx, &seat.project, chapter.id)?.is_some() { "the note of the one before in its brief" } else { "with no note of the one before" });
-    over(tx, &seat.project, Outcome::Done, &words, h.at)?;
+    ended(tx, &seat.project, Outcome::Done, &words, h.at)?;
+    // begun: a terminumd that ends before the owner's keys went in starts nothing over, and says it (`went_in`)
+    tx.execute("UPDATE boss_seats SET begins_why = NULL WHERE project = ?1", [&seat.project]).map_err(sql)?;
     Ok(seat.begins.is_some())
 }
 

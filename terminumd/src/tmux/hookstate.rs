@@ -420,7 +420,6 @@ impl Hooks {
     }
 
     /// Pane `key`'s agent ended its turn on its hooks' word (terminum-dispatcher.md AC-285, `Rec::over`).
-    #[cfg(test)]
     pub fn turn_over(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.over() == Some(true))
     }

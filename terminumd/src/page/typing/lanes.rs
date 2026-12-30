@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! What a page typed and tmux does not have yet, in lanes: each server's own, and each Boss's seat's own (terminum-boss.md
-//! AC-325), whose keys may wait there for its new conversation.
+//! What was typed and tmux does not have yet, in lanes: a page's for each server, and one for each Boss's seat
+//! (terminum-boss.md AC-325), whose keys may wait there for its new conversation, whichever page typed them.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::tmux::Server;
 #[derive(Clone)]
 pub(super) struct Way {
     pub(super) server: Arc<Server>,
-    /// the key of a Boss's seat: what waits for it holds up no other pane, and goes in though its page closed
+    /// the project whose Boss's seat it is: what waits for it holds up no other pane, and goes in though its page closed
     pub(super) seat: Option<String>,
 }
 
@@ -60,16 +60,21 @@ impl Queue {
         self.lanes.retain(|l| !l.way.is(way));
     }
 
-    /// The first of a lane's items and those of the same pane right behind it; none left: the lane ends with its runner.
+    /// Whether anything typed for the seat of `project` waits, or is on its way.
+    pub(crate) fn seats(&self, project: &str) -> bool {
+        self.lanes.iter().any(|l| l.way.seat.as_deref() == Some(project))
+    }
+
+    /// The first of a lane's items and those of the same pane and page right behind it; none left: the lane ends with its runner.
     pub(super) fn batch(&mut self, way: &Way) -> Option<Vec<Typed>> {
         let at = self.lanes.iter().position(|l| l.way.is(way))?;
         let lane = &mut self.lanes[at];
-        let Some(key) = lane.items.front().map(|t| t.key.clone()) else {
+        let Some((key, page)) = lane.items.front().map(|t| (t.key.clone(), t.page.as_ref().map(|p| p.id))) else {
             self.lanes.remove(at);
             return None;
         };
         let mut out = Vec::new();
-        while lane.items.front().is_some_and(|t| t.key == key) {
+        while lane.items.front().is_some_and(|t| t.key == key && t.page.as_ref().map(|p| p.id) == page) {
             let t = lane.items.pop_front().expect("checked");
             lane.bytes -= t.size();
             out.push(t);

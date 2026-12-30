@@ -220,6 +220,30 @@ async fn ac323_two_that_read_the_brief_at_once_are_told_once() {
 }
 
 #[tokio::test]
+async fn ac323_a_brief_read_as_another_is_taken_tells_of_no_wake_again() {
+    let app = billing("wakes-late-brief");
+    let id = app.tasks.with(|tx| {
+        tx.execute("UPDATE boss_chapters SET brief = 'owed'", []).map_err(sql)?;
+        let row = journal::open(tx, "b", &New { kind: "act", what: "add_comment", ..New::default() }, NOW)?;
+        journal::remark(tx, "b", row, "Never pay twice", NOW)?;
+        tx.query_row("SELECT 'brief_' || id FROM boss_chapters", [], |r| r.get::<_, String>(0)).map_err(sql)
+    }).unwrap();
+    // it has gathered what it tells, and waits for the hooks' turn, held by a thread of the test's
+    let (a, (free, wait), (has, had)) = (app.clone(), std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
+    let holds = std::thread::spawn(move || { let _turn = a.boss.hearing.lock(); has.send(()).unwrap(); wait.recv().unwrap(); });
+    had.recv().unwrap();
+    let a = app.clone();
+    let second = tokio::spawn(async move { brief::read(&a, "b", &id, true).await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    // the first one's answer arrives meanwhile
+    app.tasks.with(|tx| tx.execute("UPDATE boss_chapters SET brief = 'read'", []).map(drop).map_err(sql)).unwrap();
+    free.send(()).unwrap();
+    assert!(!second.await.unwrap().contains("\nNever pay twice"));
+    holds.join().unwrap();
+    assert!(app.boss.answered.lock().is_empty(), "and nothing waits to arrive");
+}
+
+#[tokio::test]
 async fn ac323_a_long_line_is_whole_while_there_is_room_and_said_to_be_cut_when_not() {
     let app = billing("wakes-long");
     let asked = |text: String| {

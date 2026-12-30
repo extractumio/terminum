@@ -146,13 +146,17 @@ def keys(t, boss, billing, work):
     check("AC-325 it is begun again no sooner than ten minutes later", time.time() - typed >= QUIET - 1, time.time() - typed)
     old = cleared(boss, 1, 10)
     with owner(t, boss, billing) as types:
-        types("What of ")
+        types("What ")
+        time.sleep(0.2)
+        types("of ")
+        time.sleep(0.2)
+    with owner(t, boss, billing) as types:          # his page connected anew
         types("BILL-40?\r")
         said = wait_for(lambda: says(boss), lambda s: s == STARTING, 5)
         held = tmux("capture-pane", "-p", "-t", boss.pane())
     check("AC-325 keys typed after /clear wait, and the row says why", said == STARTING and "What of" not in held, [said, held])
     got = wait_for(boss.prompts, lambda p: p[-1]["text"].endswith("BILL-40?"), 40)
-    check("AC-325 they go in whole after the brief, though their page is closed", got[-1]["text"] == "What of BILL-40?" and got[-2]["text"].startswith("Your brief is brief_2.") and got[-2]["read"], [p["text"][:40] for p in got])
+    check("AC-325 they go in whole after the brief, in his order, though the pages that typed them are closed", got[-1]["text"] == "What of BILL-40?" and got[-2]["text"].startswith("Your brief is brief_2.") and got[-2]["read"], [p["text"][:40] for p in got])
     check("AC-325 none came into the conversation that was cleared", got[-1]["session"] == got[-2]["session"] != old[0], [old, got[-1]["session"]])
     # the agent started again: his keys wait for its brief as well
     before = len(boss.seat.starts())
@@ -228,6 +232,14 @@ def long(t, boss, billing, work):
     briefs(boss, 2)
     rows = wait_for(lambda: turnings(boss), lambda rows: rows[0][1] != "running", 10)
     check("AC-325 at that turn's end it is rotated, whoever typed last, and the journal says why", waited < QUIET + 5 and rows[0][:2] == ("its agent compacted the conversation", "done"), [waited, rows])
+    boss.types("What is next?")
+    wait_for(boss.prompts, lambda p: p[-1]["text"] == "What is next?", 10)
+    time.sleep(1)
+    boss.seat.ask(turn="compact")
+    cleared(boss, 2, 20)
+    briefs(boss, 3)
+    rows = wait_for(lambda: turnings(boss), lambda rows: rows[0][1] != "running", 10)
+    check("AC-325 compacted between two turns, as by his own /compact, it is rotated then", len(rows) == 2 and rows[0][:2] == ("its agent compacted the conversation", "done"), rows)
 
 
 class Rotating(Mind):

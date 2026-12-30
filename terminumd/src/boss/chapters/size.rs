@@ -2,6 +2,8 @@
 //! How large a chapter's conversation is (`terminum-boss.md` AC-325): the tokens its last message read, never the sum of a
 //! session's, against those it started at.
 
+use std::time::{Duration, Instant};
+
 use super::kept::started_at;
 use crate::app::Shared;
 use crate::boss::lives;
@@ -15,6 +17,9 @@ use crate::transcript::place;
 const SOFT: i64 = 40_000;
 const HARD: i64 = 100_000;
 
+/// How long after a turn's end its transcript is looked at for more; then not until another's.
+const SETTLES: Duration = Duration::from_secs(60);
+
 /// A chapter as it was measured last.
 #[derive(Clone, Debug)]
 pub(super) struct Sized {
@@ -23,8 +28,16 @@ pub(super) struct Sized {
     len: u64,
     /// none: no size stood in it
     size: Option<i64>,
-    /// the turn whose end it stood still after: nothing is asked again until another ended
-    settled: Option<String>,
+    /// the turn it was measured after, and when that was first: its last lines may come after its end
+    turn: String,
+    since: Instant,
+}
+
+#[cfg(test)]
+impl Sized {
+    pub(super) fn ended_at(&mut self, at: Instant) {
+        self.since = at;
+    }
 }
 
 impl super::Chapters {
@@ -50,7 +63,8 @@ pub(super) fn grown(app: &Shared, s: &Seat) -> bool {
 pub(super) async fn measure(app: &Shared, s: &Seat, key: &str) -> Result<bool, String> {
     let (Some(chapter), Some((_, _, turn, _)), true) = (s.chapter.clone(), app.hooks.turn_ended(key), s.heard && s.owed.is_none()) else { return Ok(false) };
     let known = app.boss.chapters.sizes.lock().get(&s.project).cloned().filter(|z| z.chapter == chapter.id);
-    if known.as_ref().is_some_and(|z| z.settled.as_ref() == Some(&turn)) {
+    let since = known.as_ref().filter(|z| z.turn == turn).map_or_else(Instant::now, |z| z.since);
+    if since.elapsed() >= SETTLES {
         return Ok(false);
     }
     let session = chapter.session;
@@ -59,8 +73,8 @@ pub(super) async fn measure(app: &Shared, s: &Seat, key: &str) -> Result<bool, S
         let Ok(opened) = place::transcript(&source.agent, &source.path, &source.session, &source.named) else { return Ok(None) };
         let len = opened.meta.len();
         Ok(Some(match known {
-            Some(z) if z.len == len => Sized { settled: Some(turn), ..z },
-            _ => Sized { chapter: chapter.id, len, size: hooktokens::last_message(&source.agent, &opened.file), settled: None },
+            Some(z) if z.len == len => Sized { turn, since, ..z },
+            _ => Sized { chapter: chapter.id, len, size: hooktokens::last_message(&source.agent, &opened.file), turn, since },
         }))
     }).await?;
     let Some(sized) = read else { return Ok(false) };
