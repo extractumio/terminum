@@ -29,6 +29,9 @@ pub(crate) struct Answer {
     rule: String,
     /// the call's row of the journal
     row: i64,
+    /// the owner's own, which he dictated or confirmed: no rule bounds it, and nothing of it is the Boss's (AC-333)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    his: bool,
 }
 
 impl Answer {
@@ -37,11 +40,21 @@ impl Answer {
         let given = |name: &str| args[name].as_str().unwrap_or_default();
         // a rule may come as its line stands, with its number
         let (question, rule) = (one_line(given("question")), rule_of(given("rule")).unwrap_or_default());
-        (!question.is_empty() || !rule.is_empty()).then_some(Answer { question, rule, row })
+        (!question.is_empty() || !rule.is_empty()).then_some(Answer { question, rule, row, his: false })
+    }
+
+    /// The owner's own word, whatever stands open where it goes.
+    pub fn his() -> Answer {
+        Answer { his: true, ..Answer::default() }
+    }
+
+    pub fn is_his(&self) -> bool {
+        self.his
     }
 
     /// `words` as they stand on the task, the rule quoted under them.
     pub fn said(&self, words: &str) -> String {
+        if self.his { return words.trim().into(); }
         format!("{}\n\nBy the standing rule: “{}”", words.trim(), self.rule)
     }
 }
@@ -99,17 +112,20 @@ fn open(tx: &Transaction, tasks: &[String], conversation: Option<&str>) -> Resul
 }
 
 /// Whether the Boss's words may go to the tasks `ids`, with all their runs would bring, and into the session at `place`: a
-/// question of the owner's stands in none, but the one `answer` is to, and the owner decided against it in none.
+/// question of the owner's stands in none, but the one `answer` is to, and the owner decided against it in none. His own
+/// words go anywhere but over an answer a human gave.
 pub(crate) fn may(tx: &Transaction, project: &str, ids: &[String], place: Place, answer: Option<&Answer>) -> Result<(), String> {
     let mut keys: Vec<String> = Vec::new();
     for id in ids {
         keys.extend(goes_with(tx, id)?.into_iter().map(|t| t.key));
     }
-    acts(tx, &keys, place)?;
+    let his = answer.is_some_and(Answer::is_his);
+    if !his { acts(tx, &keys, place)?; }
     let open = open(tx, &keys, place.conversation)?;
     if open.iter().any(|q| q.kept) {
         return Err("A human answered this question: their answer goes in as soon as its session can take it.".into());
     }
+    if his { return Ok(()) }
     let theirs = || if open.is_empty() { Ok(()) } else { Err(OWNERS.to_string()) };
     let Some(answer) = answer else { return theirs() };
     if answer.question.is_empty() {
@@ -124,7 +140,7 @@ pub(crate) fn may(tx: &Transaction, project: &str, ids: &[String], place: Place,
 
 /// Whether `answer`'s question was asked in `conversation`: an answer typed elsewhere reaches nobody who asked.
 pub(super) fn asked_there(tx: &Transaction, answer: &Answer, conversation: &str) -> Result<(), String> {
-    if crate::tasks::choices::asked_in(tx, &answer.question)?.as_deref() == Some(conversation) { Ok(()) } else { Err("The question was asked in another session: answer it there, or with run_task.".into()) }
+    if answer.his || crate::tasks::choices::asked_in(tx, &answer.question)?.as_deref() == Some(conversation) { Ok(()) } else { Err("The question was asked in another session: answer it there, or with run_task.".into()) }
 }
 
 /// Refused while a day has not gone by since the owner decided otherwise on one of the tasks `keys`, a task of
@@ -138,6 +154,7 @@ pub(crate) fn acts(tx: &Transaction, keys: &[String], place: Place) -> Result<()
 
 /// `answer` goes to its agent with run `run`: from here on it counts.
 pub(crate) fn given(tx: &Transaction, answer: &Answer, run: &str) -> Result<(), String> {
+    if answer.his { return Ok(()) }
     record(tx, answer, Some(run), Place::default())?;
     met(tx, answer)
 }
@@ -169,6 +186,7 @@ pub(crate) fn missed(tx: &Transaction, run: &str) -> Result<(), String> {
 
 /// A text that answers went into its session: as a run's answer, a comment of the Boss's on the task, which goes on.
 pub(super) fn typed(tx: &Transaction, text: &kept::Kept, answer: &Answer) -> Result<(), String> {
+    if answer.his { return Ok(()) }
     let (user, at) = (seat::user(tx, &text.project)?.0, ops::now());
     record(tx, answer, None, Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) })?;
     let task: String = tx.query_row("SELECT t.slug FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?1", [&answer.question], |r| r.get(0)).map_err(sql)?;
@@ -217,7 +235,9 @@ fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at
             keys.push(ops::key_of(tx, &id)?);
         }
     }
-    kept::decided(tx, project, &keys, Place { conversation: conversation.as_deref(), pane: session.as_deref() })?;
+    let place = Place { conversation: conversation.as_deref(), pane: session.as_deref() };
+    kept::decided(tx, project, &keys, place)?;
+    super::acts::decided(tx, project, &keys, place, at)?;
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 

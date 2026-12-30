@@ -76,6 +76,23 @@ fn ac321_an_upgrade_that_loses_or_changes_a_row_fails_whole() {
     assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was);
 }
 
+/// Every column a row has by then is guarded, one that a later migration added among them.
+#[test]
+fn ac321_an_upgrade_that_loses_what_a_later_column_holds_fails_whole() {
+    let (mut conn, path, _) = journaled("journal-columns");
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    conn.execute_batch("INSERT INTO boss_journal (project, at, kind, what, owner, call) VALUES ('api', unixepoch(), 'act', 'update_schedule', 'confirm', '{}')").unwrap();
+    let whole = "SELECT json_array(id, look, owner, call) FROM boss_journal ORDER BY id";
+    let was = read(&conn, whole);
+    for (what, change) in [("the word", "UPDATE boss_journal SET owner = NULL"), ("the call", "UPDATE boss_journal SET call = NULL"), ("the look", "UPDATE boss_journal SET look = 1"), ("a column", "ALTER TABLE boss_journal DROP COLUMN call")] {
+        // its guards taken away first, as a table made anew would have none
+        let guards = read(&conn, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%boss_journal%'");
+        let step = format!("{}{change};", guards.iter().map(|g| format!("DROP TRIGGER {g};")).collect::<String>()).leak() as &'static str;
+        assert!(upgrade(&mut conn, &path, &MIGRATIONS.iter().copied().chain([step]).collect::<Vec<_>>()).is_err(), "{what}");
+        assert_eq!(read(&conn, whole), was, "{what}");
+    }
+}
+
 /// What the Boss's words set going before the upgrade was not kept, in a run, a wait, a schedule's firing and a queued commit: each
 /// counts as the Boss's work where the project had one, a human's own press aside (AC-327).
 #[test]

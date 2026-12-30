@@ -6,6 +6,7 @@
 
 use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -15,7 +16,7 @@ use crate::slow;
 
 /// The schema's versions, oldest first: `PRAGMA user_version` says how many have run. Append only: a file's name
 /// is not its place, and a database that ran a place runs it never again.
-const MIGRATIONS: [&str; 90] = [include_str!("schema1.sql"), include_str!("schema2.sql"), include_str!("schema3.sql"), include_str!("schema4.sql"), include_str!("schema5.sql"), include_str!("schema6.sql"), include_str!("schema7.sql"), include_str!("schema8.sql"), include_str!("schema9.sql"), include_str!("schema10.sql"), include_str!("schema11.sql"), include_str!("schema12.sql"), include_str!("schema13.sql"), include_str!("schema14.sql"), include_str!("schema15.sql"), include_str!("schema16.sql"), include_str!("schema17.sql"), include_str!("schema18.sql"), include_str!("schema19.sql"), include_str!("schema20.sql"), include_str!("schema22.sql"), include_str!("schema23.sql"), include_str!("schema24.sql"), include_str!("schema21.sql"), include_str!("schema25.sql"), include_str!("schema26.sql"), include_str!("schema27.sql"), include_str!("schema28.sql"), include_str!("schema29.sql"), include_str!("schema30.sql"), include_str!("schema31.sql"), include_str!("schema32.sql"), include_str!("schema33.sql"), include_str!("schema34.sql"), include_str!("schema35.sql"), include_str!("schema36.sql"), include_str!("schema37.sql"), include_str!("schema38.sql"), include_str!("schema40.sql"), include_str!("schema39.sql"), include_str!("schema41.sql"), include_str!("schema42.sql"), include_str!("schema43.sql"), include_str!("schema44.sql"), include_str!("schema45.sql"), include_str!("schema46.sql"), include_str!("schema47.sql"), include_str!("schema48.sql"), include_str!("schema49.sql"), include_str!("schema50.sql"), include_str!("schema51.sql"), include_str!("schema52.sql"), include_str!("schema53.sql"), include_str!("schema54.sql"), include_str!("schema55.sql"), include_str!("schema56.sql"), include_str!("schema57.sql"), include_str!("schema58.sql"), include_str!("schema59.sql"), include_str!("schema60.sql"), include_str!("schema61.sql"), include_str!("schema62.sql"), include_str!("schema63.sql"), include_str!("schema64.sql"), include_str!("schema65.sql"), include_str!("schema66.sql"), include_str!("schema67.sql"), include_str!("schema68.sql"), include_str!("schema69.sql"), include_str!("schema70.sql"), include_str!("schema71.sql"), include_str!("schema72.sql"), include_str!("schema73.sql"), include_str!("schema74.sql"), include_str!("schema75.sql"), include_str!("schema76.sql"), include_str!("schema77.sql"), include_str!("schema78.sql"), include_str!("schema79.sql"), include_str!("schema80.sql"), include_str!("schema81.sql"), include_str!("schema82.sql"), include_str!("schema83.sql"), include_str!("schema84.sql"), include_str!("schema85.sql"), include_str!("schema86.sql"), include_str!("schema87.sql"), include_str!("schema88.sql"), include_str!("schema89.sql"), include_str!("schema90.sql")];
+const MIGRATIONS: [&str; 91] = [include_str!("schema1.sql"), include_str!("schema2.sql"), include_str!("schema3.sql"), include_str!("schema4.sql"), include_str!("schema5.sql"), include_str!("schema6.sql"), include_str!("schema7.sql"), include_str!("schema8.sql"), include_str!("schema9.sql"), include_str!("schema10.sql"), include_str!("schema11.sql"), include_str!("schema12.sql"), include_str!("schema13.sql"), include_str!("schema14.sql"), include_str!("schema15.sql"), include_str!("schema16.sql"), include_str!("schema17.sql"), include_str!("schema18.sql"), include_str!("schema19.sql"), include_str!("schema20.sql"), include_str!("schema22.sql"), include_str!("schema23.sql"), include_str!("schema24.sql"), include_str!("schema21.sql"), include_str!("schema25.sql"), include_str!("schema26.sql"), include_str!("schema27.sql"), include_str!("schema28.sql"), include_str!("schema29.sql"), include_str!("schema30.sql"), include_str!("schema31.sql"), include_str!("schema32.sql"), include_str!("schema33.sql"), include_str!("schema34.sql"), include_str!("schema35.sql"), include_str!("schema36.sql"), include_str!("schema37.sql"), include_str!("schema38.sql"), include_str!("schema40.sql"), include_str!("schema39.sql"), include_str!("schema41.sql"), include_str!("schema42.sql"), include_str!("schema43.sql"), include_str!("schema44.sql"), include_str!("schema45.sql"), include_str!("schema46.sql"), include_str!("schema47.sql"), include_str!("schema48.sql"), include_str!("schema49.sql"), include_str!("schema50.sql"), include_str!("schema51.sql"), include_str!("schema52.sql"), include_str!("schema53.sql"), include_str!("schema54.sql"), include_str!("schema55.sql"), include_str!("schema56.sql"), include_str!("schema57.sql"), include_str!("schema58.sql"), include_str!("schema59.sql"), include_str!("schema60.sql"), include_str!("schema61.sql"), include_str!("schema62.sql"), include_str!("schema63.sql"), include_str!("schema64.sql"), include_str!("schema65.sql"), include_str!("schema66.sql"), include_str!("schema67.sql"), include_str!("schema68.sql"), include_str!("schema69.sql"), include_str!("schema70.sql"), include_str!("schema71.sql"), include_str!("schema72.sql"), include_str!("schema73.sql"), include_str!("schema74.sql"), include_str!("schema75.sql"), include_str!("schema76.sql"), include_str!("schema77.sql"), include_str!("schema78.sql"), include_str!("schema79.sql"), include_str!("schema80.sql"), include_str!("schema81.sql"), include_str!("schema82.sql"), include_str!("schema83.sql"), include_str!("schema84.sql"), include_str!("schema85.sql"), include_str!("schema86.sql"), include_str!("schema87.sql"), include_str!("schema88.sql"), include_str!("schema89.sql"), include_str!("schema90.sql"), include_str!("schema91.sql")];
 
 /// Schema of the task store this binary can read.
 pub(crate) const SCHEMA_VERSION: usize = MIGRATIONS.len();
@@ -39,6 +40,8 @@ enum State {
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
+    /// the last row of the Boss's journal as this terminumd found it
+    journal_found: AtomicI64,
     slow: slow::Throttle,
 }
 
@@ -91,12 +94,12 @@ fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite:
         prune_backups(path);
     }
     let tx = conn.transaction()?;
-    let journal = crate::boss::journal::print(&tx)?;
+    let journal = crate::boss::journal::seal(&tx, None)?;
     for sql in &migrations[version..] {
         tx.execute_batch(sql)?;
     }
     // the owner's record of what the Boss did: no upgrade loses or changes a row of it (terminum-boss.md AC-321)
-    if journal.is_some() && crate::boss::journal::print(&tx)? != journal {
+    if journal.is_some() && crate::boss::journal::seal(&tx, journal.as_ref())? != journal {
         return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT), Some("the upgrade would change the Boss's journal".into())));
     }
     tx.pragma_update(None, "user_version", migrations.len() as i64)?;
@@ -194,8 +197,26 @@ fn state_of(path: &Path) -> State {
 
 impl Store {
     pub fn open(path: PathBuf) -> Store {
-        let state = Mutex::new(state_of(&path));
-        Store { path, state, slow: Default::default() }
+        let store = Store { path, ..Store::absent() };
+        store.opens(&mut store.state.lock());
+        store
+    }
+
+    /// Opens the file, or says why not.
+    fn opens(&self, state: &mut State) {
+        *state = state_of(&self.path);
+        if let State::Open(conn) = state {
+            match crate::boss::journal::last(conn) {
+                Ok(row) => self.journal_found.store(row, Relaxed),
+                Err(e) => *state = State::Failed(message(&e)),
+            }
+        }
+    }
+
+    /// The last row of the Boss's journal from before this terminumd: one up to it with no end never gets one
+    /// (terminum-boss.md AC-321).
+    pub(crate) fn journal_found(&self) -> i64 {
+        self.journal_found.load(Relaxed)
     }
 
     /// Drops the upgrades' copies past keeping (AC-119), which an upgrade alone would judge only at the next one.
@@ -209,7 +230,7 @@ impl Store {
 
     /// An Agent's, which never opens a file.
     pub fn absent() -> Store {
-        Store { path: PathBuf::new(), state: Mutex::new(State::Absent), slow: Default::default() }
+        Store { path: PathBuf::new(), state: Mutex::new(State::Absent), journal_found: AtomicI64::new(0), slow: Default::default() }
     }
 
     /// One transaction: `f` commits on Ok and rolls back on Err. On a store that cannot be used,
@@ -221,7 +242,7 @@ impl Store {
 
     /// `with` for `caller`, who asked at `asked`.
     pub fn with_from<T>(&self, caller: &'static Location<'static>, asked: Instant, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
-        Self::write(&self.path, &mut self.turn(caller, asked).state, f)
+        self.write(&mut self.turn(caller, asked).state, f)
     }
 
     /// The store's turn for `caller`, who asked at `asked`: a wait for it or a hold of 100 ms or more is said (AC-195).
@@ -235,9 +256,9 @@ impl Store {
         self.turn(Location::caller(), Instant::now())
     }
 
-    fn write<T>(path: &Path, state: &mut State, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
+    fn write<T>(&self, state: &mut State, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
         if let State::Failed(_) = *state {
-            *state = state_of(path);
+            self.opens(state);
         }
         let conn = match state {
             State::Open(c) => c,
@@ -246,7 +267,7 @@ impl Store {
         };
         // it takes the write first: read and then written, a writer from outside between them would fail it at once, past the busy timeout
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| message(&e))?;
-        let out = f(&tx)?;
+        let out = super::recheck::judged(&tx, f)?;
         tx.commit().map_err(|e| message(&e))?;
         Ok(out)
     }
@@ -326,7 +347,7 @@ impl Store {
             return Err("The tasks' store was not set aside.".into());
         }
         crate::config::remove_if_there(&marker(&self.path)).map_err(|e| message(&e))?;
-        **state = state_of(&self.path);
+        self.opens(state);
         match &mut **state {
             // an older projects.json is no copy of what was set aside: the user asked for empty
             State::Open(c) => c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('projects_imported', '1')", []).map(|_| ()).map_err(|e| message(&e)),

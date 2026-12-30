@@ -256,7 +256,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
     store.with(|tx| {
         check_supervisor(tx, who, tool)?;
         let manager = crate::roles::task_write_start(tx, &who.key)?;
-        if matches!(manager, Some((super::voice::Voice::Boss, _))) { crate::roles::boss::still_may(tx, tool, args)?; }
+        let by_owner = beside.row.map_or(Ok(false), |row| crate::boss::journal::on_his_word(tx, row))?;
         // A task tool can overtake its queued first-prompt hook: its status must follow taking the run (AC-157).
         let started = if matches!(tool, "move_task" | "ask_human" | "wait_for_task" | "finish_task" | crate::supervisor::design_gates::RECORD) { crate::dispatcher::taking(tx, &who.key)? } else { Vec::new() };
         // only what writes makes the agent's user: reading leaves no row; a run's is its agent of the pool
@@ -306,7 +306,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 let task = visible(tx, who, arg(args, "id")?)?;
                 crate::supervisor::design_gates::task_tool(tx, &task, who, name, args, at)
             }
-            "update_task" => super::groom::update(tx, who, args, at),
+            "update_task" => super::groom::update(tx, who, args, by_owner, at),
             "link_task" => super::groom::link(tx, who, args, at),
             "take_task" => {
                 let id = arg(args, "id")?;

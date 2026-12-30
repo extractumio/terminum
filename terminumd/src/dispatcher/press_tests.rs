@@ -343,7 +343,7 @@ fn ac179_a_manager_s_run_of_a_schedule_s_task_says_whose_words_they_are() {
         // a human who saw it before the manager saved it is asked again (AC-121)
         let rev = goes.rev();
         if let Some((s, _)) = goes.schedule.as_mut() {
-            s.by_manager = false;
+            s.by = Voice::Human;
         }
         assert_ne!(rev, goes.rev(), "who set it is in what the human saw");
         Ok(())

@@ -11,11 +11,14 @@ use crate::boss::{kept, typing};
 use crate::dispatcher::runs::{self, How, Phase, Run};
 use crate::page::projects::Project;
 use crate::roles::boss::{run, Call};
+use crate::roles::bossturn::Word;
 use crate::tasks::ops::sql;
 use crate::tasks::projects::{write, Saved};
 
 #[path = "answer_boss_race_tests.rs"]
 mod race;
+#[path = "answer_boss_turn_tests.rs"]
+mod turn;
 
 const SEAT: &str = "tmux:local:elsewhere:%9";
 const TEXT: &str = "Apply only findings of P1 and above, then land.";
@@ -72,7 +75,11 @@ impl Billing {
     }
 
     async fn call(&self, args: Value) -> Result<String, String> {
-        run(&self.stage.app, Call { key: SEAT.into(), project: "billing".into(), other: false, tool: "send_to_session".into(), args, why: Some(WHY.into()) }).await
+        self.on(Word::Own, "send_to_session", args).await
+    }
+
+    async fn on(&self, word: Word, tool: &str, args: Value) -> Result<String, String> {
+        run(&self.stage.app, Call { key: SEAT.into(), project: "billing".into(), other: false, word, tool: tool.into(), args, why: Some(WHY.into()) }).await
     }
 
     async fn send(&self, text: &str) -> Result<String, String> {

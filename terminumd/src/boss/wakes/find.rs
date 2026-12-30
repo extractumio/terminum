@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{known, quiet, raise, sorted, standing, tasks_of, there, Event, Kind, Wake, LATEST};
 use crate::app::Shared;
-use crate::boss::lives;
+use crate::boss::{acts, lives};
 use crate::boss::seat::Seat;
 use crate::dispatcher::scale;
 use crate::tasks::api::{snapshot, store};
@@ -23,6 +23,11 @@ pub(in crate::boss) const UNANSWERED: i64 = 5 * 60;
 pub(super) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
     JOIN conversation_runs r ON r.id = (SELECT max(id) FROM conversation_runs WHERE life = l.id) JOIN conversations c ON c.id = r.conversation
     WHERE s.project = ?1 AND s.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversation_runs o WHERE o.conversation = c.id AND o.id > r.id)";
+
+/// The agent's conversation in front of the project's session `key`.
+pub(crate) fn in_front(tx: &Transaction, project: &str, key: &str) -> Result<Option<String>, String> {
+    tx.query_row(&format!("SELECT c.session {IN_FRONT} AND l.pane_key = ?2"), (project, key), |r| r.get(0)).optional().map_err(sql)
+}
 
 /// A turn that ended, in a session of the project's.
 pub(in crate::boss) struct Ended {
@@ -43,19 +48,20 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
     }
     let (project, pane) = (seat.project.clone(), seat.pane.clone().unwrap_or_default());
     // most beats find nothing new, and leave the store's writer to others
-    let (from, asking, ended, waiting, passed) = snapshot(app, move |tx| {
+    let (from, asking, ended, waiting, passed, late) = snapshot(app, move |tx| {
         let from = tx.query_row("SELECT wakes_from FROM boss_seats WHERE project = ?1", [&project], |r| r.get(0)).map_err(sql)?;
         let (waiting, gone) = sorted(tx, &project)?;
-        Ok((from, !asked(tx, &project, from)?.is_empty(), ended(tx, &project, &pane, from, ops::now())?, waiting, !gone.is_empty()))
+        Ok((from, !asked(tx, &project, from)?.is_empty(), ended(tx, &project, &pane, from, ops::now())?, waiting, !gone.is_empty(), acts::is_late(tx, &project, ops::now())?))
     }).await?;
     let nobodys = futures_util::future::join_all(ended.into_iter().map(|turn| async move { unanswered(app, &turn.key).await.then_some(turn) })).await;
     let nobodys: Vec<(Ended, String)> = nobodys.into_iter().flatten().map(|turn| { let title = crate::page::sent::title_of(app, &turn.key); (turn, title) }).collect();
-    if !asking && nobodys.is_empty() && !passed {
+    if !asking && nobodys.is_empty() && !passed && !late {
         return Ok(waiting);
     }
     let project = seat.project.clone();
-    store(app, move |tx| {
+    let found = store(app, move |tx| {
         let now = ops::now();
+        acts::pass(tx, &project, now)?;
         for event in asked(tx, &project, from)? {
             raise(tx, &project, &event, now)?;
         }
@@ -64,7 +70,9 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
             raise(tx, &project, &turn.event(title, task), now)?;
         }
         standing(tx, &project, now)
-    }).await
+    }).await;
+    if late { crate::tasks::marks::read_later(app); }              // the banner and the count hold them no more
+    found
 }
 
 impl Ended {

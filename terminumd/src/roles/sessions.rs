@@ -27,7 +27,8 @@ fn members(app: &Shared, actor: &Actor) -> Vec<String> {
 
 /// Another session of the manager's project, by the name list_sessions gave it: its key, server and pane. Never a
 /// manager's: one the human opened is theirs to type into and close, not an agent's (AC-179).
-async fn other(app: &Shared, actor: &Actor, args: &Value, to: &str) -> Result<(String, Arc<Server>, String), String> {
+/// `theirs`: the human's word opens a manager's too (terminum-boss.md AC-333).
+async fn other(app: &Shared, actor: &Actor, args: &Value, to: &str, theirs: bool) -> Result<(String, Arc<Server>, String), String> {
     let (key, (server, pane)) = of_project(app, actor, args)?;
     if app.boss.holds(&key) {
         return Err(crate::boss::HANDS_OFF.into());
@@ -45,7 +46,7 @@ async fn other(app: &Shared, actor: &Actor, args: &Value, to: &str) -> Result<(S
     if matches!(role, super::Role::Supervisor(_)) {
         return Err(format!("{key} is a Supervisor session: you cannot {to} it."));
     }
-    if role == super::Role::Manager {
+    if role == super::Role::Manager && !theirs {
         return Err(format!("{key} is a manager's session, the human's: you cannot {to} it. Read it with get_session; run_task starts a worker you can."));
     }
     Ok((key, server, pane))
@@ -101,7 +102,7 @@ pub(super) async fn shown(app: &Shared, key: &str, server: &Server, pane: &str, 
 }
 
 pub async fn send(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    let (key, server, pane) = other(app, actor, args, "type into").await?;
+    let (key, server, pane) = other(app, actor, args, "type into", false).await?;
     let text = args["text"].as_str().unwrap_or("").trim_end_matches(['\n', '\r']);
     if text.trim().is_empty() {
         return Err("text is required".into());
@@ -137,8 +138,9 @@ async fn typed(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, text: 
     Ok(())
 }
 
-pub async fn close(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    let (key, ..) = other(app, actor, args, "close").await?;
+/// `theirs` as `other` takes it.
+pub(super) async fn close(app: &Shared, actor: &Actor, args: &Value, theirs: bool) -> Result<String, String> {
+    let (key, ..) = other(app, actor, args, "close", theirs).await?;
     crate::dispatcher::closed::close(app, &key, &actor.name).await?;
     tracing::info!(event = "manager.closed", key = %key, by = %actor.name, from = %actor.key);
     Ok(format!("{key} is closed: its program ended. A task its agent ran is no longer held by a session: list_runs and get_task say where it stands."))

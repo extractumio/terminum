@@ -190,6 +190,11 @@ async fn ac326_the_owner_s_word_against_an_answer_stops_the_boss_there_for_a_day
         }).unwrap();
         let act = |id: String| { let app = app.clone(); async move { call(&app, "add_comment", json!({"id": id, "text": "x"}), FOR).await } };
         act(task.clone()).await.unwrap();
+        // a call on a card about it is off with it (AC-333)
+        for id in [&task, &other] {
+            let archive = json!({"tool": "update_task", "arguments": {"id": id, "archive": "yes", "reason": "Done with."}});
+            call(&app, "ask_owner", json!({"about": "a", "why_you": "b", "recommended": "c", "act": archive}), None).await.unwrap();
+        }
         app.tasks.with(|tx| match how {
             "marked wrong" => answers::wrong(tx, "api", row, ops::now()),
             "reopened by the owner" => ops::move_to(tx, HUMAN, &task, "TODO", ops::now()),
@@ -202,12 +207,15 @@ async fn ac326_the_owner_s_word_against_an_answer_stops_the_boss_there_for_a_day
         assert_eq!(woke, 1, "it hears of it");
         let left: (Vec<String>, Vec<String>) = app.tasks.with(|tx| Ok((ops::rows(tx, "SELECT pane_key FROM boss_texts", [], |r| r.get(0))?, waits::all(tx)?.into_iter().map(|w| ops::get(tx, &w.task).unwrap().id).collect()))).unwrap();
         assert_eq!(left, (vec!["tmux:local:t:%7".to_string()], vec![other.clone()]), "only what is of another task and session goes on");
+        let cards: Vec<Option<String>> = app.tasks.with(|tx| ops::rows(tx, "SELECT how FROM boss_cards ORDER BY id", [], |r| r.get(0))).unwrap();
+        assert_eq!(cards, [Some("called off".to_string()), None], "{how}");
         // every act on the task, and any word into that session or conversation
         assert_eq!(act(task.clone()).await.unwrap_err(), DECIDED);
         for (tool, args) in [("update_task", json!({"id": task, "severity": "P1", "reason": "x"})), ("run_task", json!({"id": task})),
             ("create_task", json!({"title": "Debt: x", "severity": "P2", "text": "x", "parent": task}))] {
             assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), DECIDED, "{tool}");
         }
+        super::on(&app, super::Word::Turn, false, "add_comment", json!({"id": task, "text": "x"}), FOR).await.expect("on the owner's own word it goes on there (AC-333)");
         act(other.clone()).await.unwrap();
         assert_eq!(may(&app, &other, there, "", ""), Err(DECIDED.into()));
         assert_eq!(may(&app, &other, Place { conversation: Some("conv-1"), pane: None }, "", ""), Err(DECIDED.into()), "resumed elsewhere too");
@@ -254,7 +262,7 @@ async fn ac326_a_card_asks_the_owner_and_their_answer_wakes_the_boss() {
     assert!(ask(json!({})).await.unwrap().starts_with("Asked as card 1: the owner is told now, and their answer wakes you. It waits for their answer"));
     let said = ask(json!({"default_at": "2099-01-01 09:00"})).await.unwrap();
     assert!(said.contains("With no answer by 2099-01-01 09:00 go on with what you recommended."), "{said}");
-    for (args, no) in [(json!({"act": {"tool": "integrate"}}), "act is not taken yet: a card runs nothing. Ask without it, and act on the answer."), (json!({"about": " "}), "about is required"),
+    for (args, no) in [(json!({"about": " "}), "about is required"),
         (json!({"options": "one"}), "options must be an array of strings: what to do, and what it leads to"), (json!({"default_at": "2020-01-01 09:00"}), "default_at is a time to come"),
         (json!({"recommended": "x".repeat(1501)}), "recommended is 1501 characters: at most 1500."), (json!({"options": vec!["x"; 9]}), "options: at most 8.")] {
         let refused = ask(args).await.unwrap_err();
@@ -352,12 +360,13 @@ async fn ac326_the_day_holds_for_the_run_s_other_tasks_and_for_a_call_under_way(
     let row = answered(&app, &q, Some(&run), Place::default());
     let comment = || async { call(&app, "add_comment", json!({"id": beside, "text": "x"}), FOR).await };
     comment().await.unwrap();
-    // as its tool writes, past the judgment of the call
-    let who = crate::tasks::tools::Who { conversation: None, key: super::SEAT.into(), agent: "claude".into(), title: "api · Boss".into(), project: Some("api".into()), dir: None, supervisor: false };
-    let writes = |tool: &str| crate::tasks::tools::run(&app.tasks, &app.cfg.dir, &who, tool, &json!({"id": task, "text": "x"}));
-    writes("add_comment").unwrap();
+    // judged before it, one writes after it
+    let of = |tool: &str, args: Value| super::super::Call { key: super::SEAT.into(), project: "api".into(), other: false, word: super::Word::Own, tool: tool.into(), args, why: FOR.map(str::to_string) };
+    let judged = |call: &super::super::Call| app.tasks.with(|tx| super::super::judge(tx, call)).unwrap();
+    let (writes, reads) = (of("add_comment", json!({"id": task, "text": "x"})), of("get_task", json!({"id": task})));
+    let before = (judged(&writes), judged(&reads));
     app.tasks.with(|tx| answers::wrong(tx, "api", row, ops::now())).unwrap();
     assert_eq!(comment().await.unwrap_err(), DECIDED);
-    assert_eq!(writes("add_comment").unwrap_err(), DECIDED);
-    writes("get_task").unwrap();
+    assert_eq!(super::super::acted(&app, writes, before.0, None, |_| Ok(())).await.unwrap_err(), DECIDED);
+    super::super::acted(&app, reads, before.1, None, |_| Ok(())).await.unwrap();
 }

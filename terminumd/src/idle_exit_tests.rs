@@ -94,6 +94,26 @@ impl Stage {
     pub(crate) fn screen(&self) -> String {
         self.tm.read(&["capture-pane", "-p", "-t", &self.pane])
     }
+    /// A terminal attached by hand that shows the pane: what is written to it are its keys. The caller ends it.
+    pub(crate) async fn by_hand(&self) -> std::process::Child {
+        use std::process::{Command, Stdio};
+        self.tm.read(&["select-window", "-t", &self.pane]);
+        let tmux = crate::config::find_program("tmux", "TM_TMUX").expect("tmux on PATH");
+        let attach = [tmux.to_str().unwrap(), "-L", &self.tm.socket, "attach", "-t", "main"];
+        let mut script = Command::new("script");
+        script.env("TERM", "xterm-256color");
+        if cfg!(target_os = "macos") { script.args(["-q", "/dev/null"]).args(attach) } else { script.args(["-qec", &attach.join(" "), "/dev/null"]) };
+        let mut client = script.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        for _ in 0..100 {
+            if self.tm.read(&["list-clients", "-F", "#{client_control_mode} #{pane_id}"]).contains(&format!("0 {}", self.pane)) {
+                return client;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = client.kill();
+        let _ = client.wait();
+        panic!("no terminal shows the pane");
+    }
     /// The steps of keys that went, and whether the agent ended.
     async fn end(&self) -> (usize, Result<(), String>) {
         let at = Instant::now();

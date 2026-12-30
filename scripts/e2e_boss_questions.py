@@ -123,7 +123,6 @@ def land(boss, billing, worker):
     line = page.until(lambda m: m["t"] == "taskmarks" and m.get("asked"), 15)
     page.close()
     check("AC-326 a card is told at once in every browser and counted", asked[0].startswith("Asked as card 1:") and line["lines"][0]["words"] == "Billing's Boss asks you" and line["waiting"] >= 1, [asked, line])
-    check("AC-326 a call on a card is refused in plain words", boss.tool("ask_owner", about="x", why_you="x", recommended="x", act={"tool": "integrate"})[1])
     cards = boss.call("/cards")["cards"]
     check("AC-326 it stands on the panel, For you, whole", len(cards) == 1 and cards[0]["options"] == ["Take it out: the rounding stays."] and cards[0]["answer"] is None, cards)
     boss.call("/cards/1", "POST", {"answer": "I release it myself."})

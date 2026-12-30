@@ -249,6 +249,9 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
 pub fn marked(app: &Shared, panes: &[super::Pane]) {
     for (pane, .., mark) in panes.iter().filter(|p| !p.3.is_empty()) {
         let key = app.tmux.local.key(pane);
+        if app.boss.holds(&key) && let Some(m) = crate::tmux::turnmark::parse(mark) {
+            app.boss.turns.read(&key, &m);
+        }
         if app.hooks.heard(&key).is_some_and(|(_, over)| over.is_some()) || app.boss.marks.lock().insert(key.clone(), mark.clone()).as_ref() == Some(mark) {
             continue;
         }

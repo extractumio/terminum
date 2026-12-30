@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{by_hand, human_at, other, paste_and_enter, Target};
+use super::{by_hand, by_its_clock, human_at, other, paste_and_enter, Target};
 use crate::app::Shared;
 use crate::inputs::Who;
 use crate::tmux::Server;
@@ -32,6 +32,17 @@ impl From<String> for Miss {
 /// seconds counts too.
 pub(crate) async fn by_hand_since(server: &Server, pane: &str, at: Instant) -> Result<bool, String> {
     by_hand(server, pane, at.elapsed() + JUST).await
+}
+
+/// Whether a key came since `at` from a terminal attached by hand to a tmux session that holds `pane`, though it detached
+/// since or shows another window by then: the session's own clock keeps its last key (AC-333). terminumd's own keys do not
+/// move it, but a client of any kind attaching does: that counts as a key too.
+pub(crate) async fn hand_since(server: &Server, pane: &str, at: Instant) -> Result<bool, String> {
+    let quiet = i64::try_from((at.elapsed() + JUST).as_secs()).unwrap_or(i64::MAX);
+    let (now, sessions) = by_its_clock(server, format!("list-panes -a -f '#{{==:#{{pane_id}},{pane}}}' -F '#{{session_activity}}'")).await?;
+    let keys = sessions.iter().map(|line| line.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| "tmux did not say when the last key came")?;
+    let last = keys.into_iter().max().ok_or("tmux has no such pane")?;
+    Ok(now - last < quiet)
 }
 
 /// Whether a human typed into `pane` since `at`, in the page or there; one who may have is one. The page is asked last: a
@@ -86,6 +97,7 @@ pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (
     go.await?;
     let to = Target { pane, client: &client, mark, agent_live: true, command: Some(&front.command), kind: "claude", first: true, turn: None };
     let who = Who { sender: crate::tasks::store::DISPATCHER, component, ..Default::default() };
+    app.boss.turns.types(&key, text);
     let (entered, took) = paste_and_enter(app, server, text, to, who, nobody).await;
     entered.map_err(|miss| Miss { why: miss.to_string(), took: Some(took) })
 }

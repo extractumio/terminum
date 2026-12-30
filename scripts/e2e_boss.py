@@ -153,7 +153,7 @@ def main():
                         ("stop_task", {"id": task, "why": "it is old"}), ("ask_human", {"id": task, "questions": "?"}), ("update_session_plan", {"items": []}), ("send_to_session", {"session": key, "text": "x", "why": "y"}))
         check("AC-319 its tools read the project; a call that acts says why", not said[0][1] and task in said[0][0] and said[1] == ("why is required: one line the owner will read.", True) and not said[2][1], said[:3])
         check("AC-319 a manager's tool waits for the owner's turn, any other name is no tool",
-              said[3] == ("Not run: this turn is not the owner's.", True) and all(s[1] and s[0].startswith("No tool is named") for s in said[4:6]) and said[6][1], said[3:])
+              said[3] == ("Not run: this turn is not the owner's. Put it on a card: ask_owner {act}.", True) and all(s[1] and s[0].startswith("No tool is named") for s in said[4:6]) and said[6][1], said[3:])
         by = db("SELECT u.name, json_extract(e.data, '$.by') FROM events e JOIN users u ON u.id = e.author WHERE e.kind = 'comment' AND e.text LIKE 'Keep v1%'")
         check("AC-319 its comment is under its own name, once, with no word of the why", by == [("Billing · Boss", "boss")], by)
 

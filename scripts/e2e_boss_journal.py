@@ -39,7 +39,7 @@ def journal(call, anyone, seat, store, boss, task):
     said = [(r["what"], r["task"] or r["session"], r["why"], r["outcome"], r["result"]) for r in made]
     check("AC-321 each call that acted is a row in its order, done or refused, with its why, also once the Boss is off; reading and a name that is no tool are none", said == [
         ("add_comment", task, None, "refused", NO_WHY), ("add_comment", task, "the owner asked for it", "done", f"Comment kept on {task}."),
-        ("stop_task", task, "it is old", "refused", "Not run: this turn is not the owner's."), ("send_to_session", "Billing · Boss", "y", "refused", "That is the project's Boss: only the owner types into it, and nobody closes it."),
+        ("stop_task", task, "it is old", "refused", "Not run: this turn is not the owner's. Put it on a card: ask_owner {act}."), ("send_to_session", "Billing · Boss", "y", "refused", "That is the project's Boss: only the owner types into it, and nobody closes it."),
         ("add_comment", task, "it went on", "refused", OFF), ("stop_task", task, "it went on", "refused", OFF)], said)
     check("AC-321 no row holds another word of the arguments", "Keep v1" not in json.dumps(made), made)
     life = [(r["what"], r["why"]) for r in rows("?show=seat")[::-1]]

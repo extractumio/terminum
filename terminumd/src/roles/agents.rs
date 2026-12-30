@@ -10,6 +10,7 @@ use crate::app::Shared;
 use crate::tasks::agents::{self, MOST_AT_ONCE};
 use crate::tasks::api::store;
 use crate::tasks::ops;
+use crate::tasks::recheck::said;
 
 pub async fn list(app: &Shared, actor: &Actor) -> Result<String, String> {
     let project = actor.project.clone();
@@ -42,29 +43,33 @@ fn body(actor: &Actor, args: &Value, was: Option<&agents::Agent>) -> Result<Valu
 pub async fn create(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let given = agents::checked(&body(actor, args, None)?)?;
     let name = arg(args, "name")?.to_string();
-    store(app, move |tx| agents::add(tx, &given)).await?;
+    let done = store(app, move |tx| {
+        agents::add(tx, &given)?;
+        said(tx, format!("{name} is in your project's pool: run_task starts tasks on it."))
+    }).await?;
     crate::page::projects::tell(app);
-    Ok(format!("{name} is in your project's pool: run_task starts tasks on it."))
+    Ok(done)
 }
 
 pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (named, args, actor) = (arg(args, "agent")?.to_string(), args.clone(), actor.clone());
-    let name = store(app, move |tx| {
+    let done = store(app, move |tx| {
         let was = agent_named(tx, &actor.project, &named)?;
         let given = agents::checked(&body(&actor, &args, Some(&was))?)?;
         agents::change(tx, &was.id, &given)?;
-        Ok(args["name"].as_str().map(str::to_string).unwrap_or(was.name))
+        said(tx, format!("{} is changed: its next start takes it.", args["name"].as_str().unwrap_or(&was.name)))
     }).await?;
     crate::page::projects::tell(app);
-    Ok(format!("{name} is changed: its next start takes it."))
+    Ok(done)
 }
 
 pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (named, project) = (arg(args, "agent")?.to_string(), actor.project.clone());
-    let name = store(app, move |tx| {
+    let done = store(app, move |tx| {
         let was = agent_named(tx, &project, &named)?;
-        agents::remove(tx, &was.id).map(|()| was.name)
+        agents::remove(tx, &was.id)?;
+        said(tx, format!("{} is out of your project's pool.", was.name))
     }).await?;
     crate::page::projects::tell(app);
-    Ok(format!("{name} is out of your project's pool."))
+    Ok(done)
 }

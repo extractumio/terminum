@@ -10,12 +10,13 @@ use super::{arg, number, opt, text, Actor, DATA};
 use crate::app::Shared;
 use crate::tasks::api::store;
 use crate::tasks::ops;
+use crate::tasks::recheck::said;
 use crate::tasks::schedules::{self, Given, Schedule};
 
-/// The manager's project's schedule `args` name: by its key (SCH-1), else its id.
-fn of_project(tx: &Transaction, actor: &Actor, args: &Value) -> Result<Schedule, String> {
+/// `project`'s schedule `args` name: by its key (SCH-1), else its id.
+pub(super) fn named(tx: &Transaction, project: &str, args: &Value) -> Result<Schedule, String> {
     let named = arg(args, "schedule")?;
-    schedules::all(tx)?.into_iter().find(|s| s.project == actor.project && (s.key.eq_ignore_ascii_case(named) || s.id == named))
+    schedules::all(tx)?.into_iter().find(|s| s.project == project && (s.key.eq_ignore_ascii_case(named) || s.id == named))
         .ok_or_else(|| format!("Your project has no schedule {named:?}: list_schedules shows them."))
 }
 
@@ -47,48 +48,48 @@ fn body(tx: &Transaction, actor: &Actor, args: &Value, was: Option<&Schedule>) -
 
 pub async fn create(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
-    let (key, words) = store(app, move |tx| {
+    let done = store(app, move |tx| {
         let now = ops::now();
         let given = Given::of(tx, &body(tx, &b, &args, None)?, now)?;
         let (_, key) = schedules::add(tx, &b.user, &given, now)?;
-        Ok((key, given.as_schedule().words()))
+        said(tx, format!("{key} is made: {}. Its card names you as its author; run_schedule runs it now.", given.as_schedule().words()))
     }).await?;
     crate::tasks::schedulesapi::heard(app);
-    Ok(format!("{key} is made: {words}. Its card names you as its author; run_schedule runs it now."))
+    Ok(done)
 }
 
 pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
-    let key = store(app, move |tx| {
+    let done = store(app, move |tx| {
         let now = ops::now();
-        let was = of_project(tx, &b, &args)?;
+        let was = named(tx, &b.project, &args)?;
         let given = Given::of(tx, &body(tx, &b, &args, Some(&was))?, now)?;
         if schedules::change(tx, &b.user, &was.id, &given, now)? {
             crate::dispatcher::fire::called_off(tx, &was.id, "Its schedule was paused.")?;
         }
-        Ok(was.key)
+        said(tx, format!("{} is changed: its next firing takes it.", was.key))
     }).await?;
     crate::tasks::api::told(app, "");
     crate::tasks::schedulesapi::heard(app);
-    Ok(format!("{key} is changed: its next firing takes it."))
+    Ok(done)
 }
 
 pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
-    let key = store(app, move |tx| {
-        let was = of_project(tx, &b, &args)?;
+    let done = store(app, move |tx| {
+        let was = named(tx, &b.project, &args)?;
         schedules::remove(tx, &was.id, ops::now())?;
         crate::dispatcher::fire::called_off(tx, &was.id, "Its schedule was deleted.")?;
-        Ok(was.key)
+        said(tx, format!("{} is deleted; its tasks and firings stay.", was.key))
     }).await?;
     crate::tasks::api::told(app, "");
     crate::tasks::schedulesapi::heard(app);
-    Ok(format!("{key} is deleted; its tasks and firings stay."))
+    Ok(done)
 }
 
 pub async fn run_now(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
-    let s = store(app, move |tx| of_project(tx, &b, &args)).await?;
+    let s = store(app, move |tx| named(tx, &b.project, &args)).await?;
     let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some((&actor.user, crate::boss::led::caller(app, &actor.key).await?))).await?;
     let wanted = task.clone();
     let status = store(app, move |tx| Ok(ops::get(tx, &wanted)?.status)).await?;

@@ -92,7 +92,7 @@ fn run(tx: &Transaction, id: &str) -> Result<Option<String>, String> {
         return Ok(Some("the Boss started its run".into()));
     }
     match led {
-        Some(true) => return Ok(Some("a session the Boss had written to started its run".into())),
+        Some(true) => return Ok(Some("the Boss's words set its run going".into())),
         None if had => return Ok(Some("who set its run going was not kept".into())),
         _ => {}
     }
