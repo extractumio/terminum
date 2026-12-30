@@ -103,15 +103,16 @@ async fn run(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> Result
     app.boss.holds_pane(&key, &project);
     let placed = if fresh { crate::http::off({ let (k, p) = (key.clone(), project.clone()); move || a.projects.lock().add_to(&k, &p, None) }).await } else { Ok(()) };
     let on = match placed {
-        Ok(()) => store(app, move |tx| seat::starting(tx, &p, &k, &m, &w, &y, ops::now())).await,
+        Ok(()) => store(app, move |tx| Ok(seat::starting(tx, &p, &k, &m, &w, &y, ops::now())?.zip(Some(chapters::last(tx, &p.project)?)))).await,
         Err(why) => Err(why),
     };
-    let Ok(Some(row)) = on else {
+    let Ok(Some((row, past))) = on else {
         if fresh {
             let _ = while_marked(&server, &pane, (MARK, &mark), &format!("kill-pane -t {pane}")).await;
         }
         return on.map(|_| false);
     };
+    chapters::begun(app, &project, past);
     let started = while_marked(&server, &pane, (MARK, &mark), &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
     crate::inputs::wrote(app, Who { sender: DISPATCHER, component: "boss.start", ..Default::default() }, "launch", &server, &pane, &line, started.clone().err(), Some((&project, &name)));
     let (outcome, said) = match &started { Ok(()) => (Outcome::Done, String::new()), Err(why) => (Outcome::Refused, format!("tmux did not start it: {why}")) };

@@ -235,7 +235,7 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
             });
             app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
             app.boss.talks.lock().drain(..said.len());
-            seats.iter().filter(|h| matches!(h.said, chapters::Said::Taken(_))).for_each(|h| chapters::let_in(&app, &h.project));
+            seats.iter().for_each(|h| if let chapters::Said::Taken(id) = h.said { chapters::taken(&app, &h.project, id) });
             if !seats.is_empty() {
                 app.boss.soon();
             }

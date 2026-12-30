@@ -183,12 +183,15 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
         }
     };
     let measured = async || (size::measure(&app, &now(&app), SEAT).await.unwrap(), size::grown(&app, &now(&app)), says(&app));
-    transcript(&path, &[30_000, 52_000]);
+    transcript(&path, &[30_000]);
     assert_eq!(measured().await, (false, false, String::new()), "no turn's end was heard");
     assert!(now(&app).chapter.unwrap().start.is_none());
     over("p1");
     assert_eq!(measured().await, (false, false, String::new()));
+    transcript(&path, &[30_000, 52_000]);
+    assert_eq!(measured().await, (false, false, String::new()), "its last line came after its end");
     assert_eq!(now(&app).chapter.unwrap().start, Some(52_000), "with its brief in it");
+    over("p2");
     transcript(&path, &[52_000, 60_000, 91_999]);
     assert_eq!(measured().await, (false, false, String::new()), "their sum is no size");
     transcript(&path, &[52_000, 60_000, 91_999, 92_000]);
@@ -207,8 +210,9 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
     later();
     transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 91_000, 152_000]);
     assert_eq!(measured().await, (false, false, String::new()));
-    over("p2");
+    over("p3");
     assert_eq!(measured().await, (true, true, long));
+    assert_eq!(now(&app).chapter.unwrap().start, Some(52_000));
     transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 91_000, 152_000, 60_000]);
     assert_eq!(measured().await, (true, false, String::new()));
     // the next conversation has a size of its own

@@ -18,6 +18,7 @@ use super::client::error;
 use super::Page;
 use crate::app::Shared;
 use crate::boss::chapters::late;
+use crate::tmux::control::Control;
 use crate::tmux::keys::{PASTE_END, PASTE_START};
 use crate::tmux::server::OnCopy;
 use crate::tmux::{args, keys, Server};
@@ -49,6 +50,8 @@ pub struct Typed {
     k: Option<super::trace::KeyRec>,
     /// the page that typed it, in the lane of a Boss's seat, which is no page's own
     page: Option<Arc<Page>>,
+    /// when it came from the page
+    at: Instant,
 }
 
 impl Typed {
@@ -68,13 +71,13 @@ pub fn typed(app: &Shared, page: &Arc<Page>, data: String, k: Option<u64>, sizes
     let (server, pane, key) = (s.server.clone(), s.pane.clone(), s.key.clone());
     drop(st);
     let k = super::timing::arrived(page, k);
-    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, sizes, k, page: None });
+    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, sizes, k, page: None, at: Instant::now() });
 }
 
 /// Mouse report bytes for the shown pane `pane` (state key `key`) of `server` (AC-06); `arm`:
 /// a release to a full-screen program, whose copy this page gets from when its `send-keys` goes.
 pub fn mouse(app: &Shared, page: &Arc<Page>, server: Arc<Server>, pane: String, key: String, bytes: Vec<u8>, arm: bool) {
-    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, sizes: false, k: None, page: None });
+    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, sizes: false, k: None, page: None, at: Instant::now() });
 }
 
 /// Where what the program of `key` copies goes: this page, as `copied` (AC-06).
@@ -138,28 +141,37 @@ async fn run(app: Shared, page: Arc<Page>, way: Way) {
         let (pane, key) = (batch[0].pane.clone(), batch[0].key.clone());
         let keys = batch.iter().any(|t| t.mouse.is_empty());
         let sizes = batch.iter().any(|t| t.sizes);   // one key the user typed among Ask's is enough
-        let since = Instant::now();
+        let at = batch[0].at;
+        // before their turn comes: a server that has the pane's ID by then may be another, started anew
+        let client = server.client(&pane);
         let held = if keys { app.inputs.human_queue(&server, &pane, &key).await } else { server.typing(&pane).lock_owned().await };
         // the owner's words for a Boss's seat that waited for its new conversation (terminum-boss.md AC-325)
-        let late = way.seat.as_deref().filter(|project| late::is_late(&app, project, since.elapsed()));
+        let late = way.seat.as_deref().filter(|project| late::is_late(&app, project, at.elapsed()));
         let mut logged = Vec::new();                   // for the input log, once the lock is let go (AC-147)
         let result = match late {
-            Some(project) => late::may_go(&app, project, &server, &pane).await,
-            None => Ok(()),
+            // looked at again, they go to the server there is
+            Some(project) => match late::may_go(&app, project, &server, &pane).await {
+                Ok(()) => hand(&app, &page, &server, server.client(&pane), (&pane, &key), batch, &mut logged).await,
+                Err(why) => {
+                    logged.extend(batch.into_iter().filter(|t| t.mouse.is_empty()).map(|t| (t.data, Some(why.clone()))));
+                    Err(why)
+                }
+            },
+            None => hand(&app, &page, &server, client, (&pane, &key), batch, &mut logged).await,
         };
-        let result = match result {
-            Ok(()) => hand(&app, &page, &server, (&pane, &key), batch, &mut logged).await,
-            Err(why) => Err(why),
-        };
+        let late = late.filter(|_| keys && result.is_err());
+        let behind = if late.is_some() { app.boss.lanes.lock().rest(&way) } else { Vec::new() };
         drop(held);
         for (data, error) in logged {
             crate::inputs::typed(&app, &page, &server, &pane, &key, &data, error.as_deref());
         }
         if let Err(e) = result {
-            if let Some(project) = late.filter(|_| keys) {
-                late::lost(&app, project, since.elapsed()).await;
+            if let Some(project) = late {
+                late::lost(&app, project, at.elapsed()).await;
+                refused(&app, page, behind, &e);
+            } else {
+                error(&page, e, Some(&key));
             }
-            error(&page, e, Some(&key));
             continue;
         }
         // its screen woken, if its pane is still the one shown
@@ -171,10 +183,24 @@ async fn run(app: Shared, page: Arc<Page>, way: Way) {
     }
 }
 
+/// Words that waited for a seat did not go, for `why`, and nothing typed `behind` them goes in without them: the input log
+/// has it all, and each page that typed any says so, whatever pane it shows by now.
+fn refused(app: &Shared, page: Arc<Page>, behind: Vec<Typed>, why: &str) {
+    let mut pages = vec![page];
+    for t in behind.into_iter().filter(|t| t.mouse.is_empty()) {
+        let Some(page) = t.page else { continue };
+        crate::inputs::typed(app, &page, &t.server, &t.pane, &t.key, &t.data, Some(why));
+        if !pages.iter().any(|p| p.id == page.id) {
+            pages.push(page);
+        }
+    }
+    pages.iter().for_each(|page| error(page, why, None));
+}
+
 /// Hands `batch` to tmux for the pane, its typing queue held: what went and what did not, in `logged`.
-async fn hand(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, (pane, key): (&str, &str), batch: Vec<Typed>, logged: &mut Vec<(String, Option<String>)>) -> Result<(), String> {
+async fn hand(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, client: Option<Arc<Control>>, (pane, key): (&str, &str), batch: Vec<Typed>, logged: &mut Vec<(String, Option<String>)>) -> Result<(), String> {
     let keys = batch.iter().any(|t| t.mouse.is_empty());
-    let Some(client) = server.client(pane) else {
+    let Some(client) = client else {
         let what = if keys { "the keys were not sent" } else { "the mouse event was not sent" };
         return Err(format!("Not connected: tmux on {} does not answer — {what}", server.label()));
     };
@@ -355,7 +381,7 @@ pub(crate) mod tests {
     pub(super) fn item(data: &str, mouse: &[u8]) -> Typed {
         let link = crate::tmux::server::Link::Local { tmux: "tmux".into(), socket: "tm-test".into(), conf: "/dev/null".into() };
         let server = Server::new("local", "tm-test", link, Arc::new(tokio::sync::Notify::new()));
-        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, sizes: mouse.is_empty(), k: None, page: None }
+        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, sizes: mouse.is_empty(), k: None, page: None, at: Instant::now() }
     }
 
     #[test]

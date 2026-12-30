@@ -31,6 +31,8 @@ pub(super) struct Sized {
     /// the turn it was measured after, and when that was first: its last lines may come after its end
     turn: String,
     since: Instant,
+    /// that turn is the chapter's first one measured: what is found after it is the size it started at
+    first: bool,
 }
 
 #[cfg(test)]
@@ -67,18 +69,19 @@ pub(super) async fn measure(app: &Shared, s: &Seat, key: &str) -> Result<bool, S
     if since.elapsed() >= SETTLES {
         return Ok(false);
     }
+    let first = chapter.start.is_none() || known.as_ref().is_some_and(|z| z.first && z.turn == turn);
     let session = chapter.session;
     let Some(source) = snapshot(app, move |tx| lives::talk(tx, &session)).await? else { return Ok(false) };
     let read = off(move || {
         let Ok(opened) = place::transcript(&source.agent, &source.path, &source.session, &source.named) else { return Ok(None) };
         let len = opened.meta.len();
         Ok(Some(match known {
-            Some(z) if z.len == len => Sized { turn, since, ..z },
-            _ => Sized { chapter: chapter.id, len, size: hooktokens::last_message(&source.agent, &opened.file), turn, since },
+            Some(z) if z.len == len => Sized { turn, since, first, ..z },
+            _ => Sized { chapter: chapter.id, len, size: hooktokens::last_message(&source.agent, &opened.file), turn, since, first },
         }))
     }).await?;
     let Some(sized) = read else { return Ok(false) };
-    if let (None, Some(size)) = (chapter.start, sized.size) {
+    if let Some(size) = sized.size.filter(|size| first && chapter.start != Some(*size)) {
         store(app, move |tx| started_at(tx, chapter.id, size)).await?;
     }
     let was = app.boss.chapters.long(s);

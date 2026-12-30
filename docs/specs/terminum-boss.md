@@ -378,7 +378,7 @@ Scenario: AC-325 edge — his keys around the rotation
   When he types after it and before the brief is taken
   Then his keys are held on the pane's typing queue and go in after the brief; the row says "Starting a new chapter…"
   When keys that waited cannot go in: the seat's pane is gone or another's, its agent ended, `/clear` stands in its box, or tmux refuses them
-  Then they are typed nowhere, the page that typed them says so, and the row says "A new chapter was cut short: …" as below
+  Then they are typed nowhere, nor is what was typed behind them; each page that typed any says so, and the row says "A new chapter was cut short: …" as below
   When terminumd restarts between `/clear` and the brief's taking
   Then the seat starts as after an exit (AC-318) and its row says, until he types there again: "A new chapter was cut short: what you typed around 10:15 may not have reached the Boss."
 
@@ -807,7 +807,7 @@ a save with a secret by its shape is refused, the line quoted with its value lef
 one at least: a text with no spaces is bounded too.
 A chapter owes its brief from its beginning until the Boss went on after get_brief's answer: the next hook or call of its
 main agent, but a new prompt or a call that failed, which say that the turn or the answer was cut, and the hook of a call that begins, which may
-be get_brief's own, late. Two that read it at once are told of the wakes once. The seat's hooks are kept in the
+be get_brief's own, late. An answer cut while it was still being gathered counts for nothing. Two that read it at once are told of the wakes once. The seat's hooks are kept in the
 order they came. terminumd types the prompt once the agent stands idle
 at an empty box, again after 60 s while the brief is unread, three times at most; unread 180 s after the last, the seat's
 row says "The Boss has not read its brief: press Restart"; a prompt tmux did not take into the box costs no try. get_brief gives the brief of the chapter that goes on alone, as often as
@@ -866,7 +866,7 @@ session's in `judged` of `sessions.rs`).
 
 **Chapters (AC-325).** A chapter is one conversation of the seat, by its hooks: its number, cause, dates, note, and the size it started
 at. The size is read at a turn's end from the transcript's last lines, once the brief is read: the tokens the last message of the main
-agent read, cached or not, never a sum; for a minute after the turn's end, as those lines may come late. The rotation is one row of the journal, open from the note's request to the brief's: it says why,
+agent read, cached or not, never a sum; for a minute after the turn's end, as those lines may come late: the first turn's give the size it started at. The rotation is one row of the journal, open from the note's request to the brief's: it says why,
 and how it ended. The request goes as a look would; what follows it waits for that turn's end, with a note or none. It is called off, for
 ten minutes, by a human's key or prompt since the request, a turn that failed or did not end in ten minutes, a request not taken in one, and
 whatever keeps the gate from typing. `/clear` that may stand in the box with no Enter is awaited as one that went, and no key of the owner's goes
@@ -875,12 +875,13 @@ at a terminal attached by hand since.
 From before `/clear` is typed terminumd holds the pane's typing queue, having looked for the owner's keys once more with it in hand, and from
 before the agent is started, whoever starts it: his keys wait in it, on the seat's own lane, one for all his pages, which holds up no other pane's and
 outlives them, and go in once the store has the hook's word that the prompt of this chapter's brief was taken. The hold is that of the pane the seat
-has: one of another is let go. As they go in, what waited a second or more is looked at again: the seat's pane, its mark, its agent, no `/clear` in the box. The
+has: one of another, or of a seat that is off, is let go, and so is none by the late hook of the conversation before. As they go in, what waited a second or more is looked
+at again: the seat's pane, its mark, its agent in front and no shell, no `/clear` in the box. What does not go in is in the input log (`terminum.md` AC-147). The
 store knows of the hold before it matters and until they went, so a terminumd that starts and finds one it does not hold knows that the keys were lost with the one before: it says when, and starts a cleared seat's agent anew unless
 he typed there since or words stand in its box. The hold ends without a brief, and the keys go in, when the Boss is turned off, the agent does not start or asks a question of its
 own, or two minutes passed.
 A compaction is told by the client's hooks before it and after it, in a turn or, asked for by the owner, between two; either leaves the chapter
-one rotation due once no turn runs. The brief's list of what is open is built in one place (`open.rs`): the owner's prompts among the last ten exchanges whose turn has no
+one rotation due once no turn runs. After one in a turn the agent shows idle: nothing is typed into the seat until that turn's end is heard. The brief's list of what is open is built in one place (`open.rs`): the owner's prompts among the last ten exchanges whose turn has no
 end in the transcript, the notes with a due time, the wakes that wait, the open cards, and the acts of the last chapter that lived, or since, with no end.
 Store: columns `note`, `start_size`, `compacted` of `boss_chapters`, `begins_at`, `begins_why`, `cut_at` of `boss_seats` (`tasks/schema90.sql`). Code:
 `terminumd/src/boss/chapters/`, `terminumd/src/page/typing/lanes.rs`, `last_message` in `terminumd/src/cli/hooktokens.rs`.

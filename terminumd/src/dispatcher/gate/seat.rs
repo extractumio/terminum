@@ -34,9 +34,10 @@ pub(crate) async fn by_hand_since(server: &Server, pane: &str, at: Instant) -> R
     by_hand(server, pane, at.elapsed() + JUST).await
 }
 
-/// Whether a human typed into `pane` since `at`, in the page or there; one who may have is one.
+/// Whether a human typed into `pane` since `at`, in the page or there; one who may have is one. The page is asked last: a
+/// key it sent while tmux was asked counts.
 pub(crate) async fn human_since(app: &Shared, server: &Server, pane: &str, at: Instant) -> bool {
-    app.inputs.human_since(&server.key(pane), at) || by_hand_since(server, pane, at).await.unwrap_or(true)
+    by_hand_since(server, pane, at).await.unwrap_or(true) || app.inputs.human_since(&server.key(pane), at)
 }
 
 /// The owner's keys from a page while the words go: they are counted from the moment the page sent them, and wait in the
@@ -77,6 +78,9 @@ pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (
     let front = crate::idle_exit::read(server, pane).await.ok_or_else(|| SILENT.to_string())?;
     if let Some(why) = crate::idle_exit::not_idle(app, server, pane, &key, "claude", &front, &front.command).await {
         return Err(why.into());
+    }
+    if app.hooks.compacted_within(&key) {
+        return Err("its agent compacted its conversation, and its turn goes on".to_string().into());
     }
     let client = server.client(pane).ok_or_else(|| SILENT.to_string())?;
     go.await?;

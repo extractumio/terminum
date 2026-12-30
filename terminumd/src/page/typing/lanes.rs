@@ -60,6 +60,11 @@ impl Queue {
         self.lanes.retain(|l| !l.way.is(way));
     }
 
+    /// Takes what waits in a lane whose runner goes on.
+    pub(super) fn rest(&mut self, way: &Way) -> Vec<Typed> {
+        self.lanes.iter_mut().find(|l| l.way.is(way)).map(|l| { l.bytes = 0; l.items.drain(..).collect() }).unwrap_or_default()
+    }
+
     /// Whether anything typed for the seat of `project` waits, or is on its way.
     pub(crate) fn seats(&self, project: &str) -> bool {
         self.lanes.iter().any(|l| l.way.seat.as_deref() == Some(project))
@@ -167,5 +172,8 @@ mod tests {
         assert_eq!(q.batch(&way(&server)).map(data).as_deref(), Some("b"));
         q.leave(&way(&server));
         assert_eq!(q.batch(&seat).map(data).as_deref(), Some("ac"));
+        q.push(&seat, of("d"));
+        assert_eq!((data(q.rest(&seat)).as_str(), q.seats("seat")), ("d", true), "its runner goes on");
+        assert!(q.batch(&seat).is_none() && !q.seats("seat"));
     }
 }

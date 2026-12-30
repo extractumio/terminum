@@ -4,6 +4,8 @@
 //! until then its prompt, fixed words with the brief's ID, is typed into the seat at a quiet moment.
 
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
@@ -169,6 +171,20 @@ pub(super) struct Answered {
     went: bool,
 }
 
+/// The briefs answered whose conversation did not go on yet, by project.
+#[derive(Default)]
+pub(super) struct Answers {
+    pub(super) of: HashMap<String, Answered>,
+    /// how often a turn or a call of the project's Boss was cut: an answer asked for before the last cut reached nobody
+    cuts: HashMap<String, u64>,
+}
+
+impl Answers {
+    fn cut(&self, project: &str) -> u64 {
+        self.cuts.get(project).copied().unwrap_or(0)
+    }
+}
+
 /// A hook of the seat's own main agent: anything it does after a brief's answer says that it has it, but a prompt or a
 /// call that failed, which say that the turn, or the call, was cut: then the brief is asked for again. A call that begins
 /// says nothing: it may be the brief's own, its hook late.
@@ -176,8 +192,9 @@ pub(crate) fn hook(app: &Shared, project: &str, ev: &Value) {
     match ev["event"].as_str().unwrap_or_default() {
         "SessionStart" | "SessionEnd" | "UserPromptSubmit" | "PostToolUseFailure" => {
             let mut all = app.boss.answered.lock();
-            if all.get(project).is_some_and(|a| !a.went) {
-                all.remove(project);
+            *all.cuts.entry(project.to_string()).or_default() += 1;
+            if all.of.get(project).is_some_and(|a| !a.went) {
+                all.of.remove(project);
             }
         }
         "Notification" | "PreToolUse" => {}            // it waits, or calls: nothing came of the answer yet
@@ -188,22 +205,22 @@ pub(crate) fn hook(app: &Shared, project: &str, ev: &Value) {
 /// `project`'s Boss goes on, in `conversation` where that is known: the brief it was answered is read, and what the brief
 /// told of its wakes is given, once the task it gives is through.
 pub(crate) fn went_on(app: &Shared, project: &str, conversation: Option<&str>) -> Option<tokio::task::JoinHandle<()>> {
-    app.boss.answered.lock().get_mut(project).filter(|a| !a.went && conversation.is_none_or(|c| c == a.conversation))?.went = true;
+    app.boss.answered.lock().of.get_mut(project).filter(|a| !a.went && conversation.is_none_or(|c| c == a.conversation))?.went = true;
     let (app, a, project, p) = (app.clone(), app.clone(), project.to_string(), project.to_string());
     Some(tokio::spawn(async move {
         // taken as the store hears of it: a brief read meanwhile finds the one or the other (`read`)
         let arrives = move |tx: &Transaction| {
             let mut all = a.boss.answered.lock();
-            if !all.get(&project).is_some_and(|a| a.went) {
+            if !all.of.get(&project).is_some_and(|a| a.went) {
                 return Ok(());                         // a newer conversation's stands there by now
             }
-            all.remove(&project).map_or(Ok(()), |answered| arrived(tx, &project, &answered, ops::now()))
+            all.of.remove(&project).map_or(Ok(()), |answered| arrived(tx, &project, &answered, ops::now()))
         };
         match store(&app, arrives).await {
             Ok(()) => app.boss.soon(),
             Err(error) => {
                 tracing::warn!(event = "boss.brief", %error);
-                app.boss.answered.lock().remove(&p);   // owed still: it is asked for again
+                app.boss.answered.lock().of.remove(&p);   // owed still: it is asked for again
             }
         }
     }))
@@ -223,6 +240,7 @@ fn arrived(tx: &Transaction, project: &str, answered: &Answered, at: i64) -> Res
 /// secrets by their shape, as every answer of the Boss's tools does. `main`: the chapter's own conversation asks; another's
 /// reading leaves it owed.
 pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> Result<String, String> {
+    let cut = app.boss.answered.lock().cut(project);
     let (p, id, up) = (project.to_string(), id.to_string(), ops::now() - app.files.started.elapsed().as_secs() as i64);
     let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
     let (past, unread) = bosspast::exchanges(app, project, kept.again, bosspast::LONGEST).await?;
@@ -245,14 +263,15 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
             return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
         }
         let mut all = a.boss.answered.lock();
-        // two asked for at once: the one answered first tells of the wakes, and both arrive or neither
-        if !main || was_read(tx, kept.chapter)? || all.get(&p).is_some_and(|was| was.chapter == kept.chapter) {
+        // two asked for at once: the one answered first tells of the wakes, and both arrive or neither; cut meanwhile, by a
+        // prompt or a failure of its call, it arrives nowhere
+        if !main || all.cut(&p) != cut || was_read(tx, kept.chapter)? || all.of.get(&p).is_some_and(|was| was.chapter == kept.chapter) {
             return Ok(None);
         }
         // what changed while they were gathered comes with a prompt instead
         let facts = match woke { Some(facts) if wakes::stand(tx, &p, &facts.told)? => Some(facts), _ => None };
         let (text, told) = facts.map(|f| (f.text, f.told)).unzip();
-        all.insert(p.clone(), Answered { chapter: kept.chapter, conversation: seat::talk(tx, &p)?.unwrap_or_default(), told, went: false });
+        all.of.insert(p.clone(), Answered { chapter: kept.chapter, conversation: seat::talk(tx, &p)?.unwrap_or_default(), told, went: false });
         Ok(text)
     }).await?;
     if let Some(facts) = facts {

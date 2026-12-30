@@ -10,6 +10,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::{kept, late};
 use crate::app::Shared;
 use crate::boss::journal::Outcome;
+use crate::boss::seat::Seat;
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tmux::Server;
@@ -20,8 +21,10 @@ pub(in crate::boss) struct Hold {
     /// none: the keys go in already, and the store does not know it yet
     queue: Option<OwnedMutexGuard<()>>,
     since: Instant,
-    /// the chapter `/clear` was typed into, and when
-    cleared: Option<(i64, Instant)>,
+    /// the last chapter before the one that is on its way: its brief's prompt, its hook late, lets nothing go
+    past: i64,
+    /// when `/clear` was typed into that one
+    cleared: Option<Instant>,
 }
 
 #[cfg(test)]
@@ -31,11 +34,11 @@ impl Hold {
     }
 }
 
-/// Keeps `queue`, that of the seat's `pane` (its key), until `project`'s new conversation has its brief; `cleared`: the chapter `/clear` is
-/// typed into for it. A hold that stands goes on.
+/// Keeps `queue`, that of the seat's `pane` (its key), until `project`'s new conversation has its brief; `cleared`: the
+/// chapter `/clear` is typed into for it, none where its agent is about to be started (`begun`). A hold that stands goes on.
 pub(in crate::boss) fn keep(app: &Shared, project: &str, pane: String, queue: OwnedMutexGuard<()>, cleared: Option<i64>) {
     let now = Instant::now();
-    app.boss.chapters.holds.lock().entry(project.to_string()).or_insert(Hold { pane, queue: Some(queue), since: now, cleared: cleared.map(|chapter| (chapter, now)) });
+    app.boss.chapters.holds.lock().entry(project.to_string()).or_insert(Hold { pane, queue: Some(queue), since: now, past: cleared.unwrap_or(i64::MAX), cleared: cleared.map(|_| now) });
 }
 
 /// Takes the queue of the seat's `pane`, where its agent is about to be started, unless it is held already.
@@ -47,10 +50,25 @@ pub(in crate::boss) async fn starts(app: &Shared, project: &str, server: &Server
         if holds.get(project).is_some_and(|h| h.pane != key || h.queue.is_none()) {
             holds.remove(project);
         }
-        holds.get_mut(project).map(|h| h.cleared = None).is_some()
+        holds.get_mut(project).map(|h| (h.past, h.cleared) = (i64::MAX, None)).is_some()
     };
     if !stands {
         keep(app, project, key, server.typing(pane).lock_owned().await, None);
+    }
+}
+
+/// The agent `starts` waited for is about to run, the chapters up to `past` over: the next one's brief lets go.
+pub(in crate::boss) fn begun(app: &Shared, project: &str, past: i64) {
+    if let Some(hold) = app.boss.chapters.holds.lock().get_mut(project) {
+        hold.past = past;
+    }
+}
+
+/// The prompt of the brief of `chapter` was taken: the keys go in behind it, unless they wait for a later one's.
+pub(in crate::boss) fn taken(app: &Shared, project: &str, chapter: i64) {
+    let waits = app.boss.chapters.holds.lock().get(project).is_some_and(|h| h.past < chapter);
+    if waits {
+        let_in(app, project);
     }
 }
 
@@ -76,11 +94,11 @@ pub(in crate::boss) fn held(app: &Shared, project: &str) -> bool {
 
 /// When `/clear` was typed into `chapter`, while no other conversation was heard of.
 pub(super) fn cleared(app: &Shared, project: &str, chapter: Option<i64>) -> Option<Instant> {
-    app.boss.chapters.holds.lock().get(project)?.cleared.filter(|(was, _)| Some(*was) == chapter).map(|(_, at)| at)
+    app.boss.chapters.holds.lock().get(project).filter(|h| Some(h.past) == chapter)?.cleared
 }
 
 /// The owner's keys go in now, behind the brief's prompt where it was taken; the store hears of it once they went.
-pub(in crate::boss) fn let_in(app: &Shared, project: &str) {
+pub(super) fn let_in(app: &Shared, project: &str) {
     if let Some(hold) = app.boss.chapters.holds.lock().get_mut(project) {
         hold.queue = None;
     }
@@ -94,12 +112,38 @@ pub(super) fn gone(app: &Shared, project: &str) {
     }
 }
 
-/// The owner's keys wait no more, the rotation under way over with them: `words` say why.
+/// The owner's keys wait no more, the rotation under way over with them: `words` say why. Those that take longer to go in
+/// are known to the store until they went (`settle`).
 pub(in crate::boss) async fn let_go(app: &Shared, project: &str, outcome: Outcome, words: String) -> Result<(), String> {
     let_in(app, project);
-    late::went(app, project).await;
-    let id = project.to_string();
-    store(app, move |tx| kept::over(tx, &id, outcome, &words, ops::now())).await?;
-    gone(app, project);
+    let (id, went) = (project.to_string(), late::went(app, project).await);
+    store(app, move |tx| if went { kept::over(tx, &id, outcome, &words, ops::now()) } else { kept::through(tx, &id, outcome, &words, ops::now()) }).await?;
+    if went {
+        gone(app, project);
+    }
     Ok(())
+}
+
+/// The keys were let in: once they went, the store forgets that they waited. Whether it did.
+pub(super) async fn settle(app: &Shared, project: &str) -> Result<bool, String> {
+    if late::coming(app, project) {
+        return Ok(false);
+    }
+    let id = project.to_string();
+    store(app, move |tx| kept::went_in(tx, &id)).await?;
+    gone(app, project);
+    Ok(true)
+}
+
+/// The keys held for a seat that is not among `live`, off by a restore or a deletion no beat saw, wait for nothing: whoever
+/// has that pane next would wait for them. Whether some are on their way still.
+pub(in crate::boss) async fn orphans(app: &Shared, live: &[Seat]) -> bool {
+    let of: Vec<String> = app.boss.chapters.holds.lock().keys().filter(|p| !live.iter().any(|s| s.project == **p)).cloned().collect();
+    for project in &of {
+        let done = if queued(app, project) { let_go(app, project, Outcome::Partly, "The new conversation has no brief: the Boss is off.".into()).await } else { settle(app, project).await.map(drop) };
+        if let Err(error) = done {
+            tracing::warn!(event = "boss.chapter", project, %error, "what waited there is not settled");
+        }
+    }
+    of.iter().any(|project| held(app, project))
 }

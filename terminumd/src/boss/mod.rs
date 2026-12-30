@@ -99,7 +99,7 @@ pub struct Boss {
     /// what the owner's pages typed for the seats, in one lane each: whichever page of theirs typed it
     pub(crate) lanes: Mutex<crate::page::typing::Queue>,
     /// the briefs answered whose conversation did not go on yet, by project (AC-320)
-    answered: Mutex<HashMap<String, brief::Answered>>,
+    answered: Mutex<brief::Answers>,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
     marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
@@ -239,8 +239,9 @@ pub async fn run(app: Shared) {
 async fn beat(app: &Shared) -> Result<bool, String> {
     let seats = read(app).await?;
     let live: Vec<Seat> = seats.into_iter().filter(|s| s.state != State::Off).collect();
+    let left = chapters::orphans(app, &live).await;
     if live.is_empty() {
-        return Ok(false);
+        return Ok(left);
     }
     let panes = panes(&app.tmux.local).await;
     lives::marked(app, panes.as_deref().unwrap_or_default());

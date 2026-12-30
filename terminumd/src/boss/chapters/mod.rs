@@ -34,8 +34,8 @@ use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tmux::Server;
 
-pub(super) use hold::{held, keep, let_go, let_in, queued, starts};
-pub(super) use kept::{before, heard as of_hook, Begins, Chapter, Heard, Said, COLUMN};
+pub(super) use hold::{begun, held, keep, let_go, orphans, queued, starts, taken};
+pub(super) use kept::{before, last, heard as of_hook, Begins, Chapter, Heard, Said, COLUMN};
 
 /// The words that ask for a chapter's note: fixed, nothing of the project's in them (CLAUDE.md §2).
 const NOTE: &str = "terminum: this conversation ends after your answer, and a new one takes its place. Leave it a note now with execute_tool(\"note\", {\"chapter\": \"...\"}), at most 300 words: what you were doing and why, what you told the owner, what comes next. Your brief lists by itself the owner's prompts you have not answered, your notes with a due time, your wakes, your open questions to the owner and the acts whose result is not known. Then say \"noted\", and nothing more.";
@@ -116,13 +116,7 @@ pub(super) async fn watch(app: &Shared, s: &Seat, seen: Seen, place: Option<&Pla
         return Ok(false);
     }
     if !hold::queued(app, &s.project) {
-        if late::coming(app, &s.project) {
-            return Ok(false);
-        }
-        let project = s.project.clone();
-        store(app, move |tx| kept::went_in(tx, &project)).await?;
-        hold::gone(app, &s.project);
-        return Ok(true);
+        return hold::settle(app, &s.project).await;
     }
     let asks = match place {
         Some((server, pane)) => matches!(read_screen(server, pane, "claude").await, Ok(Screen::Asks)),

@@ -82,6 +82,13 @@ pub(super) fn went_in(tx: &Transaction, project: &str) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET begins_at = NULL, begins_why = NULL WHERE project = ?1", [project]).map(drop).map_err(sql)
 }
 
+/// A rotation under way ends so, `words` in its row, while the owner's keys are on their way in: nothing starts over for
+/// them where terminumd ends before they went (`cut`), which is said all the same.
+pub(super) fn through(tx: &Transaction, project: &str, outcome: Outcome, words: &str, at: i64) -> Result<(), String> {
+    tx.execute("UPDATE boss_seats SET begins_why = NULL WHERE project = ?1", [project]).map_err(sql)?;
+    ended(tx, project, outcome, words, at)
+}
+
 fn ended(tx: &Transaction, project: &str, outcome: Outcome, words: &str, at: i64) -> Result<(), String> {
     for row in ops::rows(tx, "SELECT id FROM boss_journal WHERE project = ?1 AND kind = 'seat' AND what = ?2 AND outcome IS NULL", (project, ROTATION), |r| r.get::<_, i64>(0))? {
         journal::end(tx, row, outcome, words, None, at)?;
@@ -145,15 +152,18 @@ pub(in crate::boss) fn heard(tx: &Transaction, h: &Heard) -> Result<bool, String
         return Ok(false);                              // another conversation's prompt, typed again
     }
     let words = format!("Conversation {} goes on, {}.", seat::number(tx, &seat.project, chapter.id)?, if before(tx, &seat.project, chapter.id)?.is_some() { "the note of the one before in its brief" } else { "with no note of the one before" });
-    ended(tx, &seat.project, Outcome::Done, &words, h.at)?;
-    // begun: a terminumd that ends before the owner's keys went in starts nothing over, and says it (`went_in`)
-    tx.execute("UPDATE boss_seats SET begins_why = NULL WHERE project = ?1", [&seat.project]).map_err(sql)?;
+    through(tx, &seat.project, Outcome::Done, &words, h.at)?;
     Ok(seat.begins.is_some())
 }
 
 /// The size chapter `id` started at.
 pub(super) fn started_at(tx: &Transaction, id: i64, size: i64) -> Result<(), String> {
-    tx.execute("UPDATE boss_chapters SET start_size = ?2 WHERE id = ?1 AND start_size IS NULL", (id, size)).map(drop).map_err(sql)
+    tx.execute("UPDATE boss_chapters SET start_size = ?2 WHERE id = ?1", (id, size)).map(drop).map_err(sql)
+}
+
+/// The last chapter `project`'s seat had until now.
+pub(in crate::boss) fn last(tx: &Transaction, project: &str) -> Result<i64, String> {
+    tx.query_row("SELECT coalesce(max(id), 0) FROM boss_chapters WHERE project = ?1", [project], |r| r.get(0)).map_err(sql)
 }
 
 /// note {chapter}: what `project`'s chapter that goes on leaves the next one, in place of what it left before, and the end
