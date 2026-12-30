@@ -34,6 +34,11 @@ pub(crate) async fn by_hand_since(server: &Server, pane: &str, at: std::time::In
     by_hand(server, pane, at.elapsed() + JUST).await
 }
 
+/// Whether a human typed into `pane` since `at`, in the page or there; one who may have is one.
+pub(crate) async fn human_since(app: &Shared, server: &Server, pane: &str, at: std::time::Instant) -> bool {
+    app.inputs.human_since(&server.key(pane), at) || by_hand_since(server, pane, at).await.unwrap_or(true)
+}
+
 /// Types `text` into the seat's `pane`, which carries `mark` (a tmux option and its value), while its agent is idle in
 /// front and its box empty. `go` is asked last before the paste: whether the words still go. `held`: the caller holds the
 /// pane's typing queue, for these words and what follows them (boss/chapters), and a human's keys from a page wait in it;

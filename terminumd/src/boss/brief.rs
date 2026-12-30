@@ -3,7 +3,6 @@
 //! owner's constitution, then its own records. A chapter owes it from its beginning until the Boss read it (get_brief);
 //! until then its prompt, fixed words with the brief's ID, is typed into the seat at a quiet moment.
 
-use std::collections::hash_map::Entry;
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -80,7 +79,7 @@ pub(super) async fn give(app: &Shared, s: &Seat, server: &Server, pane: &str) ->
     let (was, before) = (s.pane.clone(), owed.clone());
     let _still = super::typing::still(app).await;
     let go = async move { store(app, move |tx| typed(tx, &project, was.as_deref(), &before, ops::now())).await };
-    let held = chapters::held(app, &s.project);
+    let held = chapters::queued(app, &s.project);
     let done = crate::dispatcher::type_into_seat(app, server, pane, (super::start::MARK, s.mark.as_deref().unwrap_or("")), &words, "boss.brief", held, go).await;
     match &done {
         Ok(()) => tracing::info!(event = "boss.brief", project = %s.project, chapter, "typed"),
@@ -232,10 +231,11 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
     }).await?;
     if let Some(answered) = answered {
         // two asked for at once: the one answered first tells of the wakes, and both arrive or neither
-        match app.boss.answered.lock().entry(project.to_string()) {
-            Entry::Occupied(was) if was.get().chapter == answered.chapter => facts = None,
-            Entry::Occupied(mut was) => drop(was.insert(answered)),
-            Entry::Vacant(place) => drop(place.insert(answered)),
+        let mut all = app.boss.answered.lock();
+        if all.get(project).is_some_and(|was| was.chapter == answered.chapter) {
+            facts = None;
+        } else {
+            all.insert(project.to_string(), answered);
         }
     }
     if let Some(facts) = facts {

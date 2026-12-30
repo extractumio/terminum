@@ -26,12 +26,12 @@ use super::start::{Place, MARK};
 use super::{brief, lives, typing, Seen};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
-use crate::dispatcher::{by_hand_since, human_at, read_screen, same_prompt, scale, type_into_seat, SeatMiss as Miss};
+use crate::dispatcher::{by_hand_since, human_at, human_since as typed_since, read_screen, same_prompt, scale, type_into_seat, SeatMiss as Miss};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tmux::Server;
 
-pub(super) use hold::{gone, held, keep, let_go, starts};
+pub(super) use hold::{gone, held, keep, let_go, queued, starts};
 pub(super) use kept::{before, heard as of_hook, Begins, Chapter, Heard, Said, COLUMN};
 
 /// The words that ask for a chapter's note: fixed, nothing of the project's in them (CLAUDE.md §2).
@@ -148,20 +148,8 @@ pub(super) async fn step(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &st
         return Ok(Some(true));
     }
     let compacted = s.heard && s.owed.is_none() && s.chapter.as_ref().is_some_and(|c| c.compacted);
-    if compacted && app.hooks.turn_ended(&key).is_some() && may(app, s, &key) && idle(app, server, pane, &key).await {
-        return ask(app, s, server, pane, Why::Compacted).await.map(Some);
-    }
-    Ok(None)
-}
-
-/// Whether a human typed into `pane` since `at`; one who may have is one.
-async fn typed_since(app: &Shared, server: &Server, pane: &str, at: Instant) -> bool {
-    app.inputs.human_since(&server.key(pane), at) || by_hand_since(server, pane, at).await.unwrap_or(true)
-}
-
-async fn idle(app: &Shared, server: &Server, pane: &str, key: &str) -> bool {
-    let Some(front) = crate::idle_exit::read(server, pane).await else { return false };
-    crate::idle_exit::not_idle(app, server, pane, key, "claude", &front, &front.command).await.is_none()
+    let due = compacted && app.hooks.turn_ended(&key).is_some() && may(app, s, &key);
+    Ok((due && ask(app, s, server, pane, Why::Compacted).await?).then_some(true))
 }
 
 /// Whether a rotation of the seat `s` may begin: none was called off just now, and no facts are on their way to it.
@@ -276,7 +264,7 @@ async fn back(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str, at: Inst
 async fn cut(app: &Shared, s: &Seat, place: Option<&Place>, calm: bool) -> Result<bool, String> {
     let _still = typing::still(app).await;
     let mut queue = None;
-    if let Some((server, pane)) = place.filter(|_| calm && s.state == State::On && s.begins.is_some_and(|b| b.cleared)) {
+    if let Some((server, pane)) = place.filter(|_| calm && s.state == State::On && s.begins == Some(Begins::Cleared)) {
         let held = server.typing(pane).lock_owned().await;
         let theirs = typed_since(app, server, pane, app.files.started).await || match read_screen(server, pane, "claude").await {
             Ok(Screen::Empty | Screen::Unknown) => false,

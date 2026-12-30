@@ -56,6 +56,11 @@ pub(super) fn since(app: &Shared, project: &str) -> Option<Instant> {
     app.boss.chapters.holds.lock().get(project).map(|h| h.since)
 }
 
+/// Whether the queue of the pane of `project`'s seat is held, for what is typed there meanwhile.
+pub(in crate::boss) fn queued(app: &Shared, project: &str) -> bool {
+    app.boss.chapters.holds.lock().get(project).is_some_and(|h| h.queue.is_some())
+}
+
 /// Whether a conversation is on its way into `project`'s seat: nothing but its brief's prompt is typed there.
 pub(in crate::boss) fn held(app: &Shared, project: &str) -> bool {
     since(app, project).is_some()

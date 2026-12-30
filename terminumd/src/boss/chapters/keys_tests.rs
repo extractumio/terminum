@@ -55,7 +55,7 @@ async fn ac325_his_keys_go_in_behind_no_clear_that_stands_in_the_box() {
     // this stand-in shows nothing of what is pasted, so no Enter goes; an exit's mark spares the wait for it to show
     let (a, server, pane) = (app.clone(), stage.server.clone(), stage.pane.clone());
     let clears = tokio::spawn(async move { clear(&a, &now(&a), &server, &pane, &asked).await });
-    while now(&app).begins.is_none_or(|b| !b.cleared) && !clears.is_finished() {
+    while now(&app).begins.is_none() && !clears.is_finished() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     stage.tm.read(&["set-option", "-p", "-t", &stage.pane, "@terminum-exit", "0"]);
@@ -79,18 +79,22 @@ async fn ac325_a_clear_that_stands_in_the_box_is_no_word_of_his() {
     let ended = back(&app, &now(&app), &stage.server, &stage.pane, Instant::now()).await;
     assert!(started_anew(&ended), "nothing came of it: {ended:?}");
     let Some((stage, app)) = seated("chapters-key-cut", "/clear").await else { return };
-    let seat = now(&app);
-    app.tasks.with(|tx| { kept::asks(tx, &seat, "x", NOW)?; kept::clears(tx, &seat, "x", NOW) }).unwrap();
+    cleared(&app);
     let place = (stage.server.clone(), stage.pane.clone());
     let ended = watch(&app, &now(&app), Seen::Here { exit: None }, Some(&place), true).await;
     assert!(started_anew(&ended), "terminumd ended before its Enter: {ended:?}");
 }
 
-/// `/clear` was typed into the seat, his keys waiting.
-async fn clearing(app: &Shared, stage: &Stage) {
+/// The store has it that `/clear` goes into the seat's chapter.
+fn cleared(app: &Shared) {
     let seat = now(app);
     app.tasks.with(|tx| { kept::asks(tx, &seat, "x", NOW)?; kept::clears(tx, &seat, "x", NOW) }).unwrap();
-    keep(app, "b", stage.server.typing(&stage.pane).lock_owned().await, seat.chapter.map(|c| c.id));
+}
+
+/// It does, and his keys wait.
+async fn clearing(app: &Shared, stage: &Stage) {
+    cleared(app);
+    keep(app, "b", stage.server.typing(&stage.pane).lock_owned().await, now(app).chapter.map(|c| c.id));
 }
 
 #[tokio::test]
@@ -135,8 +139,7 @@ async fn ac325_words_in_the_box_stay_when_no_conversation_comes_of_clear() {
 #[tokio::test]
 async fn ac325_a_restarted_terminumd_starts_no_agent_over_what_he_typed_since() {
     let Some((stage, app)) = seated("chapters-key-restart", "").await else { return };
-    let seat = now(&app);
-    app.tasks.with(|tx| { kept::asks(tx, &seat, "x", NOW)?; kept::clears(tx, &seat, "x", NOW) }).unwrap();
+    cleared(&app);
     app.inputs.human(&stage.server.key(&stage.pane));
     let place = (stage.server.clone(), stage.pane.clone());
     assert!(watch(&app, &now(&app), Seen::Here { exit: None }, Some(&place), true).await.unwrap());

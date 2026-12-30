@@ -35,13 +35,20 @@ impl Chapter {
     }
 }
 
-/// A new conversation on its way into a seat, the owner's keys waiting for its brief.
+/// How a new conversation is on its way into a seat, the owner's keys waiting for its brief.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Begins {
-    /// since when
-    pub at: i64,
-    /// terminumd cleared the one before for it; else the agent was started
-    pub cleared: bool,
+pub enum Begins {
+    /// terminumd cleared the one before
+    Cleared,
+    /// its agent was started
+    Started,
+}
+
+impl Begins {
+    /// Of a read of the seats: whether one is on its way, and whether a rotation says why.
+    pub(in crate::boss) fn of(comes: bool, rotated: bool) -> Option<Begins> {
+        comes.then_some(if rotated { Begins::Cleared } else { Begins::Started })
+    }
 }
 
 /// The seat `was` as it stands, in the chapter it was in, which owes no brief: a rotation judged on another is no more true.

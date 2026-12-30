@@ -83,7 +83,7 @@ pub struct Seat {
     pub cut: Option<i64>,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look_tries, look_typed_at, begins_at, begins_why IS NOT NULL, cut_at";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look_tries, look_typed_at, begins_at IS NOT NULL, begins_why IS NOT NULL, cut_at";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -94,7 +94,7 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
-        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), looked: (r.get(14)?, r.get(15)?), begins: r.get::<_, Option<i64>>(16)?.zip(r.get(17)?).map(|(at, cleared)| chapters::Begins { at, cleared }), cut: r.get(18)?,
+        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), looked: (r.get(14)?, r.get(15)?), begins: chapters::Begins::of(r.get(16)?, r.get(17)?), cut: r.get(18)?,
         owed: brief::Owed::of(r.get(19)?), look: r.get(20)?, chapter: chapters::Chapter::of(r.get(21)?),
     })
 }

@@ -121,7 +121,7 @@ async fn ac325_one_cut_short_is_said_until_the_owner_types_again() {
     let was = now(&app);
     assert!(!app.tasks.with(|tx| kept::cut(tx, &was, NOW)).unwrap(), "none was on its way");
     app.tasks.with(|tx| { kept::asks(tx, &was, "x", NOW)?; kept::clears(tx, &was, "x", NOW) }).unwrap();
-    assert!(now(&app).begins == Some(Begins { at: NOW, cleared: true }));
+    assert!(now(&app).begins == Some(Begins::Cleared));
     assert!(app.tasks.with(|tx| kept::cut(tx, &was, NOW + 60)).unwrap());
     let around = crate::boss::looks::clock(NOW, ops::now());
     assert_eq!(says(&app), format!("A new chapter was cut short: what you typed around {around} may not have reached the Boss."));
@@ -196,6 +196,13 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
     let seat = now(&app);
     assert_eq!(row(&seat, false, false, true)["press"], "restart");
     assert_eq!(row(&seat, false, false, false)["press"], json!(null));
+    // once it stood still after a turn's end it is asked about at the next one's
+    let long = "The Boss's conversation is long".to_string();
+    assert_eq!(measured().await, (false, true, long.clone()));
+    transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000, 60_000]);
+    assert_eq!(measured().await, (false, true, long));
+    over("p2");
+    assert_eq!(measured().await, (true, false, String::new()));
     // the next conversation has a size of its own
     assert!(heard(&app, "next", Said::Runs, NOW));
     assert!(!size::grown(&app, &now(&app)) && says(&app).is_empty());
