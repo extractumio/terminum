@@ -736,6 +736,7 @@ sequenceDiagram
 | AC-326 | Server | The owner's words typed in the session's own terminal after the Boss's answer do not count as a reversal: terminumd does not judge what they are about. A comment on the task, its reopening and Wrong do. | `commented` in `terminumd/src/boss/answers.rs` |
 | AC-327 | Server | A schedule that a session the Boss wrote to made or changed, without running it, holds nothing at its later firings. | `terminumd/src/boss/led.rs` |
 | AC-327 | Server | A human's prompt in the first minute after terminumd's start, or one that begins with the Boss's own first line, does not end the mark: the commit is held though a human spoke last, and their next prompt ends it. | `told` in `terminumd/src/boss/led.rs` |
+| AC-327 | Server | The Boss hears that the owner changed the answer on production by its next brief and by a hold's wake alone: between them its own words may go by the old one. What is held, refused and typed goes by the answer in force. | `production` in `terminumd/src/boss/brief.rs` |
 | AC-327 | Server | A Boss's run_task whose prompt terminumd could not type, the box not empty, leaves the session marked as one that took the Boss's words until a human prompts there: its commits are held though it read none. | `told` in `terminumd/src/boss/led.rs` |
 | AC-332 | Server | No mark of an expected process; the processes read under a pane carry no command name and no helper is told apart. | `terminumd/src/dispatcher/procs.rs` |
 
