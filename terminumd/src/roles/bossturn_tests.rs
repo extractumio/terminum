@@ -132,7 +132,7 @@ async fn ac333_an_answer_the_owner_dictates_is_theirs_and_no_rule_bounds_it() {
     assert_eq!((kept, answers), (1, 0), "kept without a rule under it, and no answer of the Boss's");
     // nor does a day's silence after a reversal
     let place = crate::boss::led::Place::default;
-    let judged = |answer: Option<&Answer>| app.tasks.with(|tx| Ok(crate::boss::answers::may(tx, "api", &[task.clone()], place(), answer))).unwrap();
+    let judged = |answer: Option<&Answer>| app.tasks.with(|tx| Ok(crate::boss::answers::may(tx, "api", std::slice::from_ref(&task), place(), answer))).unwrap();
     judged(Some(&Answer::his())).unwrap();
     // a human's own answer that waits goes first all the same
     app.tasks.with(|tx| tx.execute("INSERT INTO answer_waits (task, session, body, why, at) VALUES (?1, 's', '{}', 'busy', 1)", [ops::key_of(tx, &task)?]).map(drop).map_err(sql)).unwrap();

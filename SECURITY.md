@@ -270,6 +270,10 @@ project with no press of yours. Turn off takes its role away at once, also while
 - **Landing**: it may say "land" only where you answered that a landing does not reach production. Elsewhere its words say they are no
   go-ahead, and the integration queue holds the commits of its work until you Release that very commit on the page. **Left**: with
   integration off nothing holds them; a session lands by its own permissions.
+- **Your turn**: in a turn that your Enter on terminum's page started, it also has a manager's tools (above), archives your tasks and
+  closes sessions you opened. In any other turn, and whenever it is unsure whose turn it is, such a call is refused; the Boss may put that exact call on a card,
+  and your Confirm runs it at most once, unless what it is about changed. An agent's command line and its spending limits need
+  Confirm in every turn.
 - **Left**: what it reads (a task, a comment, a screen, a transcript, a file) is one tool call from words of its choosing before an agent with a shell.
   What it reads may reach its model's provider, what a session of another provider's agent holds included; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'

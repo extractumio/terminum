@@ -708,6 +708,7 @@ Scenario: AC-154 edge — a human's task
   When an agent calls update_task {id: "API-7", severity: "P3", reason: "a log line only"}
   Then API-7 is P3 and "a log line only" is its comment, after the change in its history
   And a task of another project stays out of reach (AC-115)
+  And the project's Boss archives it with its reason in the owner's own turn or at their Confirm alone (terminum-boss.md AC-333)
 
 Scenario: AC-154 edge — a bug a human left at P3
   Given a human made "Bug: old" at P3 on the board

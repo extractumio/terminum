@@ -677,7 +677,12 @@ by terminum's tools alone: it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row and tells the Boss; a look's row has its answer and the tokens it took. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: a manager's tools in your own turn, and a call the Boss prepares for your Confirm ([terminum-boss.md](specs/terminum-boss.md) §7).
+- **Run the project through it**: type in its session on terminum's page, and until that answer ends the Boss has a manager's tools: the
+  project's setup, routines, the pool's agents, runs stopped, sessions closed (yours too), your tasks archived. Words typed in another terminal
+  do not count.
+- **Confirm**: in its own turns it can only propose such a call, on a card under **For you** that says it in words and shows it exactly.
+  **Confirm** runs it once, unless what it is about changed since; **Decline**, or 7 days with no press, runs nothing. An agent's
+  command and its spending limits come to such a card in your turn too. Decisions marks what ran on your word.
 
 ### Onboard a project
 
