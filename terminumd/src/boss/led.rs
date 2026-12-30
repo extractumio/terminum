@@ -30,10 +30,42 @@ pub(crate) struct Place<'a> {
     pub pane: Option<&'a str>,
 }
 
-/// The session at `place` takes words the Boss set going, at `at` (unix ms); `row`: the journal's row of a text of its.
-pub(crate) fn told(tx: &Transaction, project: &str, place: Place, row: Option<i64>, at: i64) -> Result<(), String> {
-    let Some(conversation) = place.conversation else { return Ok(()) };
-    tx.execute("INSERT INTO boss_told (conversation, project, pane_key, row, at) VALUES (?1, ?2, ?3, ?4, ?5)", (conversation, project, place.pane, row, at)).map(drop).map_err(sql)
+/// A mark on a session, by which it goes when the words it was made for were not typed: its row, or, with no conversation
+/// to mark, its run, and what the run was before.
+#[derive(Clone, Debug)]
+pub(crate) enum Mark {
+    Told(i64),
+    Run(String, Option<bool>),
+}
+
+/// The session at `place` takes words the Boss set going, at `at` (unix ms); `text`: the journal's row of a text of its, and
+/// the `digest` of what is typed for it.
+pub(crate) fn told(tx: &Transaction, project: &str, place: Place, text: Option<(i64, &str)>, at: i64) -> Result<Option<Mark>, String> {
+    let Some(conversation) = place.conversation else { return Ok(None) };
+    let (row, words) = text.unzip();
+    tx.execute("INSERT INTO boss_told (conversation, project, pane_key, row, words, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", (conversation, project, place.pane, row, words, at)).map_err(sql)?;
+    Ok(Some(Mark::Told(tx.last_insert_rowid())))
+}
+
+/// Run `id`, which has no conversation to mark, is the Boss's work from here on.
+pub(crate) fn told_run(tx: &Transaction, id: &str) -> Result<Mark, String> {
+    let was = tx.query_row("SELECT led FROM runs WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)?;
+    tx.execute("UPDATE runs SET led = 1 WHERE id = ?1", [id]).map_err(sql)?;
+    Ok(Mark::Run(id.into(), was))
+}
+
+/// The words `mark` was made for did not reach the session: it is what it was before.
+pub(crate) fn unmarked(tx: &Transaction, mark: &Mark) -> Result<(), String> {
+    match mark {
+        Mark::Told(id) => tx.execute("DELETE FROM boss_told WHERE id = ?1", [id]),
+        Mark::Run(id, was) => tx.execute("UPDATE runs SET led = ?2 WHERE id = ?1", (id, was)),
+    }.map(drop).map_err(sql)
+}
+
+/// Whether a prompt with this `digest` is what the Boss's text typed into `conversation` said, though no hook told it in time
+/// or another hand pressed its Enter; what was typed there is not known of a mark from before it was kept.
+pub(super) fn said(tx: &Transaction, conversation: &str, words: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_told WHERE conversation = ?1 AND row IS NOT NULL AND coalesce(words, ?2) = ?2)", (conversation, words), |r| r.get(0)).map_err(sql)
 }
 
 /// Nothing of the text whose journal's row is `row` was typed: the session is what it was before.

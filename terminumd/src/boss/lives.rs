@@ -8,8 +8,9 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
-use super::{chapters, led, reports};
+use super::{answers, chapters, led, reports};
 use crate::app::Shared;
+use crate::dispatcher::digest;
 use crate::http::off;
 use crate::tasks::ops::{rows, sql};
 use crate::tasks::projects::Saved;
@@ -172,13 +173,25 @@ pub enum End {
 pub enum Said {
     Heard(Heard),
     Over(Over),
-    /// a human's prompt went into this conversation, in this pane, then (unix ms); `false`: or one terminumd typed before
-    /// it started, less than a minute ago
-    Prompted(String, String, i64, bool),
+    /// a human's prompt went into a conversation
+    Prompted(Prompted),
     /// a seat's own agent, of the conversation there
     Seat(chapters::Heard),
     /// the end of this turn, in this agent's conversation, was held back then: of a report's alone it is kept
     Held(String, String, String, i64),
+}
+
+/// A prompt that is none terminumd knows it typed.
+#[derive(Clone, Debug)]
+pub struct Prompted {
+    session: String,
+    key: String,
+    /// unix ms
+    at: i64,
+    /// a human's, and not one typed by a terminumd whose words are not known any more
+    surely: bool,
+    /// it begins with the Boss's first line: its `digest`, by which it is the Boss's or a human's who quoted that
+    quotes: Option<String>,
 }
 
 /// A main agent's hook that names its conversation and its transcript: kept in the order the hooks came. `sender`: whose
@@ -188,11 +201,12 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     if ev["event"] == "SessionEnd" {
         return over(app, of("agent"), of("session"), End::Agent, Vec::new());
     }
-    // whose a prompt is, terminumd knows once it has heard its own again: until then none is said to be surely a human's
-    let (settled, bosses) = (app.dispatcher.later.settled(), ev["prompt"].as_str().unwrap_or_default().starts_with(super::typing::FIRST_LINE));
-    let humans = sender == HUMAN && ev["event"] == "UserPromptSubmit" && ev["own"] != true && (settled || !bosses);
+    // where nothing says what was typed before terminumd started, no prompt of its first minute is surely a human's
+    let (surely, prompt) = (app.sent.typed.known() || app.dispatcher.later.settled(), ev["prompt"].as_str().unwrap_or_default());
+    let quotes = prompt.starts_with(super::typing::FIRST_LINE).then(|| digest(prompt));
+    let humans = sender == HUMAN && ev["event"] == "UserPromptSubmit" && ev["own"] != true && (surely || quotes.is_none());
     if humans && let Some(session) = of("session") {
-        push(app, Said::Prompted(session, key.into(), now_ms(), settled && !bosses));
+        push(app, Said::Prompted(Prompted { session, key: key.into(), at: now_ms(), surely, quotes }));
     }
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
@@ -238,9 +252,12 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
                 Said::Seat(h) => chapters::of_hook(tx, h).map(|did| if did { seats.push(h) }),
                 Said::Heard(h) => heard(tx, h),
                 Said::Over(o) => ended(tx, o),
-                Said::Prompted(session, key, at, surely) => {
-                    if *surely { led::prompted(tx, led::Place { conversation: Some(session), pane: Some(key) }, *at)?; }
-                    reports::prompted(tx, key)
+                Said::Prompted(p) => {
+                    if p.surely && !p.quotes.as_ref().map_or(Ok(false), |words| led::said(tx, &p.session, words))? {
+                        led::prompted(tx, led::Place { conversation: Some(&p.session), pane: Some(&p.key) }, p.at)?;
+                        answers::prompted(tx, &p.session, p.at)?;
+                    }
+                    reports::prompted(tx, &p.key)
                 }
                 Said::Held(agent, session, turn, at) => number(tx, agent, session)?.map_or(Ok(()), |number| reports::held(tx, number, turn, *at)),
             });

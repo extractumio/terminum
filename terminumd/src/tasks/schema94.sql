@@ -17,3 +17,10 @@ UPDATE runs SET led = 1 WHERE led = 0
 
 -- The file where a queued commit changes the same lines as the commit `carries` names, which its history does not have.
 ALTER TABLE integration_entries ADD COLUMN same_in TEXT;
+
+-- What was typed for a text of the Boss's, as the prompt's hook will say it: the digest of its first 8,000 characters, blanks
+-- aside; NULL: a run's words, or a mark from before this was kept.
+ALTER TABLE boss_told ADD COLUMN words TEXT;
+
+-- When a human last prompted in the session an answer of the Boss's went into: unix seconds.
+ALTER TABLE boss_answers ADD COLUMN prompted_at INTEGER;

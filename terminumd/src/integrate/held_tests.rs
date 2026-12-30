@@ -95,7 +95,7 @@ fn ac327_a_human_s_prompt_ends_what_the_boss_said_in_its_conversation_alone() {
     seat(&w, None);
     let took = |place| w.s.with(|tx| led::took(tx, place)).unwrap();
     let place = |conversation, pane| led::Place { conversation: Some(conversation), pane: Some(pane) };
-    w.s.with(|tx| led::told(tx, "api", SEVEN, Some(3), 100)).unwrap();
+    w.s.with(|tx| led::told(tx, "api", SEVEN, Some((3, "")), 100)).unwrap();
     assert!(took(SEVEN) && took(led::Place { conversation: None, ..SEVEN }) && !took(place("other", "tmux:local:t:%8")));
     w.s.with(|tx| led::prompted(tx, SEVEN, 99)).unwrap();
     assert!(took(SEVEN), "a prompt from before the text ends nothing");
