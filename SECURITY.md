@@ -353,7 +353,8 @@ makes them and adds to them, an Operator also changes and deletes them (`terminu
   Supervisor's tiers. A design reviewer reads changes another agent wrote, with its own pool command's
   permissions: choose an agent without bypass. An Operator can start a task whose text or comments it wrote, so the
   worker it starts reads the Supervisor's words with its own pool command's permissions:
-  set Advisor to keep every start a human's. A process running as the same user can change the local store, tmux
+  set Advisor to keep every such start a human's; a chosen Design reviewer starts at Advisor too.
+  A process running as the same user can change the local store, tmux
   or the commands the owner configured. The scoped tools bound model actions through terminumd.
   An owner-configured command runs with that user's OS access and can launch processes that leave its group. Keep the private charter,
   register, case files, ledger and baselines out of tracked files.
