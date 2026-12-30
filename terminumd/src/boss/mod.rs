@@ -60,8 +60,9 @@ pub(crate) fn ours(prompt: &str) -> bool {
 pub const HANDS_OFF: &str = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 
 const EVERY: Duration = Duration::from_secs(5);
-/// A start whose agent has not reported its session within this many seconds, or ended within them, failed.
-const STARTS_WITHIN: i64 = 60;
+/// A start whose agent has not reported its session within this many seconds, or ended within them, failed; an agent
+/// starts no faster by a test's clock (`chapters::within`).
+const STARTS_WITHIN: (u64, i64) = (60, 6);
 /// Between two tries at ending the agent of a seat turned off, while it works or a draft stands in its box.
 const QUIT_EVERY: Duration = Duration::from_secs(20);
 /// The longest line of a screen a failed start's cause quotes.
@@ -295,7 +296,7 @@ fn seen(s: &Seat, server: &Server, panes: Option<&[Pane]>) -> Seen {
 /// Whether it did anything.
 async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
     let place = s.pane.as_deref().filter(|_| matches!(seen, Seen::Here { .. })).and_then(|key| app.tmux.resolve(key));
-    let within = STARTS_WITHIN / crate::dispatcher::scale();
+    let within = chapters::within(STARTS_WITHIN).as_secs() as i64;
     let due = due(s, seen, ops::now(), within);
     if !matches!(due, Due::Nothing | Due::Silent | Due::Quit) {      // those two come again at each look
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
