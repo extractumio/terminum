@@ -140,7 +140,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         return StatusCode::NO_CONTENT.into_response();
     }
     if ev["event"] == "Tokens" {
-        crate::dispatcher::heard_tokens(&app, &key, &ev);   // terminum-dispatcher.md AC-129: asked for below
+        if !crate::boss::spent::heard(&app, &key, &ev) { crate::dispatcher::heard_tokens(&app, &key, &ev); }   // asked for below (AC-329, AC-129)
         return StatusCode::NO_CONTENT.into_response();
     }
     if ev["event"] == "Argv" {
@@ -240,8 +240,8 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     } else {
         (remind, None)
     };
-    // a task's session: its hook sums the tokens, after this turn's end has gone (AC-129)
-    let (tokens, round_reading) = app.dispatcher.token_request(&key, &ev, whose, || app.task_marks.has_session(&key));
+    // a task's session, or a Boss's: its hook sums the tokens, after this turn's end has gone (AC-129)
+    let (tokens, round_reading) = app.dispatcher.token_request(&key, &ev, whose, || app.task_marks.has_session(&key) || app.boss.holds(&key));
     // the agent's command line, read by its hook once a session, at its start or a prompt (AC-153)
     let argv = matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && whose == crate::tmux::hookstate::Whose::Main
         && app.hooks.wants_argv(&key);

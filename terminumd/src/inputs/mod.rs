@@ -294,10 +294,10 @@ fn later(app: &crate::app::Shared, server: &Arc<Server>, pane: &str, mut row: Ro
 /// ended by no Enter, when it ends (after an Enter the screen shows the program's answer: the
 /// prompt `sudo` opens is not the row's), or its first text is a space.
 fn close(app: &crate::app::Shared, o: Open, enter: bool) {
-    let app = app.clone();
+    let (app, last) = (app.clone(), now_ms() - o.last.elapsed().as_millis() as i64);      // its last key's, not when its silence was seen
     tokio::spawn(async move {
         let mut row = o.row;
-        row.ended = now_ms();
+        row.ended = last;
         let began = tokio::time::timeout(DESCRIBE_WAIT, o.began).await.ok().and_then(Result::ok);
         let mut place = began.unwrap_or_else(|| Place { secret: Some(text::NO_ANSWER.into()), ..Place::default() });
         if !enter && place.secret.is_none() {

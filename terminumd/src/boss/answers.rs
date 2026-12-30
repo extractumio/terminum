@@ -241,6 +241,12 @@ fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 
+/// How many answers of `project`'s Boss made from `from` up to `to` reached their agent, and how many of them its owner reversed.
+pub(super) fn counted(tx: &Transaction, project: &str, from: i64, to: i64) -> Result<(i64, i64), String> {
+    tx.query_row(&format!("SELECT count(*), count(a.reversed_at) FROM boss_answers a JOIN boss_journal j ON j.id = a.row
+        WHERE a.project = ?1 AND j.at >= ?2 AND j.at < ?3 AND {REACHED}"), (project, from, to), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
+}
+
 /// What the journal's rows of answers that reached their agent say beside their act, as SQL on `boss_journal`: the question,
 /// the rule, and how it was reversed.
 pub(super) fn of_row() -> String {

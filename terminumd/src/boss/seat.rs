@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{brief, chapters, journal, looks};
+use super::{brief, chapters, journal, looks, measure};
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::DEFAULT_PROJECT;
@@ -192,6 +192,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
             begin(tx, project, (was == State::Off).then_some(TURNED_ON))?;
             super::wakes::turned_on(tx, project, ops::now())?;
             looks::turned_on(tx, project, ops::now())?;
+            measure::turned_on(tx, project, ops::now())?;
             journal::seat(tx, project, "Turned on", "by the owner", ops::now())
         }
         (Some(false), State::On) => {

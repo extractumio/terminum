@@ -16,7 +16,7 @@ pub(super) fn now(app: &Shared) -> Seat {
 }
 
 pub(super) fn says(app: &Shared) -> String {
-    row(&now(app), false, false, app.boss.chapters.long(&now(app)))["says"].as_str().unwrap().to_string()
+    row(&now(app), false, false, app.boss.chapters.long(&now(app)), None)["says"].as_str().unwrap().to_string()
 }
 
 fn heard(app: &Shared, session: &str, said: Said, at: i64) -> bool {
@@ -199,8 +199,8 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
     transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000]);
     assert_eq!(measured().await, (true, true, "The Boss's conversation is long".into()));
     let seat = now(&app);
-    assert_eq!(row(&seat, false, false, true)["press"], "restart");
-    assert_eq!(row(&seat, false, false, false)["press"], json!(null));
+    assert_eq!(row(&seat, false, false, true, None)["press"], "restart");
+    assert_eq!(row(&seat, false, false, false, None)["press"], json!(null));
     // its last lines may come after a turn's end: a minute later it is asked about at the next one's
     let long = "The Boss's conversation is long".to_string();
     assert_eq!(measured().await, (false, true, long.clone()));

@@ -61,6 +61,11 @@ fn needs_human() -> String {
     format!("(t.status = 'FAILED' OR {})", crate::dispatcher::answer::kept::unanswered("t"))
 }
 
+/// SQL: task `t` is a card of WAIT FOR HUMAN or FAILED on the board, and needs its human.
+pub(crate) fn human_cards() -> String {
+    format!("t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL AND {} AND {} = t.status", needs_human(), super::query::COLUMN)
+}
+
 /// WAIT FOR HUMAN and FAILED, or only task `one` (its store key) of them; the reason is the one its mover gave with
 /// that move, else the move's own words (who moved it), never a later note (a human's choice of agent).
 fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
@@ -195,10 +200,8 @@ impl Marks {
                 sessions.entry(key).or_default().push(id);
             }
             // as the board's cards: a subtask there is a card of its own, a main task with one open stands in TODO (AC-112)
-            let (human, column) = (needs_human(), super::query::COLUMN);
             let (waiting, failed): (i64, i64) = tx.query_row(&format!("SELECT COALESCE(SUM(t.status = 'WAIT FOR HUMAN'), 0), COALESCE(SUM(t.status = 'FAILED'), 0) FROM tasks t
-                WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
-                    AND {human} AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+                WHERE {}", human_cards()), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             let asked = boss_cards(tx)?;
             let cards = (waiting + asked.len() as i64, failed);
