@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // A task that needs a human (terminum-kanban.md AC-117): a line as a waiting agent's, on both pages,
 // and how many on Kanban in the page's head: those waiting for a human in yellow, those failed in red. terminumd says which lines are up and keeps which a human
-// closed or saw, so every browser shows the same; a line being closed stays hidden while the close goes.
+// closed or saw, so every browser shows the same; a line being closed stays hidden while the close goes. A question of a
+// project's Boss has its line and its count here too (terminum-boss.md AC-326).
+import { bossUrl, forYouUrl } from "./bossmenu.js";
 import { icon } from "./icons.js";
 import { el, iconButton, plural, tagProject } from "./listparts.js";
 import { kanbanLinks } from "./sections.js";
@@ -21,8 +23,8 @@ export function taskLines(box, open, say, project = () => null) {
     go.type = "button";
     mark.append(icon(l.failed ? "triangle-alert" : "circle-help", 14));
     go.append(mark, el("span", "what", l.words));
-    // a critical report's line opens the report (terminum-reports.md AC-271)
-    go.addEventListener("click", () => (l.report ? openReport(l.id) : open(l.id)));
+    // a critical report's line opens the report (terminum-reports.md AC-271), a Boss's question its card
+    go.addEventListener("click", () => (l.card ? location.assign(forYouUrl(l.project)) : l.report ? openReport(l.id) : open(l.id)));
     c.append(go, iconButton("x", "x", "Close this line", "Close this line", () => shut(l.id, l.key)));
     return tag(l, c);
   }
@@ -41,8 +43,8 @@ export function taskLines(box, open, say, project = () => null) {
     if (key && !hid.length) return;
     for (const k of hid) closing.add(k);
     draw();
-    const report = last.some((l) => l.id === id && l.report);
-    api(report ? `/api/reports/${encodeURIComponent(id)}/seen` : `/api/tasks/${encodeURIComponent(id)}/seen`, { method: "POST", body: key ? { key } : {} }).catch((e) => {
+    const of = last.find((l) => l.id === id), whose = of?.card ? `${bossUrl(of.project)}/cards/${of.card}` : `/api/${of?.report ? "reports" : "tasks"}/${encodeURIComponent(id)}`;
+    api(`${whose}/seen`, { method: "POST", body: key ? { key } : {} }).catch((e) => {
       if (!hid.length) return;                    // nothing shown went: the window says its own failures
       for (const k of hid) closing.delete(k);
       draw();
@@ -70,7 +72,8 @@ export function taskLines(box, open, say, project = () => null) {
         for (const [kind, n, says] of [["waiting", m.waiting, m.waiting === 1 ? "waits for you" : "wait for you"], ["failed", m.failed, "failed"]]) {
           if (!n) continue;
           const b = el("span", `taskneed ${kind}`, n);
-          b.title = `${plural(n, "task")} ${says}`;
+          const asked = (kind === "waiting" && m.asked) || 0, tasks = n - asked;
+          b.title = `${[tasks && plural(tasks, "task"), asked && plural(asked, "question of a Boss", "questions of a Boss")].filter(Boolean).join(" and ")} ${says}`;
           badges.append(b);
         }
         if (badges.childElementCount) a.append(badges);

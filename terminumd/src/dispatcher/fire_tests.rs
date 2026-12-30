@@ -267,7 +267,7 @@ fn ac162_a_manager_s_schedule_and_runs_are_said_to_be_the_manager_s() {
 fn ac182_run_now_names_the_human_on_its_first_run() {
     open("fire-now-prompt").with(|tx| {
         let s = schedule(tx, 1, json!({"title": "Nightly deps check", "body": "Check them.", "agent": "a", "cron": "0 3 * * *", "budget_minutes": 30}));
-        let (id, _, _) = super::made(tx, &s, (NOW, 0), "Alex ran schedule SCH-1 now.", Some(HUMAN), NOW)?;
+        let (id, _, _) = super::made(tx, &s, (NOW, 0), "Alex ran schedule SCH-1 now.", Some(json!({"run_now_by": HUMAN})), NOW)?;
         let t = ops::get(tx, &id)?;
         let expected = format!("Task {id}: Nightly deps check. A run of terminum's schedule SCH-1 \"Nightly deps check\" (every day at 03:00), set by a human, started now by a human.");
         // A first press can also be read back from a wait: its requester is on the task, not in the kept press.

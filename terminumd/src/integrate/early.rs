@@ -14,6 +14,7 @@ use rusqlite::Transaction;
 use super::batch::{merge, Conflict, Queued};
 use super::engine::{place, target_last, Place};
 use super::git::short;
+use super::held::IS_HELD;
 use super::notices::{asked, changed, conflict};
 use super::red_target::HELD;
 use super::store::{self as bs, Left};
@@ -30,8 +31,8 @@ struct Entry {
     told: String,
     /// its Prepare and Verify runs, or ran
     started: bool,
-    /// its task archived: no batch takes it
-    archived: bool,
+    /// no batch takes it: its task is archived, or it is held as the Boss's work (terminum-boss.md AC-327)
+    stays: bool,
 }
 
 impl Entry {
@@ -76,12 +77,12 @@ impl Found {
 /// since the look read the queue is judged at the next.
 pub(super) fn look(store: &Store, home: &Path, now: i64) -> Result<HashMap<String, String>, String> {
     // read without the writer's turn: a queue with nothing new to say costs no write (as the engine's idle beats)
-    let rows = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT e.project, e.task, t.slug, e.commit_sha, e.stage, e.waits_for, e.told,
-            EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task), t.archived_at IS NOT NULL
+    let rows = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, &format!("SELECT e.project, e.task, t.slug, e.commit_sha, e.stage, e.waits_for, e.told,
+            EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task), t.archived_at IS NOT NULL OR {IS_HELD}
         FROM integration_entries e JOIN tasks t ON t.id = e.task JOIN project_integration i ON i.project = e.project
-        WHERE i.is_on = 1 ORDER BY e.project, e.queued_at, t.number", [],
+        WHERE i.is_on = 1 ORDER BY e.project, e.queued_at, t.number"), [],
         |r| Ok(Entry { project: r.get(0)?, q: Queued { task: r.get(1)?, id: r.get(2)?, commit: r.get(3)? }, stage: r.get(4)?, waits: r.get(5)?, told: r.get(6)?,
-                       started: r.get(7)?, archived: r.get(8)? })))?;
+                       started: r.get(7)?, stays: r.get(8)? })))?;
     let mut free = HashMap::new();
     for queue in rows.chunk_by(|a, b| a.project == b.project).filter(|q| q.iter().any(Entry::judged)) {
         let p = place(store, home, &queue[0].project)?;
@@ -105,8 +106,8 @@ fn look_at<'a>(store: &Store, p: &Place, queue: &'a [Entry], now: i64) -> Result
         }
         let (mut ids, mut files) = (Vec::new(), Vec::new());
         // only an entry that may land before it holds it: not one behind a red target, whose fix is not its own,
-        // not an archived one, which no batch takes, not one that does not merge with the target itself
-        for (b, theirs) in queue[..i].iter().zip(&files_of).filter(|(b, _)| b.stage.as_deref() != Some(HELD) && !b.archived) {
+        // not one no batch takes, not one that does not merge with the target itself
+        for (b, theirs) in queue[..i].iter().zip(&files_of).filter(|(b, _)| b.stage.as_deref() != Some(HELD) && !b.stays) {
             let (Some(mine), Some(theirs)) = (&files_of[i], theirs) else { continue };
             if let Some(both) = conflict(&p.repo, (&b.q.commit, theirs), (&e.q.commit, mine)).filter(|_| onto(&b.q.commit).is_empty()) {
                 ids.push(b.q.id.clone());

@@ -88,6 +88,9 @@ pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: 
             crate::dispatcher::runs::save(tx, &run)?;
         }
     }
+    if author == super::store::HUMAN && task.status == "DONE" && status != "DONE" {
+        crate::boss::answers::reopened(tx, &task.key, at)?;
+    }
     let rank = top_rank(tx, status, &task.severity)?;
     tx.execute("UPDATE tasks SET status = ?1, rank = ?2, updated_at = ?3 WHERE id = ?4", (status, rank, at, &task.key)).map_err(sql)?;
     if status == "FAILED" {

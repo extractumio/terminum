@@ -64,7 +64,7 @@ use crate::tasks::store::DISPATCHER;
 pub use hooks::{good_id, heard, hearing};
 pub(crate) use hooks::{queue, taking};
 /// A red batch's integration task pressed on its agent (terminum-integration.md AC-194).
-pub(crate) use api::{manager::asks_the_owner, press_integration};
+pub(crate) use api::{manager::goes_with, press_integration};
 pub(crate) use design_reviews::no_review_room;
 pub(crate) use typed::{same_prompt, Typed};
 

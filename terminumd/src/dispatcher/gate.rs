@@ -3,6 +3,7 @@
 //! pane's typing queue; any miss types nothing, or no Enter, and says which. The paste and the Enter
 //! are tmux's own to refuse: it reads the mark and the exit in the same command that types.
 
+mod miss;
 pub(super) mod seat;
 pub(super) mod session;
 
@@ -10,7 +11,9 @@ use std::time::Duration;
 
 use super::runs::Run;
 use super::screen::{self, Screen};
+pub use miss::Miss;
 use crate::app::Shared;
+use crate::boss::led;
 use crate::tmux::control::Control;
 use crate::tmux::{turnmark, Server};
 
@@ -29,33 +32,6 @@ const SHOWN_FIRST: Duration = Duration::from_secs(30);
 pub(super) const WORKING: &str = "the agent is working";
 /// How a press ends that failed after its paste: in the session's box, or sent.
 pub(crate) const MAY_STAND: &str = "; its words may be in the session already";
-
-/// What missed.
-#[derive(Debug, PartialEq)]
-pub enum Miss {
-    /// the box holds a draft, or a question stands there
-    NotEmpty(&'static str),
-    Other(String),
-}
-
-impl std::fmt::Display for Miss {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Miss::NotEmpty(why) => f.write_str(why),
-            Miss::Other(why) => f.write_str(why),
-        }
-    }
-}
-
-impl Miss {
-    /// What a human's press says of it (RUN's, an answer's).
-    pub(super) fn said(&self) -> String {
-        match self {
-            Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
-            Miss::Other(why) => format!("Not delivered: {why}"),
-        }
-    }
-}
 
 fn other(why: impl Into<String>) -> Miss {
     Miss::Other(why.into())
@@ -103,11 +79,14 @@ async fn guarded_front(client: &Control, mark: (&str, &str), pane: &str, line: &
     }
 }
 
-async fn check_scope(app: &Shared, run: &Run, scope: super::firstprompt::Scope) -> Result<(), Miss> {
+pub(super) async fn check_scope(app: &Shared, run: &Run, scope: super::firstprompt::Scope) -> Result<(), Miss> {
     let id = run.id.clone();
     super::store(app, move |tx| {
         if super::giveup::was_given_up(tx, &id)? {
             return Err("the human gave up on this run".into());
+        }
+        if crate::boss::answers::called_off(tx, &id)? {
+            return Err(crate::boss::answers::OVERRULED.into());
         }
         scope.check(tx, &id)
     }).await.map_err(other)
@@ -136,9 +115,13 @@ impl Delivery<'_> {
 }
 
 /// Pastes `text` into `run`'s pane and sends it. `first`: its first prompt, no turn has ended yet:
-/// the caller knows the agent has started.
+/// the caller knows the agent has started. A run that is the Boss's work hears that a landing is not its to begin
+/// (terminum-boss.md AC-327), by what the owner said of production now: read once nothing else types there.
 pub async fn deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool) -> Result<(), Miss> {
-    deliver_scoped(app, run, server, pane, text, first, super::firstprompt::Scope::Human).await
+    let _held = server.typing(pane).lock_owned().await;
+    let (id, project, words) = (run.id.clone(), run.project.clone(), text.to_string());
+    let text = crate::tasks::api::snapshot(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
+    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope: super::firstprompt::Scope::Human }).await
 }
 
 pub(super) async fn deliver_scoped(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {

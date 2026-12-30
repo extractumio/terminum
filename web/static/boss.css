@@ -21,6 +21,17 @@
 .bosswhy { font-size: var(--fs-body); }
 .bosstyped, .bosstext { white-space: pre-wrap; font-size: var(--fs-small); }
 .bossremark { --lbar: var(--said-human); padding-block: var(--sp-2); padding-right: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); max-width: 100%; box-sizing: border-box; }
+.bosscard { gap: var(--sp-3); }
+.bosscard h4 { margin: 0; font-size: var(--fs-meta); font-weight: var(--fw-head); color: var(--muted-text); }
+.bossabout { font-size: var(--fs-body); white-space: pre-wrap; }
+.bossasks { display: grid; gap: var(--sp-1); min-width: 0; width: 100%; }
+.bossoptions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.bosschoice { display: grid; gap: var(--sp-2); justify-items: start; min-width: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); width: 100%; box-sizing: border-box; }
+#foryou { scroll-margin-top: 72px; }                 /* under the bar, which stays (msgpage.css) */
+#bossanswered > summary { cursor: pointer; }
+#bosspast { padding-top: var(--sp-2); }
+.bossanswer { display: grid; gap: var(--sp-1); justify-items: start; }
+.bossreversed { font-size: var(--fs-small); color: var(--danger-text); }
 .bossform { display: grid; gap: var(--sp-2); width: 100%; }
 .bossform .field { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp-2); font: var(--size)/var(--lh-prose) var(--term-font); }
 @media (min-width: 861px) {   /* a row's key at its right, so a day reads as lines */
@@ -28,4 +39,7 @@
   .bossrow > :not(.textkey) { grid-column: 1; }
   .bossrow > .textkey { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
   .bossrow > .bossform { grid-column: 1 / -1; }
+  .bossrow.bosscard { grid-template-columns: minmax(0, 1fr); }
+  .bosschoice { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); }
 }
+@media (max-width: 860px), (pointer: coarse) { #bossanswered > summary { padding-block: var(--sp-3); min-height: 44px; box-sizing: border-box; } }

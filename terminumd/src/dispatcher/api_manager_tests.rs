@@ -170,3 +170,130 @@ async fn ac179_done_requires_explicit_reopen_then_runs_in_private_tmux() {
         assert_eq!(app.tasks.with(|tx| Ok(ops::get(tx, &task.id)?.status)).unwrap(), "IN PROGRESS");
     }
 }
+
+/// The default project with agent `a1`, `slots` at once, in a folder that is there; and a task whose run is starting.
+fn with_run(tag: &str, slots: i64, conversation: Option<&str>) -> (Shared, ops::Task, String) {
+    let (_, app) = crate::testutil::app_with_tasks(tag);
+    let folder = crate::testutil::fresh_dir(&format!("{tag}-folder")).to_string_lossy().to_string();
+    let (task, run) = app.tasks.with(|tx| {
+        tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a1', 'default', 'Opus', 'claude', 'claude', '', 0, ?1)", [slots]).map_err(ops::sql)?;
+        tx.execute("UPDATE projects SET dir = ?1 WHERE id = 'default'", [&folder]).map_err(ops::sql)?;
+        let task = ops::create(tx, HUMAN, ops::NewTask { title: "Old routes".into(), ..Default::default() }, 1)?;
+        let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), command: "claude".into(), folder, project: "default".into(), agent_session: conversation.map(str::to_string), ..Default::default() };
+        let run = runs::add(tx, &like, std::slice::from_ref(&task.key), Default::default(), 3)?;
+        Ok((task, run))
+    }).unwrap();
+    (app, task, run)
+}
+
+/// The Boss's answer to a question of `task`, given with `run`.
+fn answered_in(app: &Shared, task: &ops::Task, run: &str) {
+    use crate::boss::answers::{self, Answer};
+    app.tasks.with(|tx| {
+        let question = ops::log(tx, &task.key, DISPATCHER, "comment", "Which one?", Some(&json!({"questions": true})), 2)?;
+        tx.execute("INSERT INTO boss_journal (id, project, at, kind, what) VALUES (1, 'default', 3, 'act', 'run_task')", []).map_err(ops::sql)?;
+        answers::given(tx, &Answer::of(&json!({"question": question, "rule": "Keep v1."}), 1).unwrap(), run)
+    }).unwrap();
+}
+
+/// Its answer by a rule is taken back with the run that never took it: the question is its owner's to answer still. A run that took
+/// its words, and only cannot go on, had them all the same.
+#[tokio::test]
+async fn ac326_a_run_that_did_not_start_answered_nothing() {
+    use crate::dispatcher::start::{did_not_start, StartMiss};
+    let (app, task, run) = with_run("boss-answer-missed", 2, Some("c0ffee"));
+    answered_in(&app, &task, &run);
+    let count = || app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM boss_answers", [], |r| r.get::<_, i64>(0)).map_err(ops::sql)).unwrap();
+    let of_run = || app.tasks.with(|tx| runs::by_id(tx, &run)).unwrap();
+    app.tasks.with(|tx| crate::dispatcher::fail_start(tx, &runs::by_id(tx, &run)?, crate::dispatcher::Cause::NoConversation, "Its folder is gone.")).unwrap();
+    assert_eq!(count(), 1);
+    assert!(of_run().is_starting());
+    did_not_start(&app, &of_run(), None, StartMiss::Gone).await;
+    assert_eq!((count(), of_run().is_starting()), (0, false));
+}
+
+/// The owner's Wrong finds the run's agent still starting: its first prompt is not typed, and the task says why.
+#[tokio::test]
+async fn ac326_a_run_whose_answer_was_overruled_types_nothing() {
+    let (app, task, run) = with_run("boss-answer-overruled", 2, None);
+    app.tasks.with(|tx| runs::change(tx, &run, |r| r.prompt = Some("Go on".into())).map(drop)).unwrap();
+    answered_in(&app, &task, &run);
+    let judged = async || {
+        let of_run = app.tasks.with(|tx| runs::by_id(tx, &run)).unwrap();
+        crate::dispatcher::gate::check_scope(&app, &of_run, crate::dispatcher::firstprompt::Scope::Human).await.map_err(|miss| miss.to_string())
+    };
+    assert_eq!(judged().await, Ok(()));
+    app.tasks.with(|tx| crate::boss::answers::wrong(tx, "default", 1, 4)).unwrap();
+    assert_eq!(judged().await, Err("the owner decided otherwise before it was typed".into()), "also between the paste and its Enter");
+    crate::dispatcher::start::watch(&app, &run);
+    let words = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let (status, said) = app.tasks.with(|tx| Ok((ops::get(tx, &task.id)?.status, crate::tasks::comments::history(tx, &task.key)?))).unwrap();
+            if status == "FAILED" { return json!(said).to_string(); }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }).await.expect("its start is over");
+    assert!(words.contains("the owner decided otherwise before it was typed"), "{words}");
+}
+
+/// What a press takes was read before git or tmux were asked: a subtask let go of since is judged by itself.
+#[test]
+fn ac326_a_press_is_judged_on_every_task_it_was_prepared_for() {
+    Store::open(crate::testutil::fresh_dir("boss-stale-family").join("kanban.sqlite")).with(|tx| {
+        let made = |title: &str| ops::create(tx, HUMAN, ops::NewTask { title: title.into(), ..Default::default() }, 1);
+        let (task, was_its) = (made("Main")?, made("Part")?);
+        ops::log(tx, &was_its.key, DISPATCHER, "comment", "Which one?", Some(&json!({"questions": true, "question": {"kind": "strategic"}})), 2)?;
+        ops::move_to(tx, DISPATCHER, &was_its.id, "WAIT FOR HUMAN", 3)?;
+        let press = |by: &str| Press { manager: Some(by.into()), ..Default::default() };
+        let both = [task, was_its];
+        press("boss:api").manager_allows(tx, &both[0].id)?;
+        assert_eq!(press("boss:api").allows(tx, &both).unwrap_err(), "This question is the owner's: prepare it with add_comment.");
+        press("manager:api").allows(tx, &both)
+    }).unwrap();
+}
+
+/// A human's RUN of a DONE task goes against the Boss's answer once it starts or waits, not where they decline to wait.
+#[tokio::test]
+async fn ac326_a_run_offered_a_place_in_the_queue_reverses_nothing_until_it_is_taken() {
+    let (app, task, run) = with_run("boss-answer-offer", 1, None);
+    app.tasks.with(|tx| {
+        runs::change(tx, &run, |r| r.state = Phase::Closed)?;
+        let busy = ops::create(tx, HUMAN, ops::NewTask { title: "Busy".into(), ..Default::default() }, 1)?;
+        let held = runs::add(tx, &runs::by_id(tx, &run)?, &[busy.key], Default::default(), 4)?;
+        runs::change(tx, &held, |r| r.state = Phase::Working).map(drop)
+    }).unwrap();
+    answered_in(&app, &task, &run);
+    app.tasks.with(|tx| ops::move_to(tx, DISPATCHER, &task.id, "DONE", 5)).unwrap();
+    let reversed = || app.tasks.with(|tx| tx.query_row("SELECT how FROM boss_answers", [], |r| r.get::<_, Option<String>>(0)).map_err(ops::sql)).unwrap();
+    let press = async |queue| pressed(&app, &task.id, Press { agent: Some("a1".into()), fresh: true, queue, ..Default::default() }).await.unwrap();
+    press(false).await;
+    assert_eq!(reversed(), None, "offered a place, and nothing more");
+    press(true).await;
+    assert_eq!(reversed().as_deref(), Some("reopened by the owner"));
+}
+
+/// A human's RUN that goes on in a conversation the Boss wrote to, and whose window does not open, is no word of theirs there.
+#[tokio::test]
+async fn ac327_a_human_s_run_that_did_not_start_ends_no_mark() {
+    use crate::boss::led::{self, Place};
+    let (app, task, run) = with_run("boss-resume-missed", 2, Some("c0ffee"));
+    let there = Place { conversation: Some("c0ffee"), pane: None };
+    app.tasks.with(|tx| {
+        runs::change(tx, &run, |r| r.state = Phase::Closed)?;
+        led::told(tx, "default", there, None, 5)
+    }).unwrap();
+    pressed(&app, &task.id, Press::default()).await.unwrap_err();          // tmux has no such server here
+    let tried = app.tasks.with(|tx| Ok(runs::last_of(tx, &task.key)?.unwrap())).unwrap();
+    assert!(tried.id != run && tried.is_starting() && !app.tasks.with(|tx| led::took(tx, there)).unwrap(), "while its own start is under way, theirs is the last word");
+    crate::dispatcher::start::did_not_start(&app, &tried, None, crate::dispatcher::start::StartMiss::Gone).await;
+    assert!(app.tasks.with(|tx| led::took(tx, there)).unwrap(), "the Boss's word is the last there still");
+    // once its agent takes the prompt, the human's word is the last there, whatever becomes of the run
+    let taken = app.tasks.with(|tx| {
+        let run = runs::add(tx, &Run { agent_session: Some("c0ffee".into()), ..tried.clone() }, std::slice::from_ref(&task.key), Default::default(), 6)?;
+        led::lifted(tx, there, 7)?;
+        assert!(crate::dispatcher::hooks::accept(tx, &mut runs::by_id(tx, &run)?)?);
+        led::missed(tx, &run)?;
+        led::took(tx, there)
+    }).unwrap();
+    assert!(!taken);
+}

@@ -6,12 +6,12 @@
 // is taken out; other columns take no drop (terminum-kanban.md AC-107). Refused, a toast says terminumd's words.
 import { iconButton } from "./listparts.js";
 import { $, say } from "./kanbanutil.js";
-import { batchKey, pressBatch, pressQueue } from "./kanbanbatch.js";
+import { batchKey, pressBatch, pressQueue, pressRelease } from "./kanbanbatch.js";
 import { dropLit } from "./droplit.js";
 import { menuBox } from "./menubox.js";
 
 const QUEUE = { integrate: "Integrate", "take-out": "Take out" };
-const MARKS = { integrate: "arrow-right-left", "take-out": "undo-2", return: "undo-2", "return-all": "undo-2", "check-again": "history", "publish-again": "history", "after-again": "history", close: "x" };
+const MARKS = { release: "play", integrate: "arrow-right-left", "take-out": "undo-2", return: "undo-2", "return-all": "undo-2", "check-again": "history", "publish-again": "history", "after-again": "history", close: "x" };
 /** What a drop on each column presses, by the key a card must hold. */
 const DROPS = { INTEGRATION: "integrate", "IN PROGRESS": "take-out" };
 const keysOf = (t) => t.queue?.keys ?? [];
@@ -31,6 +31,7 @@ export function cardKeys({ dragging, reload }) {
     // a batch's key said as its window says it; Return…'s refusal stays in its dialog, any other goes to a toast
     const send = async (key, body) => { say(await pressBatch(q.batch_id, key, body)); reload(); }, fail = (e) => { say(e.message); reload(); };
     return keysOf(t).filter((key) => !(key === "return" && q.head)).map((key) => {
+      if (key === "release") return ["Release…", key, () => pressRelease(t.id, q.held).then((said) => { if (said) { say(said); reload(); } }, fail)];   // the Boss's work (terminum-boss.md AC-327)
       const [label, press] = key in QUEUE ? [QUEUE[key], () => told(() => pressQueue(t.id, key))] : batchKey({ number: q.batch }, key, t.id, send, fail);
       return [label, key, press];
     });

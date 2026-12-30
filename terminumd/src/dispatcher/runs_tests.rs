@@ -268,7 +268,7 @@ fn ac183_a_run_keeps_who_asked_for_it_and_how() {
             assert_eq!(serde_json::json!(how), word);
             assert_eq!(how.of_page(), if matches!(how, How::Run | How::Drop | How::New) { how } else { How::Run }, "a page names only a human's way of a task's Run");
         }
-        let id = add(tx, &like, std::slice::from_ref(&t.key), Started { by: "agent:m", how: How::Run }, 2)?;
+        let id = add(tx, &like, std::slice::from_ref(&t.key), Started { by: "agent:m", how: How::Run, led: false }, 2)?;
         assert_eq!(kept(&id)?.0, "agent:m", "another user's start is its own");
         // a run older than the record says neither
         tx.execute("INSERT INTO runs (id, agent_id, kind, command, folder, state, project) VALUES ('old', 'a', 'claude', 'claude', '/w', 'closed', 'default')", []).map_err(sql)?;

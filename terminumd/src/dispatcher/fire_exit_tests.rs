@@ -216,7 +216,7 @@ async fn ac162_a_walk_does_not_press_a_firing_that_run_now_presses() {
         tx.execute("UPDATE projects SET dir = '' WHERE id = 'default'", []).map_err(ops::sql)?;   // a second press would be refused
         let s = schedule(tx, 1, every_15());
         let now = ops::now();
-        let (task, fire, _) = super::made(tx, &s, (now, 0), "Run now.", Some(HUMAN), now)?;
+        let (task, fire, _) = super::made(tx, &s, (now, 0), "Run now.", Some(json!({"run_now_by": HUMAN})), now)?;
         schedules::pause(tx, &s.id, "for the test", now)?;
         Ok((task, fire))
     }).await.unwrap();
@@ -239,7 +239,7 @@ async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
     let ids = store(&app, |tx| {
         let (s, then) = (schedule(tx, 1, every_15()), ops::now() - LATE - 60);
         schedules::pause(tx, &s.id, "for the test", then)?;
-        let made = [(); 2].map(|()| super::made(tx, &s, (then, 0), "Run now.", Some(HUMAN), then).unwrap().0);
+        let made = [(); 2].map(|()| super::made(tx, &s, (then, 0), "Run now.", Some(json!({"run_now_by": HUMAN})), then).unwrap().0);
         ops::archive(tx, HUMAN, &made[0], true, then)?;
         Ok(made)
     }).await.unwrap();
@@ -254,7 +254,7 @@ async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
 
 /// A task schedule `s` made now, its press still on its way: its ID, its firing.
 fn unpressed(tx: &rusqlite::Transaction, s: &Schedule) -> Result<(String, i64), String> {
-    super::made(tx, s, (ops::now(), 0), "Alex ran schedule SCH-1 now.", Some(HUMAN), ops::now()).map(|(id, fire, _)| (id, fire))
+    super::made(tx, s, (ops::now(), 0), "Alex ran schedule SCH-1 now.", Some(json!({"run_now_by": HUMAN})), ops::now()).map(|(id, fire, _)| (id, fire))
 }
 
 /// How task `id` and the firing that made it stand: its status, how many runs it had, the firing's state and why.

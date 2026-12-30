@@ -14,6 +14,7 @@ use crate::app::Shared;
 use crate::tasks::agents;
 use crate::tasks::ops::{self, rows, sql};
 use crate::tasks::store::DISPATCHER;
+use crate::tasks::voice::Voice;
 
 /// One kept press.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +140,16 @@ pub fn call_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String>
         super::runs::let_go_waiting(tx, task)?;
     }
     super::fire::wait_ended(tx, task, words)
+}
+
+/// The Boss's own waits that hold one of the tasks `keys` are called off, `why` said (terminum-boss.md AC-326).
+pub(crate) fn boss_called_off(tx: &Transaction, keys: &[String], why: &str) -> Result<(), String> {
+    for key in keys {
+        while let Some(w) = protecting(tx, key)?.filter(|w| w.body["manager"].as_str().is_some_and(|by| Voice::of(by) == Voice::Boss)) {
+            call_off(tx, &w.task, &format!("{why} The Boss's run of it waits no more."))?;
+        }
+    }
+    Ok(())
 }
 
 /// A wait of `agent` or `project` before `task`'s in the line that could start now, but `task`'s own: a press for

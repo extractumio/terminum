@@ -6,7 +6,7 @@
 //! tries again; a task made and never run, terminumd having ended between, runs once.
 
 use rusqlite::OptionalExtension;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::press::{budget_words, ASK, FINISH};
 use super::{pool, runs, store, Cause, DISPATCHER};
@@ -138,11 +138,10 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// A firing's task, made from the schedule as it is now, `why` in its history: its ID, its firing, and the place in
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
-fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
+fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, asked: Option<Value>, now: i64) -> Result<(String, i64, Option<i64>), String> {
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
-    let data = run_now_by.map(|by| json!({"run_now_by": by}));
-    ops::log(tx, &t.key, DISPATCHER, "why", why, data.as_ref(), now)?;
+    ops::log(tx, &t.key, DISPATCHER, "why", why, asked.as_ref(), now)?;
     let fire = schedules::fired(tx, s, (due, missed), Some(&t.key), "made", None, now)?;
     let mut place = None;
     for w in super::waits::of_schedule(tx, &s.id)? {
@@ -163,12 +162,17 @@ pub(super) fn run_now_by(tx: &rusqlite::Transaction, task: &str) -> Result<Optio
         (task, DISPATCHER), |r| r.get(0)).optional().map_err(ops::sql)
 }
 
+/// Whether a session that took a Boss's words asked for it, kept there too (terminum-boss.md AC-327).
+fn asked_by_led(tx: &rusqlite::Transaction, task: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND author = ?2 AND kind = 'why' AND json_extract(data, '$.led') = 1)", (task, DISPATCHER), |r| r.get(0)).map_err(ops::sql)
+}
+
 /// Runs schedule `id` now, whatever its cadence and paused or not (terminum-schedules.md AC-182): its task is made
 /// and started as a firing's, its cadence untouched; refused while a task of it runs or a human's RUN of one waits.
 /// `who`: who asked, for the task's history; `manager`: the project's manager's user, when it asked by run_schedule,
-/// its run's words then saying so. The task's ID.
-pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Result<String, String> {
-    let requester = manager.unwrap_or(HUMAN);
+/// its run's words then saying so, and whether its session had taken a Boss's words. The task's ID.
+pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<(&str, bool)>) -> Result<String, String> {
+    let (requester, led) = manager.unwrap_or((HUMAN, false));
     let mut closed = false;
     let (s, task, fire, place) = loop {
         let (wanted, by, requester) = (id.to_string(), who.to_string(), requester.to_string());
@@ -181,7 +185,7 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
                 return Ok(Err((r.id, s.key)));
             }
             let now = ops::now();
-            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(&requester), now)?;
+            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(json!({"run_now_by": requester, "led": led})), now)?;
             Ok(Ok((s, task, fire, place)))
         }).await?;
         match next {
@@ -248,7 +252,10 @@ pub(super) fn not_opened(tx: &rusqlite::Transaction, id: &str, why: &str) -> Res
 /// place in the line its wait takes, should it wait: the one of the wait it superseded (AC-162).
 async fn start(app: &Shared, s: &Schedule, task: &str, fire: i64, (run_now_by, place): (Option<&str>, Option<i64>)) {
     let manager = run_now_by.filter(|by| *by != HUMAN);
-    let started = super::api::press_again(app, task, json!({"agent": s.agent, "how": super::runs::How::Schedule, "manager": manager}), false).await;
+    let wanted = task.to_string();
+    // not known: held as the Boss's
+    let led = store(app, move |tx| asked_by_led(tx, &ops::key_of(tx, &wanted)?)).await.unwrap_or(true);
+    let started = super::api::press_again(app, task, json!({"agent": s.agent, "how": super::runs::How::Schedule, "manager": manager, "led": led}), false).await;
     let (id, s_now, by) = (task.to_string(), s.clone(), Initiator::of(run_now_by));
     let _ = store(app, move |tx| match started {
         Ok(_) => {

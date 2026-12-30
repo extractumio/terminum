@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::inputs::text::cut;
 use crate::plans::rules::clean;
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
@@ -103,6 +104,7 @@ pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     super::wakes::prune(tx, old)?;
     tx.execute("DELETE FROM boss_looks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
+    tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
 }
 
@@ -127,7 +129,7 @@ pub(crate) fn print(conn: &Connection) -> rusqlite::Result<Option<u64>> {
 /// The panel's filters.
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Show {
+pub(crate) enum Show {
     #[default]
     All,
     Acts,
@@ -150,8 +152,8 @@ impl Show {
 
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
 /// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
-/// `waits`. A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
-pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
+/// `waits`. An answer's in the owner's place has its `answer`: the question, the rule, how it was reversed (AC-326). A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
+pub(crate) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
     let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);
@@ -163,8 +165,8 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
           ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
           (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
-          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look) FROM boss_journal
-        WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2");
+          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look), {} FROM boss_journal
+        WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2", super::answers::of_row());
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
         let at: i64 = r.get(1)?;
@@ -173,7 +175,8 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
         let outcome = text(8)?.unwrap_or_else(|| open.into());
         Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
             "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default(),
-            "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?}))
+            "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?,
+            "answer": text(14)?.and_then(|a| serde_json::from_str::<Value>(&a).ok())}))
     })
 }
 
@@ -199,6 +202,12 @@ pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up:
     let left = all - rows.len();
     rows.reverse();
     Ok((rows, left))
+}
+
+/// `words` of the owner's said elsewhere, as a remark holds them: the first of a long one.
+pub(super) fn remark_of(words: &str) -> String {
+    let words = clean(words);
+    if words.chars().count() <= REMARK_MOST { words } else { format!("{}…", cut(&words, REMARK_MOST - 1)) }
 }
 
 /// The owner's remark on `project`'s row, as it is kept; it wakes the Boss (AC-323).

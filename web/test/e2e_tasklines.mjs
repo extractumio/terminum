@@ -68,6 +68,16 @@ export async function webTaskLines(browser, name) {
     check(`AC-117 ${at} none waiting: only the red one`, await until(async () => JSON.stringify((await badges())?.map((b) => [b.kind, b.n])) === '[["failed","1"]]'), JSON.stringify(await badges()));
     f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 1, failed: 0, lines: [] });
     check(`AC-117 ${at} none failed: only the yellow one, its words for one`, await until(async () => JSON.stringify((await badges())?.map((b) => [b.kind, b.n, b.title])) === '[["waiting","1","1 task waits for you"]]'), JSON.stringify(await badges()));
+    // a question of a project's Boss (terminum-boss.md AC-326): its line, counted with the tasks and named for itself
+    await page.route("**/api/task-projects/b/boss/cards/3/seen", (route) => { posts.push({ path: new URL(route.request().url()).pathname, body: JSON.parse(route.request().postData()) }); return route.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
+    const asks = { id: "card 3", project: "b", failed: false, words: "Billing's Boss asks you", key: "card|3", report: false, card: 3 };
+    f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 3, asked: 2, failed: 0, lines: [asks] });
+    check(`AC-326 ${at} the Boss's question has its line, and its count is no task's`, await until(async () => (await shown(page)) === "Billing's Boss asks you") && (await badges())?.[0]?.title === "1 task and 2 questions of a Boss wait for you", JSON.stringify(await badges()));
+    await reveal(page);
+    await page.click("#asks .taskline .x");
+    check(`AC-326 ${at} its close is kept by terminumd, for every browser`, await until(async () => (await shown(page)) === "") && posts.at(-1).path === "/api/task-projects/b/boss/cards/3/seen", JSON.stringify(posts.at(-1)));
+    f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 1, asked: 1, failed: 0, lines: [] });
+    check(`AC-326 ${at} closed, it is counted until it is answered`, await until(async () => (await badges())?.[0]?.title === "1 question of a Boss waits for you"), JSON.stringify(await badges()));
     f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 0, failed: 0, lines: [] });
     check(`AC-117 ${at} none at all: no count`, await until(async () => (await badges())?.length === 0), JSON.stringify(await badges()));
     if (!size.startsWith("390")) {
@@ -91,6 +101,12 @@ export async function webTaskLines(browser, name) {
     const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => /taskseen/.test(k)).join());
     check(`AC-117 ${at} nothing of the lines is kept in this browser`, stored === "", stored);
     check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
+    f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 1, asked: 1, failed: 0, lines: [{ ...asks, id: "card 4", key: "card|4", card: 4 }] });
+    await until(async () => (await shown(page)) !== "");
+    await reveal(page);
+    await page.route("**/boss/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>Boss</title>" }));
+    await page.click("#asks .taskline .go");
+    check(`AC-326 ${at} a press on it opens the panel at For you`, await until(() => page.url().endsWith("/boss/?project=b#foryou")), page.url());
     await f.context.close();
   }
 }

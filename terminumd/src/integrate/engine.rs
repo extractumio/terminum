@@ -11,7 +11,9 @@ use super::batch::{choose, Queued};
 use super::git::{self, short};
 use super::runner::Runner;
 use super::retry_notes;
+use super::held;
 use super::store::{self as bs, Batch};
+use super::trees::{tree_at, worktree};
 use crate::tasks::integration::{self, Settings};
 use crate::tasks::ops;
 use crate::tasks::store::{Store, SCHEMA_VERSION};
@@ -71,6 +73,9 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
         Some(b) => Ok((Some(b), None)),
         None => Ok((None, bs::next_project(tx)?)),
     })?;
+    if let Err(e) = held::carried(store).and_then(|()| held::say(store, now)) {
+        tracing::warn!(event = "integration.held", error = %e);
+    }
     let work = match (busy, next) {
         (Some(b), _) => advance(store, runner, home, b, now),
         (_, Some(project)) => start_next(store, home, &project, now),
@@ -84,87 +89,31 @@ fn start_next(store: &Store, home: &Path, project: &str, now: i64) -> Result<(),
     let p = place(store, home, project)?;
     // why the queue waits is said, never only logged (CLAUDE.md §1)
     let built = target_now(&p).and_then(|base| {
-        let (queue, size) = store.snapshot(SCHEMA_VERSION, |tx| {
-            let queue = bs::waiting(tx, project)?;
+        let (queue, size, work) = store.snapshot(SCHEMA_VERSION, |tx| {
+            let (queue, work) = (bs::waiting(tx, project)?, held::work(tx, project)?);
             // Keep the entire queue visible for AC-189's ancestry test, even when isolating a repair.
             for q in &queue {
                 if crate::supervisor::experiments::measured(tx, &q.task)? {
-                    return Ok((queue, 1));
+                    return Ok((queue, 1, work));
                 }
             }
-            Ok((queue, p.s.size()))
+            Ok((queue, p.s.size(), work))
         })?;
-        choose(&p.repo, &base, &queue, size).map(|c| (base, c))
+        let parted = held::part(&p.repo, &base, queue, &work)?;
+        choose(&p.repo, &base, &parted.free, size).map(|c| (base, c, parted.held, work))
     });
     store.with(|tx| match &built {
-        Ok((base, choice)) => {
+        Ok((base, choice, held, work)) => {
             bs::waits(tx, project, None)?;
+            held::wait(tx, held)?;
+            // what the hold was judged by changed while git ran: the next beat judges anew
+            if held::work(tx, project)? != *work {
+                return Ok(());
+            }
             bs::open(tx, project, &p.s, base, choice, now).map(drop)
         }
         Err(why) => bs::waits(tx, project, Some(why)),
     })
-}
-
-/// The candidate's tree: a worktree of the project's repository, detached, kept for its caches (§9).
-fn tree_at(p: &Place, project: &str, candidate: &str) -> Result<PathBuf, String> {
-    let (tree, before) = (integration::tree_in(&p.home, project), integration::tree_before(&p.home, project));
-    if before != tree {
-        if before.join(".git").exists() && before.canonicalize().ok() != tree.canonicalize().ok() {
-            carry(p, &before, &tree);
-        }
-        remove_aside(aside(&before));
-    }
-    worktree(p, tree, candidate).map_err(|e| format!("The candidate's tree could not be made: {e}"))
-}
-
-/// Where a tree that could not move waits to be removed, beside where it stood.
-fn aside(before: &Path) -> PathBuf {
-    before.with_file_name("tree.gone")
-}
-
-/// The tree made before settings.json named a place for the trees (AC-317): moved there with its caches where git
-/// can (one disk, none standing there yet); else set aside by a rename, for `remove_aside`: none is left behind, and
-/// the tree at the named place builds without caches once.
-fn carry(p: &Place, before: &Path, tree: &Path) {
-    let (from, to) = (before.to_string_lossy(), tree.to_string_lossy());
-    if !tree.exists() && std::fs::create_dir_all(tree.parent().unwrap_or(tree)).is_ok() && git::run(&p.repo, &["worktree", "move", &from, &to]).is_ok() {
-        return;
-    }
-    match std::fs::rename(before, aside(before)) {
-        Ok(()) => {
-            let _ = git::run(&p.repo, &["worktree", "prune"]);
-            tracing::info!(event = "integration.tree.left", from = %from, to = %to, "the candidate's tree is made anew where settings.json says; the one before is removed");
-        }
-        Err(e) => tracing::warn!(event = "integration.tree.left", from = %from, error = %e, "the tree before could not be set aside: it stays"),
-    }
-}
-
-/// A tree set aside is removed off the integration loop: its builds' caches can be tens of GB. One a terminumd that
-/// ended meanwhile left is taken up again at the next batch.
-fn remove_aside(gone: PathBuf) {
-    static REMOVING: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
-    if !gone.exists() || REMOVING.lock().contains(&gone) {
-        return;
-    }
-    REMOVING.lock().push(gone.clone());
-    std::thread::spawn(move || {
-        if let Err(e) = std::fs::remove_dir_all(&gone) {
-            tracing::warn!(event = "integration.tree.left", path = %gone.display(), error = %e, "the tree set aside could not be removed");
-        }
-        REMOVING.lock().retain(|g| *g != gone);
-    });
-}
-
-/// A detached worktree of the project's repository at `commit`, made or moved there, clean.
-pub(super) fn worktree(p: &Place, tree: PathBuf, commit: &str) -> Result<PathBuf, String> {
-    let made = if tree.join(".git").exists() {
-        git::run(&tree, &["checkout", "--quiet", "--detach", "--force", commit]).and_then(|_| git::run(&tree, &["clean", "-fdq"]))
-    } else {
-        let _ = git::run(&p.repo, &["worktree", "prune"]);
-        std::fs::create_dir_all(tree.parent().unwrap_or(&tree)).map_err(|e| e.to_string())
-            .and_then(|()| git::run(&p.repo, &["worktree", "add", "--quiet", "--detach", &tree.to_string_lossy(), commit]))
-    };
-    made.map(|_| tree)
 }
 
 fn log_of(p: &Place, project: &str, b: &Batch, step: &str) -> PathBuf {
@@ -282,6 +231,9 @@ pub(super) fn follow(store: &Store, runner: &dyn Runner, p: &Place, b: Batch, no
             store,&b.project,&b.tasks,&p.repo,&b.base,b.candidate.as_deref().unwrap_or_default()) {
             return not_published(store,&b,&why,now);
         }
+        if stage == Publish && let Some(stop) = held::stop(store, &p.repo, &b, &b.base)? {
+            return held::stopped(store, p, &b, stop, &b.base, now);
+        }
         return match runner.start(&label, &folder, line, &v) {
             Ok(pane) => store.with(|tx| bs::set_pane(tx, b.id, Some(&pane), now)),
             Err(why) => red(store, p, &b, &format!("The {step} did not start: {why}"), now),
@@ -365,7 +317,7 @@ fn tidy(store: &Store, home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn not_published(store: &Store, b: &Batch, why: &str, now: i64) -> Result<(), String> {
+pub(super) fn not_published(store: &Store, b: &Batch, why: &str, now: i64) -> Result<(), String> {
     store.with(|tx| {
         bs::set_pane(tx, b.id, None, now)?;
         bs::set_state(tx, b.id, "not published", Some(why), now)?;
@@ -387,13 +339,17 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
     if target != b.base {
         return again(store, p, &b, &target, now);
     }
-    if !p.s.publish.is_empty() {
-        return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
-    }
-    if let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
+    if p.s.publish.is_empty() && let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
         return not_published(store,&b,&why,now);
     }
     let (remote, branch) = integration::target_of(&p.s.target)?;
+    // the last look before the push, or before the project's Publish, which looks again as it starts
+    if let Some(stop) = held::stop(store, &p.repo, &b, &target)? {
+        return held::stopped(store, p, &b, stop, &target, now);
+    }
+    if !p.s.publish.is_empty() {
+        return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
+    }
     // never forced: no "+", the remote refuses what is not a fast-forward
     match git::run(&p.repo, &["push", "--quiet", remote, &format!("{candidate}:refs/heads/{branch}")]) {
         Ok(_) => match target_now(p) {
@@ -411,8 +367,9 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
 const FIX: &str = "fix";
 
 /// The target moved under a green batch, or a task left it: its tasks tried anew on `target`, a new round.
-fn again(store: &Store, p: &Place, b: &Batch, target: &str, now: i64) -> Result<(), String> {
-    let (i_id, tasks) = store.snapshot(SCHEMA_VERSION, |tx| Ok((bs::task_of(tx, b)?.unwrap_or_default(), bs::queued_of(tx, b)?)))?;
+pub(super) fn again(store: &Store, p: &Place, b: &Batch, target: &str, now: i64) -> Result<(), String> {
+    let (i_id, tasks, work) = store.snapshot(SCHEMA_VERSION, |tx| Ok((bs::task_of(tx, b)?.unwrap_or_default(), bs::queued_of(tx, b)?, held::work(tx, &b.project)?)))?;
+    let held::Parted { free: tasks, held } = held::part(&p.repo, target, tasks, &work)?;
     // its agent's fixes first: each one's own change picked onto the target as it is now, together one merge named
     // by the integration task (AC-194), then its tasks
     let (fix, fixed, dropped) = if b.fixes.is_empty() {
@@ -437,8 +394,12 @@ fn again(store: &Store, p: &Place, b: &Batch, target: &str, now: i64) -> Result<
             bs::give_back(tx, &q.task, &bs::conflict_words(q, why, &p.s, target), bs::Left::Conflict, now)?;
         }
         bs::round_ends(tx, b, "moved", Some(&format!("{} moved to {} or a task left: built anew", p.s.target, short(target))), now)?;
+        // the Boss's work waits in the queue for the owner, out of the batch
+        held::wait(tx, &held)?;
+        held.iter().try_for_each(|(q, _)| bs::unbatch(tx, &q.task))?;
         if c.chosen.is_empty() {
-            return bs::give_up(tx, b, "every task returned", now);
+            let rest = Batch { tasks: b.tasks.iter().filter(|k| !held.iter().any(|(q, _)| q.task == **k)).cloned().collect(), ..b.clone() };
+            return bs::give_up(tx, &rest, if held.is_empty() { "every task returned" } else { "what is left of it waits for the owner's Release" }, now);
         }
         // the held stay queued for the next batch
         for (q, _) in &c.held {
@@ -480,7 +441,4 @@ pub(super) fn after_after(s: &Settings) -> &'static str {
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 pub(crate) mod tests;
-#[cfg(test)]
-#[path = "carry_tests.rs"]
-mod carry_tests;
 

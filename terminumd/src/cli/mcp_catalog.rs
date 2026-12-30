@@ -140,7 +140,7 @@ pub fn manager_only(name: &str) -> bool {
 
 /// Whether whose tool `name` is must be asked first: a manager's, or the Boss's alone. Each gets the command's own time.
 pub fn asks_role(name: &str) -> bool {
-    manager_only(name) || boss::READING.contains(&name)
+    manager_only(name) || boss::ALONE.contains(&name)
 }
 
 /// Every tool's definition, a manager's too, built once.

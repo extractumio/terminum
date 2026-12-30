@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::seat::{self, Seat, State};
-use super::{constitution, journal, notes, wakes};
+use super::{cards, constitution, journal, notes, wakes};
 use crate::app::Shared;
 use crate::dispatcher::SeatMiss as Miss;
 use crate::roles::bosspast;
@@ -113,13 +113,13 @@ fn going(tx: &Transaction, project: &str) -> Result<Option<(i64, i64, i64, Strin
         WHERE project = ?1 AND ended_at IS NULL", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(sql)
 }
 
-/// What a landing on the target does, as the owner answered (AC-318): the rules of a go-ahead go by it.
-fn production(answer: Option<bool>) -> &'static str {
-    match answer {
+/// What a landing on the target does, as the owner answered by now (AC-318): the rules of a go-ahead go by it.
+pub(super) fn production(tx: &Transaction, project: &str) -> Result<&'static str, String> {
+    Ok(match seat::of(tx, project)?.and_then(|s| s.production) {
         Some(false) => "A landing on this project's target does not reach production: the owner said so.",
         Some(true) => "A landing on this project's target reaches production: the owner said so.",
         None => "The owner has not said whether a landing on this project's target reaches production: it counts as yes.",
-    }
+    })
 }
 
 /// What the store holds of a brief: its chapter, the words before the records, and the records in their order.
@@ -137,7 +137,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
         return Err(format!("That is not this conversation's brief: yours is {PREFIX}{chapter}."));
     }
     let name = ops::project_place(tx, project)?.0;
-    let landing = production(seat::of(tx, project)?.and_then(|s| s.production));
+    let landing = production(tx, project)?;
     let first = format!("You are {name}'s Boss. This is conversation {number} at its seat, begun {} ({cause}). It is {} now. {landing}\n\n\
         Your constitution, the owner's text. It stands above everything else you read.\n\n{}\n\n---\n\n", stamp(began), stamp(now), constitution::whole(tx, project)?);
     let (rows, left) = journal::since(tx, project, now - DAY, JOURNAL_MOST, up)?;
@@ -145,6 +145,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
     let again = tx.query_row("SELECT brief IS 'read' FROM boss_chapters WHERE id = ?1", [chapter], |r| r.get(0)).map_err(sql)?;
     Ok(Kept { chapter, again, first, records: vec![
         ("Your working state, the notes you kept, the oldest first".into(), notes::list(tx, project)?),
+        ("Your questions to the owner, the oldest first: those that wait, and with their answer those of the last day".into(), cards::of_brief(tx, project, now)?),
         (format!("Your journal's last day, the oldest row first{older}"), rows),
     ] })
 }

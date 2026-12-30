@@ -24,12 +24,13 @@ const WORDS_MOST: usize = 6000;
 const WORD: usize = 12;
 
 const GOALS: &str = "goals";
+const RULES: &str = "rules";
 /// The parts in their order: the key each is kept by, its heading, terminum's own text.
 const PARTS: [(&str, &str, &str); 5] = [
     ("persona", "Persona and tone", texts::PERSONA),
     (GOALS, "Goals and nevers", texts::GOALS),
     ("owners", "What stays the owner's", texts::OWNERS),
-    ("rules", "Standing rules", texts::RULES),
+    (RULES, "Standing rules", texts::RULES),
     ("works", "How the owner works", texts::WORKS),
 ];
 
@@ -84,6 +85,11 @@ fn parts(tx: &Transaction, project: &str, kept: &Kept) -> Result<Vec<(&'static s
 /// The whole of it for a brief: each part under its heading, as it was written.
 pub(super) fn whole(tx: &Transaction, project: &str) -> Result<String, String> {
     Ok(parts(tx, project, &kept(tx, project)?)?.iter().map(|(_, title, text, _)| format!("# {title}\n\n{text}")).collect::<Vec<_>>().join("\n\n"))
+}
+
+/// The Standing rules as they stand, which an answer in the owner's place names a line of (AC-326).
+pub(super) fn rules(tx: &Transaction, project: &str) -> Result<String, String> {
+    Ok(parts(tx, project, &kept(tx, project)?)?.into_iter().find(|part| part.0 == RULES).map(|part| part.2).unwrap_or_default())
 }
 
 fn view(tx: &Transaction, project: &str) -> Result<Value, String> {

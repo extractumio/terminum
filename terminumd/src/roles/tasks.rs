@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 use super::{arg, in_project, opt, supervisor, yes, Actor, DATA};
 use crate::app::Shared;
+use crate::boss::{answers::Answer, led};
+use crate::dispatcher::api::Asked;
 use crate::dispatcher::{runs, waits};
 use crate::tasks::api::store;
 use crate::tasks::{agents, ops};
@@ -47,6 +49,11 @@ pub(super) const NOT_STARTED: &str = "Not started:";
 pub(super) const WAITS: &str = " waits for a slot: ";
 
 pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    run_by(app, actor, args, None).await
+}
+
+/// `run_task`; `by_rule`: the Boss's answer to the owner's question the task waits with (terminum-boss.md AC-326).
+pub(super) async fn run_by(app: &Shared, actor: &Actor, args: &Value, by_rule: Option<Answer>) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
     let (b, wanted, named) = (actor.clone(), id.clone(), opt(args, "agent").map(str::to_string));
     let agent = store(app, move |tx| {
@@ -54,8 +61,14 @@ pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Strin
         named.map(|n| agent_named(tx, &b.project, &n)).transpose()
     }).await?;
     let comment = args["comment"].as_str().map(crate::plans::rules::clean).filter(|c| !c.trim().is_empty());
+    let comment = match &by_rule {
+        Some(answer) => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
+        None => comment,
+    };
     let name = agent.as_ref().map(|a| a.name.clone());
-    let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, (yes(args, "fresh"), yes(args, "queue"), yes(args, "reopen"))).await?;
+    let led = led::caller(app, &actor.key).await?;
+    let asked = Asked { fresh: yes(args, "fresh"), queue: yes(args, "queue"), reopen: yes(args, "reopen"), led, by_rule };
+    let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, asked).await?;
     let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
     Ok(if let Some(words) = done["waits"].as_str() {
         format!("{id}{WAITS}{words}")
@@ -120,7 +133,10 @@ pub async fn stop_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Stri
     let why = reason(args, "why")?;
     let (scope, actor) = (actor.clone(), actor.clone());
     let stopped = crate::dispatcher::letgo::gave_up_checked(app, &id, crate::dispatcher::letgo::Giver::Manager, move |tx, wanted| {
-        in_project(tx, &scope, wanted).map(drop)
+        in_project(tx, &scope, wanted)?;
+        // stopped, its run's tasks would leave the queue: one held there is the owner's to take out (terminum-boss.md AC-327)
+        let run = runs::last_of(tx, &ops::key_of(tx, wanted)?)?.map(|r| r.open).unwrap_or_default();
+        run.iter().try_for_each(|id| crate::integrate::held::keeps(tx, &ops::get(tx, id)?))
     }, move |tx, ids| {
         for id in ids {
             let (key, at) = (ops::key_of(tx, id)?, ops::now());

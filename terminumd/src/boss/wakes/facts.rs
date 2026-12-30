@@ -113,7 +113,9 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
         Kind::Turn => (vec![turn(tx, data)?], None),
         Kind::Asks => asks(tx, project, data)?,
         Kind::Silent => (Vec::new(), None),
-        Kind::Remark => (vec![remark(data, wake.at)], None),
+        Kind::Remark => (vec![owners(data, &format!("a remark of {} on row {} of your journal", stamp(wake.at), data["row"]))], None),
+        Kind::Card => (vec![owners(data, &format!("the answer of {} to your card {}", stamp(wake.at), data["card"]))], None),
+        Kind::Held => (vec![held(tx, project, data)?], None),
     };
     let subs = if wake.kind == Kind::Silent { quiet::still(tx, data)? } else { Vec::new() };
     let mut kept = Kept { wake, least, body, subs, session: None };
@@ -159,9 +161,22 @@ fn silent(subs: &[&Silence]) -> String {
     format!("Its main agent waits for {}, silent and idle: {}. terminum ends nothing of it by itself, but a run of Dispatcher's.", plural(subs.len() as u64, "subagent"), named(each))
 }
 
-fn remark(data: &Value, at: i64) -> String {
+/// The owner's words that `data` holds, `what` they are.
+fn owners(data: &Value, what: &str) -> String {
     let of = |name: &str| data[name].as_str().unwrap_or_default();
-    format!("The owner's own words, a remark of {} on row {} of your journal ({}):\n{}", stamp(at), data["row"], short(of("of")), of("text").trim())
+    format!("The owner's own words, {what} ({}):\n{}", short(of("of")), of("text").trim())
+}
+
+/// A landing the queue holds: the task, its checks, what landing it would do, and who decides (AC-327).
+fn held(tx: &Transaction, project: &str, data: &Value) -> Result<String, String> {
+    use crate::integrate::held;
+    let of = |name: &str| data[name].as_str().unwrap_or_default();
+    let hold = held::of(tx, of("task"))?.ok_or("It is not held any more.")?;
+    let (t, set) = (ops::get(tx, &crate::integrate::store::slug(tx, of("task"))?)?, crate::tasks::integration::read(tx, project)?);
+    let lines = [("Publish", &set.publish), ("After", &set.after)].into_iter().filter(|(_, line)| !line.is_empty()).map(|(name, line)| format!("{name} runs `{}`", short(line))).collect::<Vec<_>>();
+    let then = if lines.is_empty() { String::new() } else { format!("; then {}", lines.join(" and ")) };
+    Ok(format!("{} “{}” is in the integration queue. {} ({}). {} Landing it pushes {} into {}{then}. {} Ask the owner with ask_owner: name {}, how its checks ended and what landing it publishes. Only they release it, on the board.",
+        t.id, short(&t.title), held::HELD, short(&hold.why), held::checks(tx, project, &t.key, &hold.commit)?, crate::integrate::git::short(&hold.commit), set.target, crate::boss::brief::production(tx, project)?, t.id))
 }
 
 /// The wait of a task that a wake's `data` names, and its question; one that waits anew has a wake of its own.
@@ -177,9 +192,16 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
     };
     let (text, data): (String, String) = tx.query_row("SELECT coalesce(text, ''), coalesce(data, '{}') FROM events WHERE id = ?1", [&question], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let recorded = serde_json::from_str::<Value>(&data).unwrap_or_default()["question"].take();
-    if let Some(kind) = recorded["kind"].as_str() {
-        least.push(format!("Its question is {}.", short(kind)));
-    }
+    least.push(match recorded["kind"].as_str() {
+        Some(kind) => format!("Its question is {}.", short(kind)),
+        None => "Its question has no kind: it is the owner's.".to_string(),
+    });
+    // prepared once, whoever answers it (AC-326)
+    least.push(if recorded["kind"] == "operational" {
+        format!("Where a line of your Standing rules settles it, answer it with run_task {{id, question: \"{question}\", comment, rule: that line}}. Else prepare it for the owner with one add_comment: what it is about in two sentences, the options, the one you recommend and why.")
+    } else {
+        "It is the owner's to answer: prepare it with one add_comment: what it is about in two sentences, the options, the one you recommend and why.".to_string()
+    });
     let mut lines = Vec::new();
     let decisions = choices::each(&recorded);
     for (n, one) in decisions.iter().enumerate() {

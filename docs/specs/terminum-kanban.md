@@ -827,6 +827,7 @@ Scenario: AC-117 happy path — banner and count
   And Kanban among the sections counts them as the board's cards: those in WAIT FOR HUMAN on WAIT FOR HUMAN's yellow, those FAILED on FAILED's red, each count said in words on hover ("2 tasks wait for you", "3 tasks failed"), and none at 0
   And a subtask counts on its own as a card of its own; a parent standing in TODO with a subtask open counts as no card, its line stays (AC-112)
   And a task in TODO that waits for a prerequisite nobody runs while its project's Auto-Dispatch is off has a line in WAIT FOR HUMAN's yellow, "API-12 waits for your RUN of API-9", counted in the touch screen's counter, never in the board's count of cards (terminum-dispatcher.md AC-210)
+  And a question a project's Boss asks its owner (terminum-boss.md AC-326) has a line in WAIT FOR HUMAN's yellow, "Billing's Boss asks you", which opens the Boss panel; it counts among those waiting until it is answered, said apart on hover ("1 task and 2 questions of a Boss wait for you")
 
 Scenario: AC-117 happy path — short and long lines as tiles
   Given a computer, and lines "API-1 waits for you", "API-2 waits for you" and one of API-3 longer than the terminal is wide

@@ -89,7 +89,7 @@ pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
 pub async fn run_now(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
     let s = store(app, move |tx| of_project(tx, &b, &args)).await?;
-    let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some(&actor.user)).await?;
+    let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some((&actor.user, crate::boss::led::caller(app, &actor.key).await?))).await?;
     let wanted = task.clone();
     let status = store(app, move |tx| Ok(ops::get(tx, &wanted)?.status)).await?;
     Ok(format!("{} ran now: its task {task} is {status}. list_runs shows its run; get_task its result.", s.key))

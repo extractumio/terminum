@@ -75,3 +75,29 @@ async fn ac122_a_wakeup_the_agent_scheduled_leaves_its_queued_task_in_integratio
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// terminum-boss.md AC-327: a manager's message begins a turn in the session of a commit held for the owner, and takes it out of
+/// the queue no more than a manager's tool may; a human's own prompt is new work, as before.
+#[tokio::test]
+async fn ac327_a_manager_s_message_leaves_a_held_commit_in_the_queue() {
+    use crate::tasks::ops;
+    let (_, app) = crate::testutil::app_with_tasks("hooks-held");
+    let key = app.tmux.local.key("%1");
+    let task = app.tasks.with(|tx| {
+        let t = ops::create(tx, HUMAN, ops::NewTask { title: "land it".into(), ..Default::default() }, 1)?;
+        let like = runs::Run { agent_id: "a".into(), kind: "claude".into(), project: "default".into(), ..Default::default() };
+        let id = runs::add(tx, &like, std::slice::from_ref(&t.key), Default::default(), 1)?;
+        app.dispatcher.pane_opened(tx, &id, &key)?;
+        runs::change(tx, &id, |r| r.state = Phase::Working)?;
+        ops::place(tx, HUMAN, &t, "INTEGRATION", 2)?;
+        tx.execute("INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) VALUES (?1, 'default', 'abc', '', ?2, 2)", (&t.key, HUMAN)).map_err(ops::sql)?;
+        tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why) VALUES ('default', 'abc', ?1, 'the Boss started its run')", [&t.key]).map_err(ops::sql)?;
+        Ok(t.id)
+    }).unwrap();
+    let mut events = app.dispatcher.events.waiting.lock().take().unwrap();
+    for (sender, stands) in [(crate::inputs::MANAGER, "INTEGRATION"), (HUMAN, "IN PROGRESS")] {
+        heard(&app, &key, &json!({"event": "UserPromptSubmit", "prompt": "Go on."}), Whose::Main, sender);
+        while let Ok((k, e)) = events.try_recv() { one_event(app.clone(), k, e).await; }
+        assert_eq!(app.tasks.with(|tx| Ok(ops::get(tx, &task)?.status)).unwrap(), stands, "{sender}");
+    }
+}

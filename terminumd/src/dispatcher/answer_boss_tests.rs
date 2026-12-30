@@ -36,12 +36,14 @@ impl Billing {
         b.sessions(&[SEAT, &b.stage.key()]);
         b.stage.app.tasks.with(|tx| {
             tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a1', 'billing', 'Opus', 'claude', 'claude', '', 0, 2)", []).map_err(sql)?;
-            seat::change(tx, "billing", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
+            seat::change(tx, "billing", &Change { on: Some(true), agent: Some("a1".into()), production: Some(false) })?;
             let seat = seat::of(tx, "billing")?.unwrap();
             assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", 5)?.is_some());
             Ok(())
         }).unwrap();
         crate::lists::refresh_server(&b.stage.app, &b.stage.app.tmux.local).await;
+        // terminumd's first minute is over: in it a prompt drops, a moment later, whatever text is kept by then
+        b.stage.app.dispatcher.later.a_minute_on();
         b.hook("SessionStart", json!({"source": "startup"})).await;
         b.hook("UserPromptSubmit", json!({"turn": "t1", "prompt": "Fix the importer"})).await;
         b.hook("Stop", json!({"turn": "t1"})).await;
@@ -218,7 +220,7 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
     for how in [How::Integration, How::Supervisor] {
         let id = b.stage.app.tasks.with(|tx| {
             let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
-            let id = runs::add(tx, &like, &[], runs::Started { by: HUMAN, how }, 2)?;
+            let id = runs::add(tx, &like, &[], runs::Started { by: HUMAN, how, led: false }, 2)?;
             runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); })?;
             Ok(id)
         }).unwrap();
@@ -230,7 +232,7 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
         let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Integrate batch 7".into(), project: Some("billing".into()), ..Default::default() }, 1)?;
         tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('billing', 7, ?1, '[]', 'c0', 'red', 1)", [&task.key]).map_err(sql)?;
         let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
-        let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default() }, 2)?;
+        let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default(), led: false }, 2)?;
         runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); })?;
         Ok(id)
     }).unwrap();

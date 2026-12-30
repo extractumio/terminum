@@ -276,11 +276,11 @@ def part(run, scale, case, facts):
     summary()
 
 
-def main(script, parts, *how):
-    """The parts named on the command line, or all of them, at once, each a process of `script`."""
+def main(script, parts, *how, run_part=part):
+    """The parts named on the command line, or all of them, at once, each a process of `script`, by `run_part`."""
     names = sys.argv[1:] or list(parts)
     if len(names) == 1:
-        return part(parts[names[0]], *how)
+        return run_part(parts[names[0]], *how)
     runs = [subprocess.Popen([sys.executable, script, name]) for name in names]
     try:
         red = [name for name, run in zip(names, runs) if run.wait() != 0]

@@ -249,7 +249,7 @@ async fn now_asking(app: &Shared, r: &Run) {
 async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt: &str) -> Result<(), gate::Miss> {
     let _held = super::Held::take(app, |d| &d.pressing, &format!("run:{}", r.id))
         .ok_or_else(|| gate::Miss::Other("A Run is already being prepared.".to_string()))?;
-    let (id, was) = (r.id.clone(), r.state);
+    let (id, was, words) = (r.id.clone(), r.state, prompt.to_string());
     let session = if r.kind == "codex" { None } else {
         app.hooks.session(&server.key(pane)).map(|(_, s)| s).filter(|s| hooks::good_id(s))
     };
@@ -257,17 +257,22 @@ async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt:
         // called off since it was read: what it was started for is over
         let now = runs::by_id(tx, &id)?;
         if !now.is_starting() || super::design_reviews::called_off(&now) { return Err("Its start was called off.".into()); }
+        // the run waits for the words as they go in, terminumd's own line among them (terminum-boss.md AC-327)
+        let words = crate::boss::led::with_line(tx, &now.project, &id, &words)?;
         runs::change(tx, &id, |now| {
             now.state = Phase::Typed;
+            now.prompt = Some(words.clone());
             if let Some(s) = session {
                 now.agent_session.get_or_insert(s);
             }
-        })
+        })?;
+        Ok(words)
     }).await;
-    if let Err(e) = wrote {
-        return Err(gate::Miss::Other(e));                  // what it could not write it does not do (AC-131)
-    }
-    let sent = gate::deliver(app, r, server, pane, prompt, true).await;
+    let prompt = match wrote {
+        Ok(words) => words,
+        Err(e) => return Err(gate::Miss::Other(e)),        // what it could not write it does not do (AC-131)
+    };
+    let sent = gate::deliver(app, r, server, pane, &prompt, true).await;
     if sent.is_err() {
         let id = r.id.clone();
         let _ = store(app, move |tx| runs::change(tx, &id, |now| if now.state == Phase::Typed { now.state = was; })).await;
@@ -286,9 +291,14 @@ async fn watching(app: &Shared, id: &str) {
     let box_within = |miss: &Option<String>| match miss { Some(m) => format!("its input box did not come in 60 s: {m}"), None => "its input box did not come in 60 s".to_string() };
     loop {
         let wanted = id.to_string();
-        let Ok(r) = store(app, move |tx| runs::by_id(tx, &wanted)).await else { return };
+        let Ok((r, overruled)) = store(app, move |tx| Ok((runs::by_id(tx, &wanted)?, crate::boss::answers::called_off(tx, &wanted)?))).await else { return };
         if !r.is_starting() {
             return;
+        }
+        // what it was to answer the owner decided meanwhile, and nothing was typed (terminum-boss.md AC-326)
+        if overruled && r.state != Phase::Typed {
+            let at = r.place(app);
+            return did_not_start(app, &r, at.as_ref().map(|(server, pane)| (&**server, pane.as_str())), StartMiss::Other(crate::boss::answers::OVERRULED)).await;
         }
         let Some((server, pane)) = r.place(app) else {
             // no pane yet: the press that made it is still opening its window, and a walk may have come

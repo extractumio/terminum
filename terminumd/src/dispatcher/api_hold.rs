@@ -12,7 +12,7 @@ use crate::tasks::{api::store, ops, store::HUMAN};
 
 impl Press {
     pub(in crate::dispatcher) fn started_as<'a>(&'a self, actor: Option<&'a str>) -> Started<'a> {
-        actor.map_or_else(|| self.started(), |by| Started { by, how: self.how })
+        actor.map_or_else(|| self.started(), |by| Started { by, how: self.how, led: self.led })
     }
 }
 

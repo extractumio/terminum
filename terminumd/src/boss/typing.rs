@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::journal::Outcome;
 use super::kept::{self, Kept};
-use super::{lives, read, seat};
+use super::{led, lives, read, seat};
 use crate::app::Shared;
 use crate::dispatcher::{front, type_into_session, Front, Missed, ANOTHER};
 use crate::inputs::{Who, BOSS};
@@ -18,9 +18,11 @@ use crate::tasks::ops;
 /// the journal alone says what the Boss typed.
 pub(crate) const FIRST_LINE: &str = "From the project's Boss, not the human.";
 
-/// The words that go into the pane for a text of the Boss's: terminumd's own lines, then the text.
-fn worded(text: &str) -> String {
-    format!("{FIRST_LINE}\n{text}")
+/// The words that go into the pane for a text of the Boss's: terminumd's own lines, the second where a landing `reaches`
+/// production (AC-327), then the text.
+fn worded(text: &str, reaches: bool) -> String {
+    let second = if reaches { format!("{}\n", led::SECOND_LINE) } else { String::new() };
+    format!("{FIRST_LINE}\n{second}{text}")
 }
 
 /// What a try came to.
@@ -75,21 +77,24 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
             return Ok(Err(missed));
         }
         ops::agent_named(tx, BOSS.into(), "Boss")?;
-        seat::user(tx, &was.project).map(|(_, name)| Ok(name))
+        Ok(Ok((seat::user(tx, &was.project)?.1, led::reaches_production(tx, &was.project)?)))
     }).await?;
-    let name = match judged { Ok(name) => name, Err(missed) => return Ok(Err(missed)) };
+    let (name, reaches) = match judged { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
     let stands = || {
-        let (a, row) = (app.clone(), row.clone());
+        let (a, row, project) = (app.clone(), row.clone(), text.project.clone());
         async move {
-            match store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await {
-                Ok(Ok(typing)) => { let _ = row.set(typing); Ok(()) }
-                Ok(Err(why)) => Err(Missed::CalledOff(why)),
-                Err(error) => Err(Missed::NotNow(failed(&error))),
-            }
+            let claimed = store(&a.clone(), move |tx| {
+                // the owner said what a landing reaches since the words were made: they are made anew
+                if led::reaches_production(tx, &project)? != reaches {
+                    return Ok(Err(Missed::NotNow("what a landing there reaches changed as it was typed".into())));
+                }
+                Ok(kept::claim(&a, tx, id, sent)?.map_err(Missed::CalledOff))
+            }).await;
+            claimed.unwrap_or_else(|error| Err(Missed::NotNow(failed(&error)))).map(|typing| { let _ = row.set(typing); })
         }
     };
-    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text), Who::boss(&name, &text.facts.tasks), stands).await;
+    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text, reaches), Who::boss(&name, &text.facts.tasks), stands).await;
     let Some(row) = row.get().copied() else { return Ok(went.map(|()| Tried::Went)) };
     // tmux has the words, whatever the store does: a row it could not end is ended by the next beat, as not known to be sent
     let end = async |outcome, words: String| {
@@ -108,7 +113,10 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
             Ok(Ok(Tried::NoEnter(why)))
         }
         // the call's own row says that it waits: its answer ends it
-        Err(Missed::NotNow(why)) => waits(app, text, why, sent.is_none().then_some(row)).await.map(Ok),
+        Err(Missed::NotNow(why)) => {
+            store(app, move |tx| led::untold(tx, row)).await?;
+            waits(app, text, why, sent.is_none().then_some(row)).await.map(Ok)
+        }
         Err(missed) => Ok(Err(missed)),
     }
 }

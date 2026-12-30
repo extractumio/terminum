@@ -38,7 +38,7 @@ fn ac320_a_note_stands_with_its_due_until_it_is_removed() {
 
 #[test]
 fn ac320_a_due_is_a_time_to_come_on_this_clock() {
-    let due = |text: &str| due_at(text, afternoon()).map(stamp);
+    let due = |text: &str| due_at("due", text, afternoon()).map(stamp);
     for (given, is) in [("18:00", "2026-12-29 18:00"), ("9:30", "2026-12-30 09:30"), ("14:00", "2026-12-30 14:00"), ("2027-01-04 09:00", "2027-01-04 09:00"), (" 18:00 ", "2026-12-29 18:00")] {
         assert_eq!(due(given).as_deref(), Ok(is), "{given}");
     }

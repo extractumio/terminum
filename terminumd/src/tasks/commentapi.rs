@@ -23,11 +23,13 @@ async fn add_comment(State(app): State<Shared>, Path(id): Path<String>, Json(bod
     let done = store(&app, move |tx| {
         let event = ops::comment(tx, HUMAN, &wanted, &said, ops::now())?;
         files::attach(tx, &attached, &wanted, Some(&event))?;
+        crate::boss::answers::commented(tx, &ops::key_of(tx, &wanted)?, &said, ops::now())?;
         Ok(json!({"event": event}))
     }).await;
     // its session hears of it on its next prompt or tool call (terminum-dispatcher.md AC-209)
     if let Ok(v) = &done && let Some(event) = v["event"].as_str() {
         super::notify::comment_added(&app, &id, event, None);
+        app.boss.soon();                           // it may be a word against its Boss's (terminum-boss.md AC-326)
     }
     told_answer(&app, &id, done)
 }

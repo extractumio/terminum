@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-integration.md AC-193: the integration queue's keys on the board's cards, against a fake terminumd: a card's
 // menu (Integrate, Take out, a red batch's Return…, Check again and Return all), an IN PROGRESS card dropped on
-// INTEGRATION's tab, a queued card dropped on IN PROGRESS's, other columns taking no drop, and a refusal in a toast.
+// INTEGRATION's tab, a queued card dropped on IN PROGRESS's, other columns taking no drop, and a refusal in a toast. And
+// terminum-boss.md AC-327: a held card's Release…, for the very commit shown, on the card and in the task's window.
 import fs from "node:fs";
 import { check, runningIn, until } from "./check.mjs";
 import { dropCard } from "./boardkit.mjs";
@@ -11,6 +12,8 @@ const STATUSES = ["TODO", "IN PROGRESS", "WAIT FOR HUMAN", "INTEGRATION", "FAILE
 const task = (n, status, more = {}) => ({ id: `API-${n}`, uid: "abcd1234", title: `Work ${n}`, project: "api", severity: "P2", status, text: "", created_at: 1,
   updated_at: 1, files: [], history: [], children: [], parent: null, session: null, ...more });
 
+const HELD = { commit: "4".repeat(40), short: "44444444", words: "Held: the Boss's work; the owner releases it (the Boss started its run)." };
+
 export async function webCardKeys(browser, name) {
   for (const [size, device] of SIZES) for (const light of [false, true]) {
     const mode = light ? "light" : "dark", theme = light ? { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false } : THEME;
@@ -18,7 +21,7 @@ export async function webCardKeys(browser, name) {
     // each card's keys as terminumd lists them (column.rs marks): API-4's project does not integrate
     const tasks = [task(1, "IN PROGRESS", { queue: { keys: ["integrate"] } }), task(2, "INTEGRATION", { queue: { mark: "1st", keys: ["take-out"] } }),
       task(3, "INTEGRATION", { queue: { mark: "in batch 7", batch: 7, batch_id: 42, keys: ["take-out", "check-again", "return", "return-all"] } }),
-      task(4, "IN PROGRESS", { project: "web" }), task(5, "TODO"),
+      task(4, "IN PROGRESS", { project: "web" }), task(5, "TODO"), task(7, "INTEGRATION", { queue: { mark: "held: the Boss's work", held: HELD, keys: ["release", "take-out"] } }),
       task(6, "WAIT FOR HUMAN", { id: "I_API-6", queue: { mark: "batch 7 · red: waits for you · 3 min", batch: 7, batch_id: 42, head: true, keys: ["check-again", "return", "return-all"] } })];
     const meta = { projects: [{ id: "api", name: "API", color: 0, dir: "/workspace", integration: true }, { id: "web", name: "Web", color: 1, dir: "/web" }],
       users: [], hosts: [], theme, agents: [], sessions: [] };
@@ -34,11 +37,12 @@ export async function webCardKeys(browser, name) {
       await page.route("**/api/schedules", (r) => json(r, { schedules: [] }));
       await page.route("**/api/tasks?*", (r) => json(r, { tasks: tasks.filter((t) => t.status === new URL(r.request().url()).searchParams.get("status")),
         counts: Object.fromEntries(STATUSES.map((s) => [s, tasks.filter((t) => t.status === s).length])), slots: { agents: {}, full: [], full_projects: [], kept: {}, queue: {} } }));
+      await page.route("**/api/tasks/API-7", (r) => json(r, tasks.find((t) => t.id === "API-7")));
       await page.route("**/api/integration/**", (r) => {
         const u = new URL(r.request().url()).pathname;
         posted.push({ u, body: r.request().postDataJSON() });
         if (refuse) { const error = refuse; refuse = null; return json(r, { error }, 400); }
-        return json(r, { ok: true, said: u.endsWith("/queue") ? "API-1 is queued 1st." : u.includes("/batch/") ? "Batch 7: done." : undefined });
+        return json(r, { ok: true, said: u.endsWith("/release") ? "API-7 is released: commit 44444444 waits its turn." : u.endsWith("/queue") ? "API-1 is queued 1st." : u.includes("/batch/") ? "Batch 7: done." : undefined });
       });
       await page.goto(`${ORIGIN}/kanban/?project=api,web`);
       await page.waitForSelector('.card[data-id="API-1"]', { state: "attached" });
@@ -76,6 +80,39 @@ export async function webCardKeys(browser, name) {
       refuse = "API-2 is not queued.";
       await pick("Take out");
       check("AC-193 a refused Take out says terminumd's words in a toast", await toastSays("API-2 is not queued."));
+
+      const held = await menuOf("API-7");
+      check("AC-327 a held card says so, its words under the pointer; its menu holds Release… and Take out", JSON.stringify(held) === '["Release…","Take out"]'
+        && await page.$eval(`${card("API-7")} .qmark`, (m) => m.textContent === "held: the Boss's work" && m.title.startsWith("Held: the Boss's work; the owner releases it")), JSON.stringify(held));
+      if (process.env.TM_TEST_SHOTS) await page.screenshot({ path: `${process.env.TM_TEST_SHOTS}/heldcard-${name}-${size}-${mode}.png` });
+      await pick("Release…");
+      await page.waitForSelector("#confirmbox[open]");
+      const asks = await page.textContent("#confirmtitle"), sent = posted.length;
+      await page.click("#confirmbox button[value=cancel]");
+      await page.waitForSelector("#confirmbox:not([open])", { state: "attached" });
+      check("AC-327 Release… names the commit and asks; Cancel releases nothing", asks.includes("44444444") && asks.includes("API-7") && posted.length === sent, asks);
+      refuse = "API-7 has another commit in the queue now: 55555555. Look at it, then release that one.";
+      await menuOf("API-7");
+      await pick("Release…");
+      await page.click("#confirmok");
+      check("AC-327 a commit that took its place is refused in terminumd's words", await toastSays("has another commit in the queue now"));
+      await menuOf("API-7");
+      await pick("Release…");
+      await page.click("#confirmok");
+      check("AC-327 Release sends the very commit the page showed", await until(() => posted.at(-1).u === "/api/integration/task/API-7/release" && posted.at(-1).body.commit === HELD.commit) && await toastSays("API-7 is released"), JSON.stringify(posted.at(-1)));
+
+      await page.click(`${card("API-7")} .ctitle`);
+      await page.waitForSelector("section.queuekeys");
+      const part = await page.innerText("section.queuekeys"), sentBefore = posted.length;
+      if (process.env.TM_TEST_SHOTS) await page.screenshot({ path: `${process.env.TM_TEST_SHOTS}/heldwin-${name}-${size}-${mode}.png` });
+      refuse = "API-7 is not held in the queue.";
+      await page.click('section.queuekeys button:has-text("Release…")');
+      await page.click("#confirmok");
+      check("AC-327 the task's window says the commit and why it is held, with the same Release, refused there in terminumd's words",
+        part.includes(`Commit 44444444. ${HELD.words}`) && part.includes("Take out") && await until(async () => (await page.innerText("section.queuekeys")).includes("API-7 is not held in the queue."))
+        && posted.length === sentBefore + 1 && posted.at(-1).body.commit === HELD.commit, part);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("section.queuekeys", { state: "hidden" });
 
       check("AC-193 a red batch's card holds Take out, Check again, Return… and Return all",
         JSON.stringify(await menuOf("API-3")) === '["Take out","Check again","Return API-3…","Return all"]');

@@ -71,6 +71,9 @@ pub(in crate::dispatcher) async fn did_not_start(app: &Shared, r: &Run, at: Opti
         if !now.is_starting() {
             return Ok(());                            // its first hook or task tool accepted it while the screen was read
         }
+        // its words reached no agent: no answer of the Boss's, and no human's last word where it was to go on
+        crate::boss::answers::missed(tx, &id)?;
+        crate::boss::led::missed(tx, &id)?;
         if let Some(session) = exit.and_then(|code| missing_codex_session(&now, code, &rows)) {
             let words = format!("Codex could not find saved conversation {session}. Restore it and press RUN to try again, or choose Run from scratch.");
             return codex_resume_missing(tx, &mut now, &words);

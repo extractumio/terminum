@@ -7,8 +7,10 @@ use std::time::Instant;
 
 use super::{choose, keep, kept, Choice, Press};
 use crate::app::Shared;
+use crate::boss::{answers, led};
 use crate::dispatcher::gate::{self, NotHeld, Undelivered};
 use crate::dispatcher::{runs, store};
+use crate::inputs::now_ms;
 use crate::tasks::ops;
 use crate::tasks::store::{DISPATCHER, HUMAN};
 use crate::tasks::{choices, comments};
@@ -159,10 +161,12 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
             Ok(Tried::Pasted(miss.said()))
         }
         Ok(()) => {
-            let pressed = press.answered.clone();
+            let (pressed, words, asked_in, pane) = (press.answered.clone(), press.words(), asker.clone(), key.clone());
             store(app, move |tx| {
                 keep(tx, &id, &pressed, "typed")?;
                 ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())?;
+                answers::commented(tx, &row, &words, ops::now())?;
+                led::prompted(tx, led::Place { conversation: asked_in.as_deref(), pane: Some(&pane) }, now_ms())?;       // a human's is the last word there
                 kept::remove(tx, &row).map(drop)
             }).await?;
             // one notice a press: the choice's tells its session, as RUN's does

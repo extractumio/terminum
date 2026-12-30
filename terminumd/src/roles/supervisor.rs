@@ -67,7 +67,7 @@ impl Role {
         if supervisor::round_tools::NAMES.contains(&tool) {
             return matches!(self, Self::Supervisor(Some(_)));
         }
-        if super::boss::READING.contains(&tool) {
+        if super::boss::ALONE.contains(&tool) {
             return self == Self::Boss;
         }
         match self {
