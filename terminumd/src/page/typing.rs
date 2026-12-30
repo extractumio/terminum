@@ -277,8 +277,13 @@ async fn send(app: &Shared, page: &Page, client: &crate::tmux::control::Control,
             let n = cmds.len();
             for (i, part) in cmds.into_iter().enumerate() {
                 let seen = server.printed(pane);
+                // marked before it goes: its prompt's hook may come before tmux's answer (terminum-boss.md AC-333)
+                let turns = Some(server.key(pane)).filter(|key| app.boss.holds(key) && part.iter().any(|c| keys::enters(c)));
+                if let Some(key) = &turns {
+                    app.boss.turns.entered(key, Instant::now());
+                }
                 for a in super::timing::submit(page, client, rec, part).await {
-                    a.map_err(|e| format!("tmux did not take the keys: {e}"))?;
+                    a.inspect_err(|_| if let Some(key) = &turns { app.boss.turns.drops(key) }).map_err(|e| format!("tmux did not take the keys: {e}"))?;
                 }
                 let until = tokio::time::Instant::now() + PART_WAIT;
                 while i + 1 < n && server.printed(pane) == seen && tokio::time::Instant::now() < until {

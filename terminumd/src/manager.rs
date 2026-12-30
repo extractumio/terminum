@@ -333,6 +333,7 @@ pub async fn remind(app: &Shared, ended: Vec<String>) {
         let background = crate::page::marks::find_item(&app.layout.read(), k).map(|it| it["background"] == true);
         crate::tasks::tell::turn_ended(app, k, background);
     }
+    crate::boss::turns::settled(app, &ended);
     crate::page::unread::ended(app, &ended);           // a turn nobody saw end is unread (AC-93)
     // where the answer ended (AC-90): a hooked pane's was kept at its Stop (sock.rs)
     for k in ended.iter().filter(|k| !app.hooks.has(k)) {

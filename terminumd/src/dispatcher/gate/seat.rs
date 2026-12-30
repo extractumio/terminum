@@ -86,6 +86,7 @@ pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (
     go.await?;
     let to = Target { pane, client: &client, mark, agent_live: true, command: Some(&front.command), kind: "claude", first: true, turn: None };
     let who = Who { sender: crate::tasks::store::DISPATCHER, component, ..Default::default() };
+    app.boss.turns.drops(&key);                        // an Enter of a page's before this one submitted nothing (AC-333)
     let (entered, took) = paste_and_enter(app, server, text, to, who, nobody).await;
     entered.map_err(|miss| Miss { why: miss.to_string(), took: Some(took) })
 }
