@@ -25,6 +25,7 @@ pub mod taskrows;
 mod places;
 mod firstprompt;
 mod queue;
+mod report;
 mod resume;
 mod gate;
 pub(crate) mod giveup;
@@ -66,6 +67,7 @@ pub(crate) use hooks::{queue, taking};
 /// A red batch's integration task pressed on its agent (terminum-integration.md AC-194).
 pub(crate) use api::{manager::goes_with, press_integration};
 pub(crate) use design_reviews::no_review_room;
+pub(crate) use report::{failed_there, reported};
 pub(crate) use typed::{same_prompt, Typed};
 
 /// The integration queue's words for the agent of the live run of Dispatcher's that holds task `id`
@@ -79,7 +81,7 @@ pub(crate) async fn tell_task_run(app: &crate::app::Shared, task: &str, text: St
     true
 }
 pub use start::resume_words;
-pub(crate) use gate::{has_stray, human_at, read as read_screen, seat::{by_hand_since, hand_since, human_since, type_into as type_into_seat, Keys, Miss as SeatMiss}, session::{front, type_into as type_into_session, Front, Missed, takes_only_its_prompt, ANOTHER}, MAY_STAND};
+pub(crate) use gate::{has_stray, human_at, read as read_screen, seat::{by_hand_since, hand_since, human_since, type_into as type_into_seat, Keys, Miss as SeatMiss}, session::{front, human_there, type_into as type_into_session, Front, Missed, takes_only_its_prompt, ANOTHER}, MAY_STAND};
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).
@@ -90,8 +92,8 @@ const TYPED_FOR: u64 = 300;
 
 #[derive(Default)]
 pub struct Dispatcher {
-    /// panes with activity since the last walk
-    active: Mutex<HashSet<String>>,
+    /// panes with activity since the last walk, and whether some of it is surely no report's (terminum-boss.md AC-334)
+    active: Mutex<HashMap<String, bool>>,
     /// panes with a live run: the others' hook events cost nothing here; changed only with the store's lock
     /// held, so a walk's read and a window's opening each see the other whole
     panes: Mutex<HashMap<String, LivePane>>,
@@ -203,15 +205,16 @@ impl Dispatcher {
         self.soon.notify_one();
     }
 
-    /// Activity in pane `key` (§9): a hook's event, a character a human typed.
-    pub fn touched(&self, key: &str) {
+    /// Activity in pane `key` (§9): a hook's event, a character a human typed. `sure`: no report's, as a subagent's may be.
+    pub fn touched(&self, key: &str, sure: bool) {
         if self.has_run(key) {
-            self.active.lock().insert(key.to_string());
+            *self.active.lock().entry(key.to_string()).or_default() |= sure;
         }
     }
 
-    fn take_active(&self, key: &str) -> bool {
-        self.active.lock().remove(key)
+    /// Whether there was some since this was last asked, and some that is surely no report's.
+    fn take_active(&self, key: &str) -> (bool, bool) {
+        self.active.lock().remove(key).map_or((false, false), |sure| (true, sure))
     }
 
     pub fn has_run(&self, key: &str) -> bool {

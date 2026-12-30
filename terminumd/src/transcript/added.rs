@@ -67,7 +67,7 @@ impl Conversation<'_> {
     }
 
     /// The byte turn `own`, begun before `at`, begins at: looked for backwards from what was written then.
-    fn find_turn(&self, own: &str, at: i64) -> io::Result<Option<u64>> {
+    pub(super) fn find_turn(&self, own: &str, at: i64) -> io::Result<Option<u64>> {
         let file = &self.main.file;
         let mut end = lines::end_at(file, self.main.meta.len(), at.saturating_add(self.source.clock), self.budget)?;
         let mut found = None;

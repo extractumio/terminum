@@ -65,6 +65,8 @@ struct Rec {
     asked: bool,
     /// its turn ended leaving it to the user: it waits until the next prompt (AC-39)
     waits: bool,
+    /// the background work its last Stop listed, by the agent's own IDs (terminum-boss.md AC-334)
+    background: Vec<String>,
     /// when its Stop came with subagents counted: the screen says from GHOST_AFTER on if they run
     stopped_at: Option<Instant>,
     /// the folder of its session's first event: where it is resumed (AC-153)
@@ -235,7 +237,7 @@ impl Hooks {
             return Some(false);
         }
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
-            why: String::new(), subs: BTreeMap::new(), at: now, main: subs::Sub::new("", now), turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
+            why: String::new(), subs: BTreeMap::new(), at: now, main: subs::Sub::new("", now), turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, background: Vec::new(), stopped_at: None, cwd: String::new(),
             start_cwd: String::new(), launch: None, front: None });
         if let Some(began) = began {
             (r.turn, r.start_cwd, r.launch) = began;
@@ -273,6 +275,7 @@ impl Hooks {
             r.stopped = Some(turn.clone());
             (r.ended, r.counted) = (true, true);
         };
+        if name == "Stop" { r.background = ev["background_ids"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_string)).collect(); }
         match name.as_str() {
             "SessionStart" => r.state = Some(State::Done),
             // subagents in the background run on into the next turn: a prompt does not end them
@@ -359,11 +362,6 @@ impl Hooks {
         };
         let check_subs = !r.subs.is_empty() && r.stopped_at.is_some_and(|at| now.duration_since(at) >= GHOST_AFTER);
         held.then(|| View { agent: r.agent, state, tool: r.tool.clone(), why: r.why.clone(), subagents: r.subs.len(), turn_over: r.waits, check_subs })
-    }
-
-    /// Whether pane `key`'s turn ended since this was last asked (its reminders, unread).
-    pub fn take_ended(&self, key: &str) -> bool {
-        self.recs.lock().get_mut(key).is_some_and(|r| std::mem::take(&mut r.ended))
     }
 
     /// How pane `key`'s turn ended, once `take_ended` said it did: its state and why.

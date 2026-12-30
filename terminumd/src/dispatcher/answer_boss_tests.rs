@@ -17,6 +17,8 @@ use crate::tasks::projects::{write, Saved};
 
 #[path = "answer_boss_race_tests.rs"]
 mod race;
+#[path = "answer_boss_ask_tests.rs"]
+mod asking;
 #[path = "answer_boss_turn_tests.rs"]
 mod turn;
 

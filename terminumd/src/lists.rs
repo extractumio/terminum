@@ -68,6 +68,8 @@ pub struct Told {
     pub every: Option<Vec<String>>,
     /// nothing in it failed
     pub ok: bool,
+    /// when its reading began: the footer of a turn that ended after it was not read (AC-136)
+    pub begun: Option<Instant>,
 }
 
 impl Default for ServerList {

@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::journal::Outcome;
 use super::kept::{self, Kept};
-use super::{led, lives, read, seat};
+use super::{led, lives, read, reports, seat};
 use crate::app::Shared;
 use crate::dispatcher::{front, type_into_session, Front, Missed, ANOTHER};
 use crate::inputs::{Who, BOSS};
@@ -18,9 +18,13 @@ use crate::tasks::ops;
 /// the journal alone says what the Boss typed.
 pub(crate) const FIRST_LINE: &str = "From the project's Boss, not the human.";
 
+/// What types: a text of the Boss's, and its request for a report, as the input log names them.
+const SENDS: &str = "boss.send";
+pub(crate) const ASKS: &str = "boss.ask";
+
 /// The words that go into the pane for a text of the Boss's: terminumd's own lines, the second where a landing `reaches`
 /// production (AC-327), then the text.
-fn worded(text: &str, reaches: bool) -> String {
+pub(crate) fn worded(text: &str, reaches: bool) -> String {
     let second = if reaches { format!("{}\n", led::SECOND_LINE) } else { String::new() };
     format!("{FIRST_LINE}\n{second}{text}")
 }
@@ -69,32 +73,73 @@ pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>) -> Result<
     }
 }
 
-/// Types `text` where its session still stands as it was sent to; the end of its row of the journal where tmux took it.
-async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Result<Result<Tried, Missed>, String> {
-    let (was, now) = (text.clone(), at.clone());
-    let judged = store(app, move |tx| {
-        if let Some(missed) = kept::turned(tx, &was, &now)? {
+/// The Boss's name as it types `text` into the session `at` found, and whether a landing there reaches production.
+async fn judged(app: &Shared, text: &Kept, at: &Front) -> Result<Result<(String, bool), Missed>, String> {
+    let (text, at) = (text.clone(), at.clone());
+    store(app, move |tx| {
+        if let Some(missed) = kept::turned(tx, &text, &at)? {
             return Ok(Err(missed));
         }
         ops::agent_named(tx, BOSS.into(), "Boss")?;
-        Ok(Ok((seat::user(tx, &was.project)?.1, led::reaches_production(tx, &was.project)?)))
-    }).await?;
-    let (name, reaches) = match judged { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
+        Ok(Ok((seat::user(tx, &text.project)?.1, led::reaches_production(tx, &text.project)?)))
+    }).await
+}
+
+/// The owner said what a landing of `project` reaches since the words were made (`reaches`): they are made anew.
+fn reworded(tx: &rusqlite::Transaction, project: &str, reaches: bool) -> Result<Option<Missed>, String> {
+    Ok((led::reaches_production(tx, project)? != reaches).then(|| Missed::NotNow("what a landing there reaches changed as it was typed".into())))
+}
+
+/// Asks the session `text` names, as `at` found it, for a report (AC-334): `text`'s words are terminumd's own, typed as a
+/// Boss's are, once or not at all: nothing is kept, and the session's work is no more the Boss's than before (AC-327).
+pub(crate) async fn ask(app: &Shared, text: &Kept, at: &Front, _held: &Still<'_>) -> Result<Result<(), Missed>, String> {
+    let (name, reaches) = match judged(app, text, at).await? { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
+    let begun = Arc::new(OnceLock::new());
+    let stands = || {
+        let (a, text, begun) = (app.clone(), text.clone(), begun.clone());
+        async move {
+            let began = begun.get().is_some();
+            let stands = store(&a.clone(), move |tx| {
+                if let Some(missed) = reworded(tx, &text.project, reaches)? {
+                    return Ok(Err(missed));
+                }
+                match kept::ends(&a, tx, &text, ops::now())? {
+                    Some(why) => Ok(Err(Missed::CalledOff(why))),
+                    None => reports::stands(tx, &text, began),
+                }
+            }).await;
+            stands.unwrap_or_else(|error| Err(Missed::NotNow(failed(&error)))).map(|()| { let _ = begun.set(()); })
+        }
+    };
+    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text, reaches), Who::boss(ASKS, &name, &text.facts.tasks), stands).await;
+    // words whose Enter is not known to have gone may be sent yet: the request stays open, and closes by its time
+    if begun.get().is_some() && !matches!(went, Ok(()) | Err(Missed::NoEnter(_))) {
+        let text = text.clone();
+        store(app, move |tx| reports::untyped(tx, &text)).await?;
+    }
+    if went.is_ok() {
+        tracing::info!(event = "boss.asked", project = %text.project, session = %text.key);
+    }
+    Ok(went)
+}
+
+/// Types `text` where its session still stands as it was sent to; the end of its row of the journal where tmux took it.
+async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Result<Result<Tried, Missed>, String> {
+    let (name, reaches) = match judged(app, text, at).await? { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
     let stands = || {
         let (a, row, project) = (app.clone(), row.clone(), text.project.clone());
         async move {
             let claimed = store(&a.clone(), move |tx| {
-                // the owner said what a landing reaches since the words were made: they are made anew
-                if led::reaches_production(tx, &project)? != reaches {
-                    return Ok(Err(Missed::NotNow("what a landing there reaches changed as it was typed".into())));
+                if let Some(missed) = reworded(tx, &project, reaches)? {
+                    return Ok(Err(missed));
                 }
                 Ok(kept::claim(&a, tx, id, sent)?.map_err(Missed::CalledOff))
             }).await;
             claimed.unwrap_or_else(|error| Err(Missed::NotNow(failed(&error)))).map(|typing| { let _ = row.set(typing); })
         }
     };
-    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text, reaches), Who::boss(&name, &text.facts.tasks), stands).await;
+    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text, reaches), Who::boss(SENDS, &name, &text.facts.tasks), stands).await;
     let Some(row) = row.get().copied() else { return Ok(went.map(|()| Tried::Went)) };
     // tmux has the words, whatever the store does: a row it could not end is ended by the next beat, as not known to be sent
     let end = async |outcome, words: String| {

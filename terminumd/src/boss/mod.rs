@@ -17,6 +17,7 @@ pub(crate) mod lives;
 mod looks;
 mod measure;
 pub(crate) mod notes;
+pub(crate) mod reports;
 mod row;
 pub(crate) mod seat;
 pub(crate) mod spent;
@@ -59,8 +60,9 @@ pub(crate) fn ours(prompt: &str) -> bool {
 pub const HANDS_OFF: &str = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 
 const EVERY: Duration = Duration::from_secs(5);
-/// A start whose agent has not reported its session within this many seconds, or ended within them, failed.
-const STARTS_WITHIN: i64 = 60;
+/// A start whose agent has not reported its session within this many seconds, or ended within them, failed; an agent
+/// starts no faster by a test's clock (`chapters::within`).
+const STARTS_WITHIN: (u64, i64) = (60, 6);
 /// Between two tries at ending the agent of a seat turned off, while it works or a draft stands in its box.
 const QUIT_EVERY: Duration = Duration::from_secs(20);
 /// The longest line of a screen a failed start's cause quotes.
@@ -231,10 +233,13 @@ async fn beat(app: &Shared) -> Result<bool, String> {
     let live: Vec<Seat> = seats.into_iter().filter(|s| s.state != State::Off).collect();
     let left = chapters::orphans(app, &live).await;
     if live.is_empty() {
-        return Ok(left);
+        return Ok(reports::look(app).await? || left);
     }
     let panes = panes(&app.tmux.local).await;
     lives::marked(app, panes.as_deref().unwrap_or_default());
+    if let Err(error) = reports::look(app).await {
+        tracing::warn!(event = "boss.reports", %error);
+    }
     // side by side: one seat's exit takes seconds, and no other project's Boss waits for it
     let acted = futures_util::future::join_all(live.iter().map(|s| async {
         let seen = seen(s, &app.tmux.local, panes.as_deref());
@@ -291,7 +296,7 @@ fn seen(s: &Seat, server: &Server, panes: Option<&[Pane]>) -> Seen {
 /// Whether it did anything.
 async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
     let place = s.pane.as_deref().filter(|_| matches!(seen, Seen::Here { .. })).and_then(|key| app.tmux.resolve(key));
-    let within = STARTS_WITHIN / crate::dispatcher::scale();
+    let within = chapters::within(STARTS_WITHIN).as_secs() as i64;
     let due = due(s, seen, ops::now(), within);
     if !matches!(due, Due::Nothing | Due::Silent | Due::Quit) {      // those two come again at each look
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);

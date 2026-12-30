@@ -208,7 +208,7 @@ class Woken(Mind):
     wakes = []
 
     def reply(self, said, parts, asked):
-        if WORDS in said:
+        if HEAD in said:                # not Claude Code's own request about the session, which quotes the prompt alone
             self.wakes.append(said)
         return super().reply(said, parts, asked)
 
@@ -223,8 +223,13 @@ def claude_itself(t, boss, billing, work):
         wait_for(lambda: tmux("capture-pane", "-p", "-t", boss.pane()), lambda s: "Nothing is open." in s, 60)
         remarks = [f"{'Mind the words. ' * 61}The end of {n:02}." for n in range(12)]     # each of nearly 1,000 characters, the most: more than one prompt holds
         row = boss.act()
+        boss.keys("-l", "hold on")      # a draft keeps them back until all are there: one by one, a prompt may never be full
+        wait_for(lambda: tmux("capture-pane", "-p", "-t", boss.pane()), lambda s: "hold on" in s, 10)
         for text in remarks:
             boss.remark(row, text)
+        waits = wait_for(lambda: [r for r in boss.rows() if r[0] == "The owner's remark" and r[1] == "waits"], lambda r: len(r) == len(remarks), 20)
+        check("AC-323 nothing is typed over a draft in Claude Code's own box", len(waits) == len(remarks) and Woken.wakes == [], [waits, Woken.wakes])
+        boss.keys("C-u")
         given = wait_for(lambda: Woken.wakes, lambda g: all(any(text in one for one in g) for text in remarks), 60)
         check("AC-323 Claude Code gives its model every fact whole, what one prompt cannot hold with the next", all(sum(text in one for one in given) == 1 for text in remarks) and not any("Output too large" in one or "persisted" in one for one in given) and len(given) > 1, [[len(one), one[:300]] for one in given])
         check("AC-323 the first says how many wait", any(" for the next prompt, as this one is full." in one for one in given[:-1]) and " for the next prompt" not in given[-1], [one[:600] for one in given])

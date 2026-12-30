@@ -77,11 +77,12 @@ def grown(boss, billing, work):
     """A chapter that began at 52,000 tokens stands 40,000 above that; an agent at work keeps the looks 15 minutes apart."""
     planned(billing, work)
     size(boss, 52_000)
-    boss.types("How do the refunds stand?")
-    wait_for(lambda: billing.db("SELECT start_size FROM boss_chapters"), lambda rows: rows == [(52_000,)], 15)
-    size(boss, 92_000)
-    boss.types("And the importer?")
-    wait_for(boss.prompts, lambda p: p[-1]["text"] == "And the importer?", 10)
+    with owner(billing.t, boss, billing) as types:
+        types("How do the refunds stand?\r")
+        wait_for(lambda: billing.db("SELECT start_size FROM boss_chapters"), lambda rows: rows == [(52_000,)], 15)
+        size(boss, 92_000)
+        types("And the importer?\r")
+        wait_for(boss.prompts, lambda p: p[-1]["text"] == "And the importer?", 10)
     return time.time()
 
 
@@ -96,7 +97,7 @@ def owner(t, boss, billing):
         page.until(lambda m: m["t"] != "layout" and m.get("sid", m.get("id")) == key, 10)
         yield lambda text: page.send({"t": "in", "data": text})
     finally:
-        page.close()
+        page.leave()
 
 
 def rotated(t, boss, billing, work):

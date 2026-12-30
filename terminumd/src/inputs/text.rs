@@ -76,6 +76,11 @@ pub fn first_text(data: &str) -> Option<char> {
     })
 }
 
+/// `text`, or its beginning with a mark that it goes on: `most` characters at most.
+pub fn cut_marked(text: &str, most: usize) -> String {
+    if cut(text, most).len() == text.len() { text.to_string() } else { format!("{}…", cut(text, most - 1)) }
+}
+
 /// `text` cut to `most` characters.
 pub fn cut(text: &str, most: usize) -> &str {
     text.char_indices().nth(most).map_or(text, |(i, _)| &text[..i])

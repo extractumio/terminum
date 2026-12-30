@@ -60,6 +60,10 @@ pub struct Facts {
     pub failed: Option<String>,
     /// activity since the last walk (§9)
     pub active: bool,
+    /// some of it is surely no report's: a human's key, a hook of another turn
+    pub sure: bool,
+    /// a project's Boss waits for a report of it (terminum-boss.md AC-334)
+    pub reporting: bool,
     /// a program other than the agent and its shell runs in the pane
     pub program: Option<String>,
     /// another of the session's tasks is not DONE or FAILED
@@ -234,14 +238,16 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         if run.idle_for >= NOTHING {
             let words = if run.nudged > 0 { "No result from the agent within an hour of Dispatcher's request." } else { "No activity for 60 minutes and no result from the agent." };
             acts.push(Act::Fail { cause: Cause::Interrupted, words: words.into() });
-        } else if run.turn_ended && run.idle_for >= NUDGE && run.nudged < NUDGES && !(run.nudged > 0 && run.nudge_turn) {
+        } else if run.turn_ended && !f.reporting && run.idle_for >= NUDGE && run.nudged < NUDGES && !(run.nudged > 0 && run.nudge_turn) {
             run.nudge_turn = true;
             acts.push(Act::Nudge);
         }
     }
     // the agent asked a human itself (ask_human, move_task): once its turn is over and quiet, the session
     // closes and RUN resumes its conversation (AC-157)
-    if alive && asked_human(run) && f.waiting.is_none() {
+    if f.reporting {
+        // it closes after that turn
+    } else if alive && asked_human(run) && f.waiting.is_none() {
         if f.active || !run.turn_ended || run.open_tools > 0 || f.subs {
             run.closing_for = 0;
         } else {
@@ -295,7 +301,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
             run.closing_for += f.dt;
         }
         let idle = f.exit.is_some() || (f.alive && run.turn_ended);
-        if run.closing_for >= super::close_after() && !f.others_open && f.waiting.is_none() && idle {
+        if run.closing_for >= super::close_after() && !f.reporting && !f.others_open && f.waiting.is_none() && idle {
             if let Some(program) = &f.program {
                 run.state = Phase::Left;
                 acts.push(Act::Say(format!("Session left open: {program} runs in it")));

@@ -132,7 +132,8 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
     let host = (!local).then(|| server.name.clone());
     let home = server.home_folder().await.unwrap_or_default();
     let looks = &app.looks;
-    let out = match layout::read(&server, &app.agent_states, &app.hooks, &app.turns.hooked(Instant::now()), &home, |s| looks.theme_name(host.as_deref(), s)).await {
+    let begun = Instant::now();
+    let out = match layout::read(&server, &app.agent_states, &app.hooks, &app.turns.hooked(begun), &home, |s| looks.theme_name(host.as_deref(), s)).await {
         Ok(read) => {
             let mut gs = read.groups;
             if !local {
@@ -174,7 +175,7 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
                 crate::page::plans::tell(&app.pages, &changed);
             }
             server.set_panes(read.panes);
-            Got::Read(Told { groups: Arc::new(gs), keys: read.keys, every: Some(read.every), ok: true, ..Default::default() })
+            Got::Read(Told { groups: Arc::new(gs), keys: read.keys, every: Some(read.every), ok: true, begun: Some(begun), ..Default::default() })
         }
         Err(e) => {
             tracing::warn!(event = "tmux.error", server = %server.name, cmd = "list-panes", msg = e);
@@ -287,7 +288,9 @@ pub async fn publish(app: &Shared, server: &Arc<Server>, fresh: bool, replaced: 
     let ended = if fresh {
         let layout = app.layout.read();
         let busy = |k: &str| crate::page::marks::find_item(&layout, k).map(crate::page::turns::busy);
-        app.turns.settle(&server.key(""), busy, Instant::now())
+        // a Stop heard while the list was being read waits for the next one, which has its footer (AC-136)
+        let begun = server.list.with_told(|told| told.and_then(|t| t.begun)).unwrap_or_else(Instant::now);
+        app.turns.settle(&server.key(""), busy, begun)
     } else {
         Vec::new()
     };

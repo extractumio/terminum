@@ -77,13 +77,16 @@ fn undelivered(miss: &gate::Miss, lasting: bool) -> Tried {
     missed(&miss.said(), &miss.to_string(), lasting)
 }
 
+/// Of `NotHeld::NoEnd`.
+pub(in crate::dispatcher) const AT_WORK: &str = "its agent is at work, or its last turn's end was not heard";
+
 impl NotHeld {
     /// It in a few words, `other` where the pane holds another conversation.
     pub(in crate::dispatcher) fn why(&self, other: &'static str) -> &'static str {
         match self {
             NotHeld::Other => other,
             NotHeld::NotHeard => "its agent has not been heard from since terminum restarted or its host's link dropped: it goes in after its agent's next turn in its window",
-            NotHeld::NoEnd => "its agent is at work, or its last turn's end was not heard",
+            NotHeld::NoEnd => AT_WORK,
             NotHeld::NotRead => UNREAD,
         }
     }
@@ -117,7 +120,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
         Err(why) => return Ok(not_held(why)),
     };
     let typed = if later { Choice::later(&task.id) } else { press.answered.choice.typed(&task.id) };
-    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref(), asker: asker.as_deref() };
+    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref(), asker: asker.as_deref(), ..Default::default() };
     let open = match gate::open_theirs(app, &server, &pane, by, &typed, since).await {
         Ok(open) => open,
         Err(Undelivered { miss, lasting, .. }) => return Ok(undelivered(&miss, lasting)),

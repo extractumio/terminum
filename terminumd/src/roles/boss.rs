@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::peer::{self, Peer};
 use super::bossturn::{self, Word};
-use super::{bossact, bossasked, bossfiles, bossfind, bossknows, bossread, bosssend, reads, Actor, MANAGER_TOOLS, SUBAGENT};
+use super::{bossact, bossask, bossasked, bossfiles, bossfind, bossknows, bossread, bosssend, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::answers::{self, Answer};
@@ -28,13 +28,15 @@ use crate::tmux::Server;
 /// The tools a turn terminumd started runs, of those terminum has, beside its own (`ALONE`).
 pub(super) const OWN: [&str; 11] = [SEND, "list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
 /// The Boss's alone: its brief and its notes (AC-320), what reads its project's sessions and files, its card of a
-/// session (AC-330, AC-331), and its question to its owner (AC-326).
-pub(crate) const ALONE: [&str; 9] = [BRIEF, "get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files", ASK];
+/// session (AC-330, AC-331), its request for a report (AC-334), and its question to its owner (AC-326).
+pub(crate) const ALONE: [&str; 10] = [BRIEF, "get_history", "get_item", "search_history", STATUS, NOTE, "list_files", "read_file", "search_files", ASK];
 const NOTE: &str = "note";
 const BRIEF: &str = "get_brief";
 /// Of the tools that act, those whose act a person can take back, and the Boss's own memory; every other act's row
 /// says it cannot be undone.
 const UNDONE: [&str; 5] = ["create_task", "update_task", "add_comment", NOTE, ASK];
+/// Its request for a session's report (AC-334).
+const STATUS: &str = "ask_status";
 /// Its question to its owner (AC-326).
 const ASK: &str = "ask_owner";
 /// What names an answer in the owner's place, in the two tools that give one (AC-326).
@@ -167,6 +169,7 @@ async fn act(app: &Shared, call: &Call, Judged { actor, args, .. }: Judged, row:
         ASK => cards::ask(app, call, &args, row).await,
         RUN => super::tasks::run_by(app, &actor, &args, answer(call, &args, row.unwrap_or_default())).await,
         SEND => bosssend::send(app, &actor, &args, answer(call, &args, row.unwrap_or_default()), call.why.as_deref().unwrap_or_default(), row.ok_or("Not typed: its row of the journal was not opened.")?).await,
+        STATUS => bossask::ask(app, &actor, &args).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
         "read_file" => bossfiles::file(app, &actor, &args).await,
         "search_files" => bossfiles::search(app, &actor, &args).await,
@@ -292,7 +295,7 @@ fn cut(words: &str, text: &str, to: &str) -> String {
 /// server restarts. A card's, a text's, or one to close is named as the Boss reads one: by its pane's number too, or a conversation's.
 pub(crate) async fn session_named(app: &Shared, call: &Call) -> Option<(String, String)> {
     let mut key = super::opt(&call.args, "session").filter(|_| takes(&call.tool)["session"].is_object())?.to_string();
-    if [NOTE, SEND, "close_session"].contains(&call.tool.as_str()) {
+    if [NOTE, SEND, STATUS, "close_session"].contains(&call.tool.as_str()) {
         let (project, args) = (call.project.clone(), call.args.clone());
         key = store(app, move |tx| bossasked::asked(tx, &project, &args)).await.ok().filter(|a| a.session.open)?.session.key;
     }

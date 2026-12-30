@@ -54,7 +54,7 @@ const HELD_MOST: (u64, i64) = (120, 4);
 /// Facts typed for the seat within this time, and not taken yet, are on their way.
 const IN_FLIGHT: i64 = 60_000;
 
-fn within((seconds, fastest): (u64, i64)) -> Duration {
+pub(super) fn within((seconds, fastest): (u64, i64)) -> Duration {
     Duration::from_secs(seconds) / scale().min(fastest) as u32
 }
 

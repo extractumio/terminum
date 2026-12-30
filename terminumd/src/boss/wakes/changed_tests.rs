@@ -177,7 +177,7 @@ async fn ac323_times_are_compared_as_they_were_kept() {
         };
         assert_eq!((typed(tx, NOW * 1000 - day)?, typed(tx, NOW * 1000 - 301_000)?, typed(tx, NOW * 1000 - 299_000)?), (false, false, true));
         // its end and its move within one second: it was Billing's
-        lives::ended(tx, &Over { agent: "claude".into(), session: "one".into(), end: End::Turn("p1".into(), "ended"), at: NOW * 1000 - 400_900 })?;
+        lives::ended(tx, &Over { agent: "claude".into(), session: "one".into(), end: End::Turn("p1".into(), "ended"), running: Vec::new(), at: NOW * 1000 - 400_900 })?;
         lives::settled(tx, &Saved { list: vec![
             Project { id: "b".into(), name: "b".into(), color: 0, host: None, dir: "/w".into(), members: vec![SEAT.into()] },
             Project { id: "p".into(), name: "p".into(), color: 0, host: None, dir: "/w".into(), members: vec![SEVEN.into()] },

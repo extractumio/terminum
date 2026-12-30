@@ -12,6 +12,11 @@ impl Hooks {
         }
     }
 
+    /// Whether pane `key`'s turn ended since this was last asked (its reminders, unread).
+    pub fn take_ended(&self, key: &str) -> bool {
+        self.recs.lock().get_mut(key).is_some_and(|r| std::mem::take(&mut r.ended))
+    }
+
     /// Whether pane `key`'s record holds the program found in front: a prompt then asks tmux no more (AC-285).
     pub fn front_found(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.front.is_some())
@@ -50,6 +55,11 @@ impl Hooks {
         let r = recs.get(key).filter(|r| r.over() == Some(true) && !r.turn.is_empty())?;
         let how = match r.state? { State::Waiting => "asks", State::Failed => "failed", _ => "ended" };
         Some((r.agent, r.session.clone(), r.turn.clone(), how))
+    }
+
+    /// The background work that the last Stop of pane `key`'s agent listed, by the agent's own IDs (terminum-boss.md AC-334).
+    pub fn left_running(&self, key: &str) -> Vec<String> {
+        self.recs.lock().get(key).map_or_else(Vec::new, |r| r.background.clone())
     }
 
     /// Whether pane `key`'s agent shows idle by a compaction alone, within a turn whose end was not heard (terminum-boss.md

@@ -271,8 +271,11 @@ pub fn event(agent: &str, input: &Value, tmux: &str, pane: &str) -> Option<Value
         if input["stop_hook_active"] == true {
             out.insert("stop_active".into(), json!(true));
         }
-        if input["background_tasks"].as_array().is_some_and(|l| l.iter().any(|t| t["status"].as_str().is_none_or(|s| s == "running"))) {
+        let running: Vec<&Value> = input["background_tasks"].as_array().into_iter().flatten().filter(|t| t["status"].as_str().is_none_or(|s| s == "running")).collect();
+        if !running.is_empty() {
             out.insert("background".into(), json!(true));
+            // which: a report's own is told from what ran before it (terminum-boss.md AC-334)
+            out.insert("background_ids".into(), running.iter().filter_map(|t| text(t, "id", 64)).take(100).collect());
         }
     }
     if let Some(p) = super::hookplan::plan(input) {
@@ -435,6 +438,9 @@ mod tests {
         };
         assert_eq!(stop(json!({"stop_hook_active": true}))["stop_active"], true);
         assert_eq!(stop(json!({"background_tasks": [{"id": "t1", "type": "shell", "status": "running", "command": "make land"}]}))["background"], true);
+        // which, for a report's own (terminum-boss.md AC-334)
+        let which = stop(json!({"background_tasks": [{"id": "t1", "status": "completed"}, {"id": "t2", "status": "running"}, {"id": "t3"}, {"status": "running"}]}));
+        assert_eq!(which["background_ids"], json!(["t2", "t3"]));
         let plain = stop(json!({"stop_hook_active": false, "background_tasks": [{"id": "t1", "status": "completed"}]}));
         assert!(plain.get("stop_active").is_none() && plain.get("background").is_none(), "{plain}");
         assert!(!stop(json!({"background_tasks": [{"id": "t1", "status": "running", "command": "make land"}]})).to_string().contains("make land"), "a task's command stays here");

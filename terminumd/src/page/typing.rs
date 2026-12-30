@@ -210,7 +210,7 @@ async fn hand(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, client: Opti
         server.arm_copy(pane, copied_to(page, key));
     }
     if keys {
-        app.dispatcher.touched(key);
+        app.dispatcher.touched(key, true);
     }
     for run in runs(batch) {
         match run {
