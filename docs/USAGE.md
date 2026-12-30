@@ -667,6 +667,10 @@ by terminum's tools alone: it has no shell and no other tool.
   when a subagent has said nothing for 20 minutes, and when you add a remark in the Boss panel. What happens while it works, or
   while your own words stand in its box, comes together afterwards. While it is off nothing wakes it; turned on again, it is
   told of the last 15 minutes and of all your remarks.
+- **A process left running on purpose** (a training run, a server you asked for) need not wake it: the session's agent marks it as
+  expected until a time with terminum's tool `expect`, or the Boss does. Then the turn that left it wakes nobody, and the Boss hears
+  when the process ended and when its time came. The Boss panel lists the marks under **Left running**; **Remove** takes a mark
+  away and stops nothing. A job in a container or on another machine is known by its time alone.
 - **It looks at the project by the clock**, every 15 minutes while an agent works or a plan is unfinished, else every 50: terminum
   lists what is off its plan (a silent or unanswered session, a late plan, a red target, a failed routine, an agent over its limit, a
   note past its time) and the Boss answers "on plan" or acts. Your draft in its box holds a look back, and its row says so. When it

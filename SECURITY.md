@@ -255,6 +255,8 @@ project with no press of yours. Turn off takes its role away at once, also while
   transcript is copied into the store, and the agents' hooks still send no answer. A session that moved shows only its time in this project.
 - **Reading files**: text files of the project's folder and its trees, judged on resolved paths; a file named like a secret, `.git` and
   `.ssh` are refused. It writes none.
+- **Expected processes**: a session or the Boss may mark a process as expected for up to 30 days, which quiets the alerts about waiting
+  for it. terminumd reads such processes' names, ages and processor use; the mark stops nothing.
 - **Your text for it** (goals, rules, what stays yours) is kept in terminum's state folder; no agent's tool changes it.
 - **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
 - **Typing into the seat**, with no press of yours: fixed words alone, for its first prompt, an event, a look every 15 or 50
