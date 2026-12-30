@@ -62,8 +62,8 @@ pub(super) async fn run_by(app: &Shared, actor: &Actor, args: &Value, by_rule: O
     }).await?;
     let comment = args["comment"].as_str().map(crate::plans::rules::clean).filter(|c| !c.trim().is_empty());
     let comment = match &by_rule {
-        Some(answer) => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
-        None => comment,
+        Some(answer) if !answer.is_his() => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
+        _ => comment,
     };
     let name = agent.as_ref().map(|a| a.name.clone());
     let led = led::caller(app, &actor.key).await?;
@@ -165,7 +165,7 @@ fn reason(args: &Value, key: &str) -> Result<String, String> {
 }
 
 /// The project `named` names: its ID letters, its name, or its key; Default is no project to move to.
-fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
+pub(super) fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
     let all = ops::rows(tx, "SELECT id, name, prefix FROM projects WHERE is_default = 0 ORDER BY place", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
     all.iter().find(|(id, name, prefix)| id == named || prefix.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(named)) || name.eq_ignore_ascii_case(named))
         .map(|(id, name, _)| (id.clone(), name.clone()))

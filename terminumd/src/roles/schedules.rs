@@ -12,10 +12,14 @@ use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tasks::schedules::{self, Given, Schedule};
 
-/// The manager's project's schedule `args` name: by its key (SCH-1), else its id.
 fn of_project(tx: &Transaction, actor: &Actor, args: &Value) -> Result<Schedule, String> {
+    named(tx, &actor.project, args)
+}
+
+/// `project`'s schedule `args` name: by its key (SCH-1), else its id.
+pub(super) fn named(tx: &Transaction, project: &str, args: &Value) -> Result<Schedule, String> {
     let named = arg(args, "schedule")?;
-    schedules::all(tx)?.into_iter().find(|s| s.project == actor.project && (s.key.eq_ignore_ascii_case(named) || s.id == named))
+    schedules::all(tx)?.into_iter().find(|s| s.project == project && (s.key.eq_ignore_ascii_case(named) || s.id == named))
         .ok_or_else(|| format!("Your project has no schedule {named:?}: list_schedules shows them."))
 }
 

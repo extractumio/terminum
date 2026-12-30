@@ -63,7 +63,7 @@ impl Billing {
     }
 
     pub async fn call(&self, tool: &str, args: Value) -> Result<String, String> {
-        run(&self.app, Call { key: SEAT.into(), project: "api".into(), other: false, tool: tool.into(), args, why: None }).await
+        run(&self.app, Call { key: SEAT.into(), project: "api".into(), other: false, word: crate::roles::bossturn::Word::Own, tool: tool.into(), args, why: None }).await
     }
 
     /// An answer's data.
@@ -237,7 +237,7 @@ async fn ac330_what_is_known_of_a_session_at_one_look() {
     assert!(card.contains("Done. TOKEN=[redacted]") && !card.contains("BILL-12"), "{card}");
     assert!(b.call("note", json!({"session": "%7", "text": "word ".repeat(101)})).await.unwrap_err().starts_with("A card is at most 100 words"));
     assert!(b.call("note", json!({"session": "%7", "text": "a\u{1b}[31mb"})).await.is_err());
-    assert_eq!(run(&b.app, Call { key: SEAT.into(), project: "api".into(), other: true, tool: "note".into(), args: json!({"session": "%7", "text": "x"}), why: None }).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
+    assert_eq!(run(&b.app, Call { key: SEAT.into(), project: "api".into(), other: true, word: crate::roles::bossturn::Word::Own, tool: "note".into(), args: json!({"session": "%7", "text": "x"}), why: None }).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
 }
 
 #[tokio::test]
@@ -439,7 +439,7 @@ async fn ac321_a_card_is_a_row_of_the_journal_without_its_words_and_reading_is_n
     let b = Billing::new("read-journal");
     b.two();
     *b.app.layout.write() = json!([{"items": [{"id": SEVEN, "title": "importer"}]}]);
-    let card = |other: bool, text: &str| Call { key: SEAT.into(), project: "api".into(), other, tool: "note".into(), args: json!({"session": "%7", "text": text}), why: None };
+    let card = |other: bool, text: &str| Call { key: SEAT.into(), project: "api".into(), other, word: crate::roles::bossturn::Word::Own, tool: "note".into(), args: json!({"session": "%7", "text": text}), why: None };
     run(&b.app, card(false, "Skipped the dry run.")).await.unwrap();
     run(&b.app, card(true, "Of a subagent.")).await.unwrap_err();
     run(&b.app, card(false, &"word ".repeat(101))).await.unwrap_err();

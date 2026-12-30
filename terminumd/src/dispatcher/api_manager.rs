@@ -46,7 +46,7 @@ impl Press {
             if waits::protecting(tx, &t.key)?.is_some_and(|w| w.by_human() && !w.for_tasks()) {
                 return Err(format!("The owner's own RUN of {} waits for a slot: it goes first.", t.id));
             }
-            task_policy::not_a_persons(tx, &t)?;
+            if !self.by_rule.as_ref().is_some_and(answers::Answer::is_his) { task_policy::not_a_persons(tx, &t)?; }
         }
         Ok(())
     }

@@ -47,14 +47,19 @@ pub(crate) enum Kind {
     Held,
     /// the owner's answer to a card (AC-326)
     Card,
+    /// the owner's Decline of a card's call (AC-333)
+    Declined,
+    /// a card's call whose 7 days passed with no press
+    Late,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card];
+    const ALL: [Kind; 8] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Declined, Kind::Late];
 
     /// As the store and `about` name it.
     fn word(self) -> &'static str {
-        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card" }
+        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card",
+            Kind::Declined => "declined", Kind::Late => "late" }
     }
 
     /// As its row of the journal says it.
@@ -66,12 +71,14 @@ impl Kind {
             Kind::Remark => "The owner's remark",
             Kind::Held => "Landing held",
             Kind::Card => "The owner's answer",
+            Kind::Declined => "The owner declined",
+            Kind::Late => "A card's 7 days passed",
         }
     }
 
     /// Whether it is the owner's own word: never dropped, never left out.
     fn owners(self) -> bool {
-        matches!(self, Kind::Remark | Kind::Card)
+        matches!(self, Kind::Remark | Kind::Card | Kind::Declined)
     }
 }
 
@@ -154,6 +161,11 @@ pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, 
     raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
 }
 
+/// The call of card `card`, `about` it, runs no more: `why`, Declined or Late.
+pub(super) fn not_run(tx: &Transaction, project: &str, card: i64, about: &str, why: Kind, at: i64) -> Result<(), String> {
+    raise(tx, project, &Event { kind: why, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about}), at }, at).map(drop)
+}
+
 /// `project`'s wakes that wait, the oldest first.
 fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Wake>, String> {
     let all = ops::rows(tx, "SELECT id, kind, stay, data, tries, typed_at, at FROM boss_wakes WHERE project = ?1 AND state = 'waiting' ORDER BY at, id", [project], |r| {
@@ -234,7 +246,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             let held = crate::integrate::held::of(tx, data["task"].as_str().unwrap_or_default())?;
             (held.map(|h| h.commit).as_deref() != data["commit"].as_str()).then_some("the owner released it, or it left the queue")
         }
-        Kind::Remark | Kind::Card => None,
+        Kind::Remark | Kind::Card | Kind::Declined | Kind::Late => None,
     })
 }
 

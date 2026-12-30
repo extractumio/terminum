@@ -3,6 +3,7 @@
 //! wake the one beat here, which alone starts, restarts and ends a seat's agent; who calls from a seat is
 //! roles/boss.rs's.
 
+pub(crate) mod acts;
 pub(crate) mod answers;
 mod api;
 pub(crate) mod brief;

@@ -84,7 +84,7 @@ fn takes(tx: &Transaction, name: &str, run: &str, text: &Kept) -> Result<(), Str
 }
 
 /// `row`: the call's row of the journal, whose end is written with the typing where the text goes at once.
-pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, row: i64) -> Result<String, String> {
+pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, answer: Option<Answer>, why: &str, row: i64) -> Result<String, String> {
     let (text, name) = (words(args)?, arg(args, "session")?.to_string());
     let (project, given) = (actor.project.clone(), args.clone());
     let held = typing::still(app).await;
@@ -101,7 +101,7 @@ pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, r
     }
     let facts = Facts { conversation, turn: at.turn, asks: at.asks, tasks, run: run.map(|r| r.id), stay, seen };
     let title = crate::page::sent::title_of(app, &key);
-    let text = Kept { key, project: actor.project.clone(), title: if title.is_empty() { name.clone() } else { title }, text, reason: why.to_string(), facts, at: ops::now(), answer: Answer::of(args, row), ..Kept::default() };
+    let text = Kept { key, project: actor.project.clone(), title: if title.is_empty() { name.clone() } else { title }, text, reason: why.to_string(), facts, at: ops::now(), answer, ..Kept::default() };
     let (of, judged) = (name.clone(), text.clone());
     store(app, move |tx| takes(tx, &of, &at.run, &judged)).await?;
     let (tried, replaced) = typing::send(app, text, row, &held).await?;

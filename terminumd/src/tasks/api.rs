@@ -52,7 +52,7 @@ pub fn routes() -> Router<Shared> {
 #[track_caller]
 pub(crate) fn store<T: Send + 'static, F: FnOnce(&Transaction) -> Result<T, String> + Send + 'static>(app: &Shared, f: F) -> impl Future<Output = Result<T, String>> + Send + use<T, F> {
     let (a, caller, asked) = (app.clone(), std::panic::Location::caller(), std::time::Instant::now());
-    off(move || a.tasks.with_from(caller, asked, f))
+    off(super::holds::carried(move || a.tasks.with_from(caller, asked, f)))
 }
 
 /// Read one consistent snapshot off the async workers without taking a writer turn.

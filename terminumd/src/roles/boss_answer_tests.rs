@@ -254,7 +254,7 @@ async fn ac326_a_card_asks_the_owner_and_their_answer_wakes_the_boss() {
     assert!(ask(json!({})).await.unwrap().starts_with("Asked as card 1: the owner is told now, and their answer wakes you. It waits for their answer"));
     let said = ask(json!({"default_at": "2099-01-01 09:00"})).await.unwrap();
     assert!(said.contains("With no answer by 2099-01-01 09:00 go on with what you recommended."), "{said}");
-    for (args, no) in [(json!({"act": {"tool": "integrate"}}), "act is not taken yet: a card runs nothing. Ask without it, and act on the answer."), (json!({"about": " "}), "about is required"),
+    for (args, no) in [(json!({"about": " "}), "about is required"),
         (json!({"options": "one"}), "options must be an array of strings: what to do, and what it leads to"), (json!({"default_at": "2020-01-01 09:00"}), "default_at is a time to come"),
         (json!({"recommended": "x".repeat(1501)}), "recommended is 1501 characters: at most 1500."), (json!({"options": vec!["x"; 9]}), "options: at most 8.")] {
         let refused = ask(args).await.unwrap_err();

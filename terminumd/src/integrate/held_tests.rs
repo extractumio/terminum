@@ -72,7 +72,7 @@ fn ac327_each_kind_of_the_boss_s_work_is_held() {
     assert_eq!(hold(&w, run).as_deref(), Some("the Boss started its run"));
     assert_eq!(hold(&w, told).as_deref(), Some("its session took the Boss's words, and no human prompted there since"));
     assert_eq!(hold(&w, made), Some(format!("the Boss made {made}")), "whoever started it");
-    assert_eq!(hold(&w, led).as_deref(), Some("a session the Boss had written to started its run"));
+    assert_eq!(hold(&w, led).as_deref(), Some("the Boss's words set its run going"));
     assert_eq!(hold(&w, unknown).as_deref(), Some("who set its run going was not kept"), "what is not known is held");
     assert_eq!((hold(&w, own), hold(&w, human)), (None, None), "a manager's own, and a human's, land as before");
     let held_in = |production| { seat_says(&w, production); ids.iter().filter(|id| hold(&w, id).is_some()).count() };

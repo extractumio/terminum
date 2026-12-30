@@ -165,7 +165,7 @@ impl Facts {
     /// the human's words (AC-138). `message`: what the human wrote for the agent.
     pub(super) fn prompt(&self, message: Option<&str>) -> String {
         let carried = self.comments.iter().flat_map(|(_, c)| c.theirs.iter().map(|(_, by, _)| *by));
-        bounded(self.words(message), carried.chain([self.voice]))
+        bounded(self.words(message), carried.chain([self.voice]).chain(self.schedule.as_ref().map(|(s, _)| s.by)))
     }
 
     fn words(&self, message: Option<&str>) -> String {
@@ -240,11 +240,11 @@ impl Facts {
     /// and none of terminum's own words: a press that waited through an upgrade of terminum still goes (AC-158).
     pub(super) fn rev(&self) -> String {
         let tasks: Vec<_> = self.tasks.iter().zip(&self.texts).map(|(t, text)| (&t.id, &t.title, text, t.by_agent, &t.parent, t.budget_seconds)).collect();
-        // who set it is said in its words (AC-162): a manager's adds itself, so what a human's press saw before holds
+        // who set it is said in its words (AC-162): an agent's adds itself, so what a human's press saw before holds
         let schedule = self.schedule.as_ref().map(|(s, again)| {
             let mut v = serde_json::json!([&s.key, &s.title, &s.cron, s.once_at, s.budget_seconds, again]);
-            if s.by_manager && let Some(a) = v.as_array_mut() {
-                a.push(serde_json::json!("manager"));
+            if let (Some(by), Some(a)) = (s.by.mark(), v.as_array_mut()) {
+                a.push(serde_json::json!(by));
             }
             v
         });

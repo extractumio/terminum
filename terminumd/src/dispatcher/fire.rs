@@ -41,7 +41,7 @@ impl Initiator {
 pub fn prompt(s: &Schedule, task: &str, title: &str, body: &str, again: bool, by: Initiator) -> String {
     let words = s.words();
     let cadence = words.chars().next().map_or(String::new(), |c| c.to_lowercase().chain(words.chars().skip(1)).collect());
-    let set_by = if s.by_manager { Voice::Manager.words() } else { "a human" };
+    let set_by = if s.by == Voice::Human { "a human" } else { s.by.words() };
     let schedule = format!("terminum's schedule {} \"{}\" ({cadence}), set by {set_by}", s.key, s.title);
     let mut parts = vec![match (again, by) {
         (true, by) => format!("{} ran task {task} again: {title}. A task of {schedule}.", if let Initiator::By(by) = by { by } else { Voice::Human }.starts()),
@@ -106,7 +106,7 @@ fn decide(tx: &rusqlite::Transaction, s: &Schedule, now: i64, closed: bool) -> R
         return Ok(Next::Close(r.id));
     }
     advance(tx)?;
-    let (task, fire, place) = made(tx, s, (due, missed), &format!("Dispatcher made it from schedule {}, due {}.", s.key, cron::when_words(due)), None, now)?;
+    let (task, fire, place) = made(tx, s, (due, missed), &format!("Dispatcher made it from schedule {}, due {}.", s.key, cron::when_words(due)), (s.by == Voice::Boss).then(|| json!({"led": true})), now)?;
     if s.once_at.is_some() {
         schedules::pause(tx, &s.id, "ran once", now)?;
     }
@@ -162,7 +162,8 @@ pub(super) fn run_now_by(tx: &rusqlite::Transaction, task: &str) -> Result<Optio
         (task, DISPATCHER), |r| r.get(0)).optional().map_err(ops::sql)
 }
 
-/// Whether a session that took a Boss's words asked for it, kept there too (terminum-boss.md AC-327).
+/// Whether a session that took a Boss's words asked for it, or the schedule's words are the Boss's, kept there too
+/// (terminum-boss.md AC-327, AC-333).
 fn asked_by_led(tx: &rusqlite::Transaction, task: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND author = ?2 AND kind = 'why' AND json_extract(data, '$.led') = 1)", (task, DISPATCHER), |r| r.get(0)).map_err(ops::sql)
 }
@@ -185,7 +186,7 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<(&str, bool)
                 return Ok(Err((r.id, s.key)));
             }
             let now = ops::now();
-            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(json!({"run_now_by": requester, "led": led})), now)?;
+            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(json!({"run_now_by": requester, "led": led || s.by == Voice::Boss})), now)?;
             Ok(Ok((s, task, fire, place)))
         }).await?;
         match next {

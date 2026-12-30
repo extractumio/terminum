@@ -73,6 +73,7 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let pane = body["pane"].as_str().unwrap_or("");
     let Some(server) = server.filter(|s| s.session_of(pane).is_some()) else { return answer(NOT_IN_PANE, true) };
     let key = server.key(pane);
+    let turn = app.boss.turns.now(&key);                // as the call came: what follows may outlast the turn (terminum-boss.md AC-333)
     let probe = body["tool"] == "probe";
     let (role, held) = match roles::pane_caller(&app, &server, pane, local, probe).await {
         Ok(caller) => caller,
@@ -90,7 +91,8 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let (tool, args) = (body["tool"].as_str().unwrap_or("").to_string(), body["args"].clone());
     if let roles::Held::Seat(project) = &held {
         let why = body[roles::boss::WHY].as_str().map(str::to_string);
-        let mut reply = said(roles::boss::run(&app, roles::boss::Call { key: caller.key, project: project.clone(), other: caller.other, tool, args, why }).await);
+        let word = turn.whose().await.into();
+        let mut reply = said(roles::boss::run(&app, roles::boss::Call { key: caller.key, project: project.clone(), other: caller.other, word, tool, args, why }).await);
         reply.0["role"] = json!(role.name());
         return reply;
     }
@@ -177,7 +179,7 @@ pub async fn task_tool_of(app: &Shared, who: crate::tasks::tools::Who, host: Opt
     // a report made or changed, a routine's result among them: every Inbox reads again (terminum-reports.md AC-267)
     let reports = crate::reports::tools::NAMES.contains(&tool.as_str()) && !crate::reports::tools::READS.contains(&tool.as_str());
     let reported = reports || tool == "finish_task";
-    let (text, changed, noted) = crate::http::off(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most, row)).await?;
+    let (text, changed, noted) = crate::http::off(crate::tasks::holds::carried(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most, row))).await?;
     for task in &changed {
         crate::tasks::api::told(app, task);
     }

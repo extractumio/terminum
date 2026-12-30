@@ -15,6 +15,7 @@ use crate::tasks::voice::Voice;
 
 mod agents;
 pub(crate) mod boss;
+pub(crate) mod bossact;
 mod bossasked;
 mod bossfiles;
 mod bossfind;
@@ -22,6 +23,7 @@ mod bossknows;
 pub(crate) mod bosspast;
 mod bossread;
 mod bosssend;
+pub(crate) mod bossturn;
 pub mod peer;
 mod schedules;
 mod sessions;

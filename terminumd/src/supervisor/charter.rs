@@ -58,6 +58,11 @@ pub(crate) fn setup(tx: &Transaction, project: &str, human: &str) -> Result<(Val
     Ok((shown, gaps))
 }
 
+/// What a write of `project`'s charter goes by: its settings' revision, and whether the Supervisor is on.
+pub(crate) fn revision(tx: &Transaction, project: &str) -> Result<(i64, bool), String> {
+    Ok((settings::read(tx, project)?.revision, enabled(tx, project)?))
+}
+
 /// What a manager's write answers when the owner has a charter: a draft never replaces the owner's yardstick.
 pub(crate) const OWNERS: &str = "The charter is the owner's: only the owner changes it, in the Supervisor tab.";
 
