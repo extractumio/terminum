@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! What an agent said last in one turn, known by the ID its hooks gave it, and how large its conversation stands
+//! (`terminum-boss.md` AC-334).
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+
+use super::turns::Conversation;
+use super::{Kind, Said};
+
+/// The characters of them given.
+const MOST: usize = 2000;
+
+/// The turn asked for, by terminumd's clock (unix ms).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Of {
+    pub turn: String,
+    /// when its end was heard: its beginning is looked for backwards from there
+    pub at: i64,
+    /// what it said later does not count
+    pub until: Option<i64>,
+}
+
+impl Conversation<'_> {
+    /// The last words of the main agent in turn `of`, redacted, line by line as it said them, and when; none where the
+    /// transcript has none of it.
+    pub(super) fn words_of(&self, of: &Of) -> io::Result<Option<(String, i64)>> {
+        let Some(from) = self.find_turn(&of.turn, of.at)? else { return Ok(None) };
+        let until = of.until.unwrap_or(i64::MAX);
+        let mut last = None;
+        let read = self.each(&self.main.file, false, "", from, None, |_, said| {
+            for one in said {
+                match one {
+                    Said::Turn(turn) if turn != of.turn => return false,
+                    Said::Item(i) if i.kind == Kind::Answer && i.at <= until && self.source.sees(i.at) => last = Some((i.text, i.at)),
+                    _ => {}
+                }
+            }
+            true
+        })?;
+        if !read.whole {
+            return Err(io::Error::other("the turn is too long to be read at once"));
+        }
+        Ok(last.map(|(text, at)| {
+            let text = crate::sent::redact(&text);
+            let head = crate::inputs::text::cut(text.trim(), MOST);
+            (if head.len() < text.trim().len() { format!("{head}…") } else { head.to_string() }, at)
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{at, budget, calls, prompt, result, says, Lab, NOON, ONE};
+    use super::super::turns::{Conversation, Source};
+    use super::*;
+    use serde_json::json;
+
+    fn words(source: &Source, turn: &str, until: Option<i64>) -> Option<(String, i64)> {
+        let budget = budget();
+        Conversation::open(source, &budget).unwrap().words_of(&Of { turn: turn.into(), at: NOON + 65_000, until: until.map(|s| NOON + s * 1000) }).unwrap()
+    }
+
+    #[test]
+    fn ac334_a_turn_s_last_words_are_its_own_line_by_line_and_redacted() {
+        let lab = Lab::new("turn-words");
+        lab.add(&lab.claude(ONE), &[
+            prompt(1, "p1", "Fix the importer"), says(5, "Tests are red.", "end_turn"),
+            prompt(60, "p2", "Report"), says(61, "I look.", "tool_use"), calls(62, "t1", "Bash", json!({"command": "git log"})), result(63, "p2", "t1", "3 commits", false),
+            says(64, "Task: BILL-12\nDone: the importer, API_TOKEN=hunter2\nLeft: docs", "end_turn"),
+            says(66, "All steps are marked.", "end_turn"),
+            prompt(120, "p3", "And the docs"), says(121, "Written.", "end_turn"),
+        ]);
+        let source = lab.source("claude", ONE);
+        assert_eq!(words(&source, "p2", Some(65)), Some(("Task: BILL-12\nDone: the importer, API_TOKEN=[redacted]\nLeft: docs".into(), NOON + 64_000)), "what it said to the plan's question later is no report");
+        assert_eq!(words(&source, "p2", None).unwrap().0, "All steps are marked.");
+        assert_eq!(words(&source, "p1", None).unwrap().0, "Tests are red.", "never a later turn's");
+        assert_eq!((words(&source, "p9", None), words(&source, "p2", Some(60))), (None, None), "none of it is there yet");
+        lab.add(&lab.claude(ONE), &[prompt(200, "p4", "Report"), says(201, &"long ".repeat(900), "end_turn")]);
+        let budget = budget();
+        let long = Conversation::open(&source, &budget).unwrap().words_of(&Of { turn: "p4".into(), at: NOON + 202_000, until: None }).unwrap().unwrap().0;
+        assert!(long.chars().count() <= MOST + 1 && long.ends_with('…'), "{}", long.chars().count());
+    }
+
+    #[test]
+    fn ac334_codex_names_its_turns_in_its_log() {
+        let lab = Lab::new("codex-words");
+        let line = |s: i64, kind: &str, payload: serde_json::Value| json!({"timestamp": at(s), "type": kind, "payload": payload});
+        let done = |s: i64, who: &str, kind: &str, text: &str| line(s, "event_msg", json!({"type": "item_completed", "item": {"type": who, "content": [{"type": kind, "text": text}]}}));
+        let turn = |s: i64, what: &str, id: &str| line(s, "event_msg", json!({"type": what, "turn_id": id, "root_turn_id": id}));
+        lab.add(&lab.codex(ONE), &[
+            line(0, "session_meta", json!({"id": ONE, "session_id": ONE, "cwd": "/work"})),
+            turn(1, "task_started", "t1"), done(1, "UserMessage", "text", "Fix it"), done(3, "AgentMessage", "Text", "Fixed."), turn(3, "task_complete", "t1"),
+            turn(60, "task_started", "t2"), done(60, "UserMessage", "text", "Report"), done(62, "AgentMessage", "Text", "Task: BILL-12\nLeft: docs"), turn(62, "task_complete", "t2"),
+        ]);
+        let source = lab.source("codex", ONE);
+        assert_eq!(words(&source, "t2", None).unwrap().0, "Task: BILL-12\nLeft: docs");
+        assert_eq!(words(&source, "t1", None).unwrap().0, "Fixed.");
+    }
+}
