@@ -90,13 +90,14 @@ fn ac327_an_upgrade_counts_what_it_does_not_know_as_the_boss_s_work() {
             INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body)
                 SELECT '{project}-' || value, value + (SELECT count(*) FROM tasks), '{project}', 'TODO', 'P2', value, 'human', 1, 't', '' FROM json_each('[1,2,3]');
             INSERT INTO run_waits (task, agent_id, project, status, body, at) VALUES ('{project}-1', 'a', '{project}', 'TODO', '{{\"manager\":\"manager:{project}\"}}', 1),
-                ('{project}-2', 'a', '{project}', 'TODO', '{{\"comment\":\"mine\"}}', 1);
+                ('{project}-2', 'a', '{project}', 'TODO', '{{\"comment\":\"mine\"}}', 1), ('{project}-3', 'a', '{project}', 'TODO', 'not json', 1);
             INSERT INTO events (id, task, author, kind, data, at) VALUES ('{project}-e', '{project}-3', 'dispatcher', 'why', '{{\"run_now_by\":\"manager:{project}\"}}', 1);
             INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) VALUES ('{project}-3', '{project}', '{project}-sha', '', 'human', 1);")).unwrap();
     }
     conn.execute_batch("INSERT INTO boss_seats (project, state) VALUES ('had', 'off'); INSERT INTO boss_chapters (project, session, cause, began_at, ended_at) VALUES ('had', 's', 'turned on', 1, 2);").unwrap();
     upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
-    assert_eq!(read(&conn, "SELECT task || ' ' || coalesce(json_extract(body, '$.led'), 'human') FROM run_waits ORDER BY task"), ["had-1 1", "had-2 human", "none-1 human", "none-2 human"]);
+    assert_eq!(read(&conn, "SELECT task || ' ' || coalesce(json_extract(body, '$.led'), 'human') FROM run_waits WHERE json_valid(body) ORDER BY task"), ["had-1 1", "had-2 human", "none-1 human", "none-2 human"]);
     assert_eq!(read(&conn, "SELECT id || ' ' || coalesce(json_extract(data, '$.led'), 'none') FROM events WHERE kind = 'why' ORDER BY id"), ["had-e 1", "none-e none"]);
     assert_eq!(read(&conn, "SELECT commit_sha FROM boss_commits"), ["had-sha"]);
+    assert_eq!(read(&conn, "SELECT task FROM run_waits WHERE body = 'not json' ORDER BY task"), ["had-3", "none-3"], "what cannot be read stands as it was, and stops no upgrade");
 }
