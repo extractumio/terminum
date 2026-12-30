@@ -1844,20 +1844,24 @@ terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd se
 
 On Linux a look does a second of CPU work on one thread and judges the time it took (`second_of_work`, `scripts/load_gate.py`):
 1 s on a free CPU, more by whatever keeps a CPU from it. Past the CPUs a workspace may use it reads the threads that want
-one, its own among them, over those CPUs: in one of 12, 1.3 s is 15 to 16 threads. The limit lies between the ordinary
-states and the short ones, measured in a workspace of 12 of its host's 32 CPUs and in small groups of processes in it:
+one, its own among them, over those CPUs. The limit, 1.3 s, so accepts up to about a quarter more busy threads than CPUs
+(15 on 12) and holds at half as many again; it follows the CPUs the workspace may use without reading them. It lies
+between the ordinary states and the short ones, measured in a workspace of 12 of its host's 32 CPUs and in small groups
+of processes in it:
 
 | State | A second of CPU work takes | `cpu.pressure` (some) | Periods throttled |
 |---|---|---|---|
 | The workspace idle or running one timed script, the host's load average 7-139, its CPUs 54% busy | 1.0-1.1 s (100 looks; 16 timed scripts green) | 0-1% | 0 |
 | A landing's checks and builds on up to 6 CPUs, the host's CPUs 55-73% busy | 1.1-1.3 s (51 looks) | 1-13% | 0 |
 | A group that may use 2 CPUs, 2, 3, 4, 6 busy threads in it beside the look's | 1.5, 2.0, 2.5, 3.5 s | 1%, 7%, 23%, 34% without the look | 8%, 100%, 100%, 100% |
+| A group that may use 4 CPUs, 3, 4, 5, 6 busy threads in it beside the look's | 1.2, 1.2, 1.5, 1.8 s | not measured | not measured |
 | An idle group on 2 CPUs that one, two, three neighbour groups keep busy | 1.6, 2.0, 1.9 s | 1% (one neighbour) | no quota |
 
 **Rejected.** The load average: a container reads its whole host's, and it follows no lack of CPU there. `cpu.pressure`: it
 counts only the time asked for, so an idle workspace, which a waiting gate has, shows 1% on a host that gives it half a
-CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled periods: they tell the workspace's own
-quota alone, never a neighbour.
+CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled periods:
+they tell the workspace's own quota alone, never a neighbour. No figure measured here remembers the last minute and tells
+the ordinary states from the short ones, so a look judges its own second.
 
 ### The full run's budgets (AC-201)
 
