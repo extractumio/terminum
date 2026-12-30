@@ -67,7 +67,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails, as does a script module, named. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
 | AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted, through the integration queue too; a tree left behind goes by the sweep: landed, after 10 minutes idle or at once by its batch's Cleanup; work not landed, untouched 7 days, parked with its branch kept; the full test run is the release's gate, and only failing tests block a release. |
-| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits until its work gets the CPUs it asks for, or on a Mac the load is low, for 3 minutes, a shared host's load holding nothing by itself, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
+| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, starts at once when its first look finds a CPU free, on a Mac the load low, else once 3 minutes in a row do, a shared host's load holding nothing by itself, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
 | AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run with the Mac test runner's checks beside it, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
@@ -997,7 +997,7 @@ Scenario Outline: AC-146 edge — what a look judges
 Scenario: AC-146 edge — a workspace on a shared host
   Given a Linux workspace that may use 12 of its host's 32 CPUs, and other workspaces that hold the load average it reads at 140
   When its gate looks and its second of CPU work takes 1.1 s
-  Then the gate starts at once: the host's load takes nothing from this workspace
+  Then the gate starts at once, whatever the host's load
   But when the workspace's own processes want 29 CPUs, or a busy host keeps CPUs from it, and that second takes 2.5 s
   Then the gate prints "gate: 1 s of CPU work takes 2.5 s over 1.3 s: waiting, a look each minute, 15 minutes at most" and waits as for a load over the limit
 
@@ -1012,7 +1012,7 @@ Scenario: AC-146 edge — a busy machine is waited for
 Scenario: AC-146 failure — the machine stays busy
   Given the load average stays over 16 for 15 minutes
   When make release waits at its gate
-  Then it ends with "release: the build server is not available for a release: load 31.0 over 16 for 15 minutes: nothing is public", having run no test
+  Then it ends with "release: the build server is not available for a release: load 31 over 16 for 15 minutes: nothing is public", having run no test
 
 Scenario: AC-146 edge — one full run at a time
   Given a full run is running in another tree: make check by hand, a release's or a rehearsal's
@@ -1030,7 +1030,7 @@ Scenario Outline: AC-146 edge — a task's timed checks
   When a task's targeted checks reach their first timed step: the page's checks, the Panel's, an e2e script or the real page
   Then they acquire that step's live-check slot (AC-104) before looking at the load, so time spent waiting for a slot cannot leave a stale quiet reading
   And they wait the same way, printing each look, each look naming the holders of the heavy-build and live-check slots: "gate: load 20.4 over 16: still waiting; slots held: heavy: two cargo; live: verify-12 critical, three page"
-  And after 15 minutes the timed steps are skipped, each printing "SKIP page: load 31.0 over 16 for 15 minutes", and never fail for the wait
+  And after 15 minutes the timed steps are skipped, each printing "SKIP page: load 31 over 16 for 15 minutes", and never fail for the wait
   And the other steps run, and the last line, red, is "targeted: SKIPPED timed checks, the machine busy for 15 minutes: page e2e_hooks"
   And make land says that line again after "landed", and the task's report names those checks under Not verified
   And the tree's next run whose timed steps run takes the line away
@@ -1068,7 +1068,7 @@ Scenario: AC-146 edge — the access check waits for a login answer under load
 Scenario: AC-146 edge — make check by hand
   Given the load average stays over 16 for 15 minutes
   When someone runs make check
-  Then it ends with exit 75: "check: the machine is busy: load 31.0 over 16 for 15 minutes: nothing ran"
+  Then it ends with exit 75: "check: the machine is busy: load 31 over 16 for 15 minutes: nothing ran"
 
 Scenario: AC-146 edge — Copy preview's complexity guard excludes scheduling delays
   Given a copy of a million newlines followed by text, a million spaces followed by text, or half a million short lines

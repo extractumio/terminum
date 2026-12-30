@@ -60,7 +60,7 @@ class Gauge(unittest.TestCase):
             return m.wait(gauge=gate.gauge), m.said
 
     def test_a_hosts_load_that_takes_no_cpu_from_this_workspace_holds_nothing(self):  # AC-146
-        self.assertEqual(self.looks(1.14), (None, ["gate: 1 s of CPU work takes 1.1 s, at most 1.3 s: starting"]))
+        self.assertEqual(self.looks(1.1), (None, ["gate: 1 s of CPU work takes 1.1 s, at most 1.3 s: starting"]))
 
     def test_work_that_gets_too_little_cpu_holds_the_gate_however_low_the_load(self):  # AC-146
         with mock.patch.object(gate.os, "getloadavg", return_value=(2, 2, 2)):
@@ -69,7 +69,7 @@ class Gauge(unittest.TestCase):
         self.assertEqual(why, "1 s of CPU work takes 2.5 s over 1.3 s")
 
     def test_it_starts_3_minutes_after_the_cpus_are_given_back(self):  # AC-146
-        why, said = self.looks(2, 2, 1.04)
+        why, said = self.looks(2, 2, 1)
         self.assertEqual((why, said[-1]), (None, "gate: 1 s of CPU work takes 1 s, at most 1.3 s for 3 minutes: starting"))
         self.assertEqual(len(said), 6)
 
@@ -80,15 +80,22 @@ class Gauge(unittest.TestCase):
             wall[0] += 0.01
             return wall[0] * 0.4
         with mock.patch.object(gate.time, "thread_time", cpu), mock.patch.object(gate.time, "perf_counter", lambda: wall[0]):
-            self.assertAlmostEqual(gate.second_of_work(), 2.5, 1)
+            self.assertEqual(gate.second_of_work(), 2.5)
+        self.assertGreaterEqual(wall[0], 100 + 2.5, "a whole second of work")
 
     def test_a_mac_is_judged_by_its_load_and_cores(self):  # AC-146
         with mock.patch.object(gate.sys, "platform", "darwin"):
-            self.assertEqual(gate.gauge(), ("load", "", 140.2, 32))
+            self.assertEqual(self.looks(1)[0], "load 140.2 over 32")
+            with mock.patch.object(gate.os, "getloadavg", return_value=(32, 90, 90)):
+                self.assertEqual(self.looks(9), (None, ["gate: load 32, at most 32: starting"]))
+            with mock.patch.object(gate.os, "getloadavg", return_value=(32.04, 90, 90)):
+                self.assertEqual(self.looks(1)[0], "load 32 over 32", "a load is judged as read, not as said")
 
     def test_a_limit_set_by_hand_is_the_load_averages(self):  # AC-146
         os.environ["TM_GATE_LOAD"] = "8"
-        self.assertEqual(gate.gauge(), ("load", "", 140.2, 8))
+        self.assertEqual(self.looks(1)[0], "load 140.2 over 8")
+        os.environ["TM_GATE_LOAD"] = "150.5"
+        self.assertEqual(self.looks(9), (None, ["gate: load 140.2, at most 150.5: starting"]))
         os.environ["TM_GATE_LOAD"] = ""
         self.assertIn("gate: 1 s of CPU work takes 1 s", self.looks(1)[1][0])
 

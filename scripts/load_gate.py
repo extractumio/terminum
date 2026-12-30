@@ -33,12 +33,12 @@ GATES = "terminum-gate.waits"   # held shared by each task's gate while it waits
 
 
 def second_of_work():
-    """How long a second of CPU work takes now, in seconds: 1 on a free CPU, more by all that keeps CPUs from this
-    process: its workspace's own work past the CPUs it may use, or a busy host."""
+    """How long a second of CPU work takes now, in seconds, to the tenth a look says: 1 on a free CPU, more by all that
+    keeps CPUs from this process: its workspace's own work past the CPUs it may use, or a busy host."""
     began, spent = time.perf_counter(), time.thread_time()
     while (worked := time.thread_time() - spent) < 1:
         pass
-    return (time.perf_counter() - began) / worked
+    return round((time.perf_counter() - began) / worked, 1)
 
 
 def gauge():
@@ -61,7 +61,7 @@ def wait(busy=lambda: None, gauge=gauge, say=print, clock=time.monotonic, sleep=
     is busy besides what gauge() tells (a release, another full run), or None."""
     def look():
         words, unit, now, top = gauge()
-        now, seen = round(now, 1), f"{words} {fmt(now)}{unit}"   # judged as said
+        seen = f"{words} {fmt(now)}{unit}"
         return f"{seen}, at most {fmt(top)}{unit}", busy() or (f"{seen} over {fmt(top)}{unit}" if now > top else None)
 
     seen, why = look()
