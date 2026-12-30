@@ -96,7 +96,7 @@ async fn ac326_a_human_s_prompt_where_the_boss_answered_leaves_it_to_them_for_a_
     b.prompt("t5", "No, stay on v1.").await;
     assert_eq!(may(), [false, false]);
     assert!(off(), "it types nothing");
-    assert!(b.stage.app.tasks.with(|tx| crate::dispatcher::waits::all(tx)).unwrap().is_empty(), "its run that waited is off");
+    assert!(b.stage.app.tasks.with(crate::dispatcher::waits::all).unwrap().is_empty(), "its run that waited is off");
     let said = last();
     assert_eq!((&said["answer"]["reversed"], said["remarks"].as_array().map_or(0, Vec::len)), (&Value::Null, 0), "{said}");
     b.stage.app.tasks.with(|tx| tx.execute("UPDATE boss_answers SET prompted_at = prompted_at - 86401", []).map(drop).map_err(sql)).unwrap();
