@@ -14,16 +14,34 @@ async fn invalidation_during_a_scan_keeps_waiters_until_fresh_publication() {
     let c = Cache::new(64 << 20);
     let path = PathBuf::from("/synthetic-folder");
     let (tx, first, dirty) = pending_scan(&c, &path);
+    let next = c.generation.load(AO::Relaxed);
     let second = c.start_read(path.clone());
     let mut rereads_left = DIRTY_REREADS;
     c.invalidate(&path);
     assert!(!c.finish_read(&path, &dirty, &tx, Err("obsolete scan".into()), &mut rereads_left));
     assert!(first.rx.borrow().is_none());
     assert!(matches!(c.slots.lock().get(&path), Some((Slot::Loading(..), _))));
-    assert_eq!(c.generation.load(AO::Relaxed), 1, "no duplicate worker started");
+    assert_eq!(c.generation.load(AO::Relaxed), next, "no duplicate worker started");
     assert!(c.finish_read(&path, &dirty, &tx, Err("fresh scan".into()), &mut rereads_left));
     assert_eq!(second.wait().await.unwrap().err().unwrap(), "fresh scan");
     assert_eq!(first.wait().await.unwrap().err().unwrap(), "fresh scan");
+}
+
+#[tokio::test]
+async fn a_restarted_terminumd_gives_no_listing_the_number_of_an_earlier_one() {
+    // AC-61: a page tells a folder's listings apart by this number alone.
+    let dir = crate::testutil::fresh_dir("restarted-listing");
+    let mut last = 0;
+    for name in ["first.txt", "second.txt"] {
+        let c = Cache::new(64 << 20);   // as the process starts
+        for _ in 0..3 {
+            c.invalidate(&dir);
+            let generation = c.page(&dir, 0, 10, "", true, Sort::Name, None).await.generation;
+            assert!(last < generation && generation < 1 << 53, "{last} then {generation}");
+            last = generation;
+        }
+        fs::write(dir.join(name), "").unwrap();
+    }
 }
 
 #[tokio::test]

@@ -66,3 +66,17 @@ test("an older re-root's end does not show a newer one's unfinished tree", async
   await second;
   assert.match(drawn(), /then\.rs/);
 });
+
+test("AC-55 a tree still being read says the scroll and the open folders asked for, not those of the rows left", async () => {
+  const { t, arrive } = fixture();
+  t.expanded = new Set(["/old/src"]);
+  const shown = t.setRoot("/new", ["/new/src"], [], 0);
+  assert.deepEqual([t.open, t.scroll, t.el.scrollTop], [["/new/src"], 0, 60]);
+  const newer = t.setRoot("/next", [], [], 0);
+  arrive("/new");
+  await shown;
+  assert.deepEqual([t.open, t.scroll], [[], 0]);          // the older one's end leaves the newer one's
+  arrive("/next");
+  await newer;
+  assert.deepEqual([t.open, t.scroll], [[], 0]);
+});

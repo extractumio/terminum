@@ -70,7 +70,7 @@ function snapshot(): Pane | null {
     ...ws,
     root: browsing ? ws.root : tree.root?.path ?? ws.root,
     browse: browsing,
-    expanded: [...tree.expanded],
+    expanded: tree.open,
     selected: [...tree.selected],
     scroll: Math.round(tree.scroll),
     tabs: viewer.tabs.map((t) => ({ ...t })),
@@ -155,16 +155,15 @@ async function loadWorkspace(k: string) {
 const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
 
 async function applyWorkspace(pane: Pane) {
-  const paneKey = key;
   const sameTree = ws && shownOf(ws) === shownOf(pane) && tree.root?.path === shownOf(pane) &&
-    JSON.stringify([...tree.expanded].sort()) === JSON.stringify([...pane.expanded].sort());
+    JSON.stringify(tree.open.sort()) === JSON.stringify([...pane.expanded].sort());
   ws = pane; // restoring it below is then a no-op for saveNow
   browsing = pane.browse;
+  // before the tree: it scrolls in the height the tabs leave it
+  if (JSON.stringify(viewer.tabs) !== JSON.stringify(pane.tabs) || viewer.active !== pane.active_tab) viewer.setTabs(pane.tabs, pane.active_tab);
   if (sameTree) { tree.pick(); tree.selected = new Set(pane.selected); tree.queue(); }
   else await tree.setRoot(shownOf(pane), pane.expanded, pane.selected, pane.scroll);
-  if (key !== paneKey || ws !== pane) return;
   viewer.refreshTools();
-  if (JSON.stringify(viewer.tabs) !== JSON.stringify(pane.tabs) || viewer.active !== pane.active_tab) viewer.setTabs(pane.tabs, pane.active_tab);
   renderHeader(term);
 }
 

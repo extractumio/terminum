@@ -49,10 +49,10 @@ export async function panelRaces(context, secret) {
   const headers = { "X-TM-Session": secret, "Content-Type": "application/json", Origin: base };
   const workspaceUrl = (key) => `${base}/fb/api/workspace?key=${encodeURIComponent(key)}`;
   const workspace = async (key) => (await fetch(workspaceUrl(key), { headers })).json();
-  /** Shows pane `key` (on `host`) in `root` with `tabs` open: its workspace, then the panel at its URL. */
-  const focus = async (key, root, tabs, host = "") => {
+  /** Shows pane `key` (on `host`) in `root` with `tabs` open: its workspace (`kept`: more of it), then the panel at its URL. */
+  const focus = async (key, root, tabs, host = "", kept = {}) => {
     for (let left = 3; ; left--) {
-      const body = { ...await workspace(wsKey(key, host)), root, tabs: tabs.map((path) => ({ path, view: "auto" })), active_tab: tabs.length ? 0 : null, expanded: [], selected: [], scroll: 0 };
+      const body = { ...await workspace(wsKey(key, host)), root, tabs: tabs.map((path) => ({ path, view: "auto" })), active_tab: tabs.length ? 0 : null, expanded: [], selected: [], scroll: 0, ...kept };
       const r = await fetch(workspaceUrl(wsKey(key, host)), { method: "PUT", headers, body: JSON.stringify(body) });
       if (r.status === 200) break;
       assert.ok(r.status === 409 && left > 1, `${r.status} ${await r.text()}`);   // 409: the last panel's own save came between
@@ -61,7 +61,10 @@ export async function panelRaces(context, secret) {
   };
 
   const many = `${dir}/many`, file = (i) => `${many}/f${String(i).padStart(4, "0")}.txt`, last = file(1204);
-  fs.mkdirSync(many, { recursive: true });
+  // rows for the tree's whole height, but not for what open tabs leave it
+  const tall = `${dir}/tall`, line = (i) => `${tall}/t${String(i).padStart(2, "0")}.txt`;
+  for (const d of [many, tall, `${dir}/nest/deep`]) fs.mkdirSync(d, { recursive: true });
+  for (let i = 0; i < 32; i++) fs.writeFileSync(line(i), "x");
   for (let i = 0; i < 1205; i++) fs.writeFileSync(file(i), "x");
   for (const [name, content] of Object.entries({ "crlf.py": "one\r\ntwo\r\n", "rename.py": "rename\n", "close.py": "close\n", "trash.py": "trash\n",
     "percent.html": '<h1>Percent image</h1><img src="100%.png">', "encoded.md": "![reserved](a%23b%3Fc.png)" })) fs.writeFileSync(`${dir}/${name}`, content);
@@ -73,12 +76,16 @@ export async function panelRaces(context, secret) {
       await edit("three"); await page.keyboard.press("ControlOrMeta+s"); await saved();
       assert.equal(fs.readFileSync(`${dir}/crlf.py`, "utf8"), "one\r\ntwo\r\nthree");
     });
-    await test("AC-58 ⌘S after a rename saves the editor's text under the new name", async () => {
+    await test("AC-58 the editor keeps the keys while a rename ends, and ⌘S saves its text under the new name", async (hold) => {
       await focus("race-rename", dir, [`${dir}/rename.py`]); await text("rename");
       await row(`${dir}/rename.py`).click(); await page.focus("#tree"); await page.keyboard.press("F2");
+      const list = hold();
+      await page.route("**/fb/api/ls?*", async (r) => { await list.hold(); await r.continue(); });
       await page.locator(".inline-edit.on input").fill("renamed.py"); await page.keyboard.press("Enter");
-      await page.locator('.tab.active .tname:text("renamed.py")').waitFor();
-      await edit("after rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
+      await page.locator('.tab.active .tname:text("renamed.py")').waitFor(); await list.reached();
+      await edit("after ");
+      list.release(); await picked(`${dir}/renamed.py`); await page.waitForTimeout(150);
+      await page.keyboard.type("rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
       assert.equal(fs.readFileSync(`${dir}/renamed.py`, "utf8"), "rename\nafter rename");
     });
     await test("AC-56 Save on closing a tab keeps what was typed while it was sent", async (hold) => {
@@ -167,6 +174,45 @@ export async function panelRaces(context, secret) {
       read.release();
       assert.ok(await kept(file(2)), "the newer selection is saved");
       await picked(file(2));
+    });
+    await test("AC-55 with tabs open, a load brings back the tree's scroll, or shows the selected row", async () => {
+      await focus("race-scroll", tall, [line(0)], "", { scroll: 154 });
+      await page.waitForFunction(() => document.querySelector("#app.has-tabs #tree")?.scrollTop === 154);
+      await focus("race-selected", tall, [line(0)], "", { selected: [line(31)] });
+      await page.waitForFunction((sel) => {
+        const t = document.querySelector("#app.has-tabs #tree")?.getBoundingClientRect(), r = document.querySelector(sel)?.getBoundingClientRect();
+        return t && r && r.top >= t.top - 1 && r.bottom <= t.bottom + 1;
+      }, `#tree .row.sel[data-p="${line(31)}"]`);
+    });
+    // a pane of two folders, one in the other, whose tree still waits for the outer one's rows
+    const nest = `${dir}/nest`, deep = `${nest}/deep`, was = `${dir}/crlf.py`, now = `${dir}/close.py`, slow = "**/fb/api/ls?*";
+    const kept = async (key) => { const w = await workspace(wsKey(key)); return [w.expanded.toSorted(), w.selected, w.tabs.map((t) => t.path)]; };
+    const opening = async (key, hold) => {
+      const g = hold();
+      await page.route(slow, async (r) => { if (new URL(r.request().url()).searchParams.get("path") === nest) await g.hold(); await r.continue(); });
+      await focus(key, dir, [was], "", { expanded: [nest, deep], selected: [was] }); await g.reached();
+      return g;
+    };
+    const isOpen = (p) => page.locator(`#tree .row[data-p="${p}"] .chev.open`);
+    await test("AC-55 what is opened and refreshed while the tree still opens its folders is saved with all of them and the tabs", async (hold) => {
+      const listing = await opening("race-restore", hold), whole = JSON.stringify([[nest, deep], [now], [was, now]]);
+      await row(now).click();
+      assert.ok(await until(async () => JSON.stringify(await kept("race-restore")) === whole, LIMIT), JSON.stringify(await kept("race-restore")));
+      await page.click("#refresh");
+      listing.release(); await isOpen(deep).waitFor(); await picked(now);
+      await page.waitForTimeout(500);                 // a write would come after 300 ms
+      assert.equal(JSON.stringify(await kept("race-restore")), whole);
+    });
+    await test("AC-55 another page's newer state replaces the one the tree is still bringing back", async (hold) => {
+      const listing = await opening("race-two-pages", hold), key = wsKey("race-two-pages");
+      const read = page.waitForResponse((r) => r.url().includes("/fb/api/workspace?") && r.request().method() === "GET");
+      const r = await fetch(workspaceUrl(key), { method: "PUT", headers, body: JSON.stringify({ ...await workspace(key), expanded: [nest] }) });
+      assert.equal(r.status, 200);
+      await (await read).finished();
+      listing.release(); await row(deep).waitFor();
+      await row(now).click();
+      assert.ok(await until(async () => (await kept("race-two-pages"))[1][0] === now, LIMIT));
+      assert.deepEqual([await isOpen(deep).count(), (await kept("race-two-pages"))[0]], [0, [nest]]);
     });
     await hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir });
     check("races: no uncaught page errors", errors.length === 0, errors.join("; "));

@@ -5,13 +5,16 @@
 // write terminumd accepted but could not put on disk is said in the banner until its retry works.
 import fs from "node:fs";
 import path from "node:path";
-import { APP, base, check, PANE_A, within, wsKey } from "./e2e_harness.mjs";
+import { APP, base, check, panelUrl, SB, within, wsKey } from "./e2e_harness.mjs";
+
+const PANE = "saves";    // its own, never shown before: a pane's kept scroll and folders decide which rows are drawn
 
 const REFUSED = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "io", message: "disk full (test)" }) };
 
 export async function panelSaves(page) {
+  await page.goto(panelUrl(PANE)); await page.waitForSelector(`#tree .row[data-p="${SB}/src"]`);
   const headers = { "X-TM-Session": await page.evaluate(() => localStorage.getItem("tm.session")) };
-  const read = async () => (await page.request.get(`${base}/fb/api/workspace?${new URLSearchParams({ key: wsKey(PANE_A) })}`, { headers })).json();
+  const read = async () => (await page.request.get(`${base}/fb/api/workspace?${new URLSearchParams({ key: wsKey(PANE) })}`, { headers })).json();
   // three files of one shown folder (the tree is virtual: the root's own may be out of view); a
   // click selects one and moves no other row
   const rows = await page.$$eval("#tree .row[data-p][data-d='0']", (r) => {
@@ -72,7 +75,7 @@ export async function panelSaves(page) {
   }
   await within("AC-71 the failed write is tried again by itself and the banner goes", (ms) =>
     page.waitForFunction(() => !document.getElementById("notice").textContent.startsWith("Panel state not saved"), null, { timeout: ms }));
-  const onDisk = JSON.parse(fs.readFileSync(file, "utf8")).panes?.[wsKey(PANE_A)]?.selected;
+  const onDisk = JSON.parse(fs.readFileSync(file, "utf8")).panes?.[wsKey(PANE)]?.selected;
   check("AC-71 the retry put what was accepted on disk", JSON.stringify(onDisk) === JSON.stringify([rows[1]]), JSON.stringify({ onDisk, banner: await banner() }));
 
   // preferences refused once: a toast; the next change sends them again

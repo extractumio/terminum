@@ -19,8 +19,9 @@ function fixture() {
   const frames = [];
   const doc = globalThis.document = { createElement: () => el, body: { name: "body" }, activeElement: tree, here: true, hasFocus() { return this.here; } };
   globalThis.requestAnimationFrame = (f) => frames.push(f);
-  const edit = new InlineEdit({ commit: async () => null, rerender() {}, done() {} });
-  return { edit, input, doc, tree, frame: () => { for (const f of frames.splice(0)) f(); } };
+  const ends = { error: null, done: 0 };   // what a commit answers, and how often the tree got the keys back
+  const edit = new InlineEdit({ commit: async () => ends.error, rerender() {}, done() { ends.done++; } });
+  return { edit, input, doc, tree, ends, frame: () => { for (const f of frames.splice(0)) f(); } };
 }
 
 test("a field drawn after the next frame has the focus and its name preselected", () => {
@@ -83,5 +84,20 @@ test("a field started from a button or a menu that is gone when it is drawn has 
     doc.activeElement = { same: button, body: doc.body, tree }[meanwhile];
     edit.place(0, 0, 20);
     assert.equal(input.focused, 1, meanwhile);
+  }
+});
+
+test("AC-58 a rename that ends, done or refused, takes the keys only where the user has not gone to the editor", async () => {
+  for (const [where, back] of [["tree", 1], ["body", 1], ["editor", 0], ["docked", 0]]) for (const error of [null, "already exists"]) {
+    const { edit, input, doc, tree, ends } = fixture();
+    edit.start({ mode: "rename", dir: "/r", path: "/r/hello.py" });
+    edit.place(3, 0, 20);
+    ends.error = error;
+    const ended = edit.commit();
+    doc.activeElement = { tree, body: doc.body, editor: { name: "editor" }, docked: tree }[where];
+    doc.here = where !== "docked";
+    const had = input.focused;
+    await ended;
+    assert.deepEqual([ends.done, input.focused - had], error ? [0, back] : [back, 0], `${where}, ${error}`);
   }
 });
