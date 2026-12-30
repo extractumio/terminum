@@ -176,7 +176,7 @@ function card(t, under, column) {
   const head = el("div", "chead");
   head.append(el("span", "cid", t.id), el("span", `csev ${t.severity}`, t.severity));
   if (t.schedule) head.append(Object.assign(el("span", "cfrom", t.schedule), { title: t.schedule }));   // made by that schedule (terminum-schedules.md AC-163)
-  if (t.queue?.mark) head.append(el("span", "qmark", t.queue.mark));     // what the integration queue says of it (terminum-integration.md AC-193)
+  if (t.queue?.mark) head.append(Object.assign(el("span", "qmark", t.queue.mark), { title: t.queue.held?.words ?? "" }));     // what the integration queue says of it (terminum-integration.md AC-193)
   // each task its commits overlap, a press opening that task (terminum-integration.md AC-193)
   head.append(...(t.queue?.overlaps ?? []).map((id) => button("qmark qoverlap linklike", `overlaps ${id}`, (e) => { e.stopPropagation(); openTask(id); })));
   c.classList.toggle("inbatch", t.queue?.batch != null);

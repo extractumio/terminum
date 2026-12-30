@@ -21,8 +21,8 @@ export function bossWindow(box) {
     return { input, choice: part("label", "choice", input, el("span", "choicetitle", title), el("span", "choicetext", means)) };
   });
   const open_ = el("p", "colempty", "Not answered: it counts as Yes.");
-  const kept = el("p", "colempty", "terminum keeps the answer; it holds no landing back by it yet.");
-  const question = part("fieldset", "choicebox", el("legend", null, "Does a landing on the target reach production?"), part("div", "choices", ...radios.map((r) => r.choice)), open_, kept);
+  const lands = el("p", "colempty");                      // what follows of the answer (AC-327)
+  const question = part("fieldset", "choicebox", el("legend", null, "Does a landing on the target reach production?"), part("div", "choices", ...radios.map((r) => r.choice)), open_, lands);
   const agent = Object.assign(el("select", "field"), { id: "bossagent" });
   const agentRow = part("label", "fieldrow", "Agent in the seat ", agent, el("span", "colempty", FITS));
   const journal = el("a", "textkey", "Decisions");       // what it did, in the Boss panel
@@ -47,6 +47,10 @@ export function bossWindow(box) {
     fields.hidden = !!v.refused;
     for (const { input } of radios) input.checked = v.production === (input.value === "yes");
     open_.hidden = v.production !== null;
+    lands.textContent = v.production === false ? "The Boss may tell a session to land: nothing holds its work back."
+      : v.integration ? "A commit of the Boss's work is held in the integration queue until you release it on the board."
+      : "Landings here are not held: turn integration on, or the Boss's sessions land by their own permission.";
+    lands.classList.toggle("bad", v.production !== false && !v.integration);
     const fit = v.agents.filter((a) => a.fits);
     fillSelect(agent, [...(v.agent ? [] : [["", fit.length ? "Choose an agent" : "No Claude Code agent in this project"]]), ...fit.map((a) => [a.id, a.name])], v.agent ?? "");
     list.replaceChildren(...(v.chapters.length ? v.chapters.map((c) => el("li", null, chapterLine(c))) : [el("li", null, NO_CHAPTERS)]));

@@ -29,6 +29,12 @@
     <header class="bosshead"><h1 id="bosstitle">Boss</h1>
       <div class="mtools"><a id="bossboard" class="textkey" href="/kanban/">Project board</a><button id="bossagain" class="textkey" type="button">Refresh</button></div></header>
     <p id="bossstate" class="msum" role="status"></p>
+    <section id="foryou" class="bossday" aria-labelledby="foryouwords">
+      <h2 id="foryouwords">For you</h2>
+      <p id="bosscarderr" class="merr" role="alert" hidden></p>
+      <div id="bosscards" class="bossday"></div>
+      <details id="bossanswered" class="more" hidden><summary>Answered</summary><div id="bosspast" class="bossday"></div></details>
+    </section>
     <section id="bosskept" class="bossday" aria-labelledby="keptwords" hidden>
       <h2 id="keptwords">Waiting to be typed</h2>
       <p class="msay">Each is typed once, when its session can take it, or dropped.</p>

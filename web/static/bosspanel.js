@@ -2,7 +2,9 @@
 // The Boss panel at /boss/?project=<id> (terminum-boss.md AC-321), Decisions: the journal's rows by day, newest first,
 // 100 at a time, by filter, each with the owner's remarks; and the seat's state, whatever it is. terminumd writes every
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions that cannot take them now, each
-// with its Cancel (AC-322). A look's row says its tokens, an act's the look it was made in (AC-324).
+// with its Cancel (AC-322), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
+// the look it was made in (AC-324); one that answered in the owner's place its question and rule, with Wrong (AC-326).
+import { forYou } from "./bosscards.js";
 import { bossUrl } from "./bossmenu.js";
 import { tokenWords } from "./kanbanspend.js";
 import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
@@ -84,6 +86,36 @@ function remarkForm(id, draft) {
   return form;
 }
 
+/** Rows whose Wrong was pressed and is asked about, each with terminumd's refusal, if any. */
+const doubted = new Map();
+
+/** What row `r` answered in the owner's place, by which rule, and how that was reversed, or Wrong to reverse it. */
+function inYourPlace(r) {
+  const { question, rule, reversed } = r.answer;
+  const box = part("div", "bossanswer", el("p", "msay", "It answered in your place:"), el("p", "bosstyped", question ?? "The question is gone."), el("p", "bosswhy", `By your rule: “${rule}”`));
+  if (reversed) {
+    box.append(el("p", "bossreversed", `Reversed: ${reversed}.`));
+    return box;
+  }
+  if (!doubted.has(r.id)) {
+    box.append(button("textkey", "Wrong", () => { doubted.set(r.id, ""); redraw(r.id); }));
+    return box;
+  }
+  const error = alertLine(), stop = () => { doubted.delete(r.id); redraw(r.id); };
+  showError(error, doubted.get(r.id));
+  const yes = button("textkey primary", "Mark it wrong", async () => {
+    yes.disabled = true;
+    try {
+      await api(`${url()}/${r.id}/wrong`, { method: "POST", body: {} });
+      doubted.delete(r.id);
+      return load();
+    } catch (e) { doubted.set(r.id, e.message); }
+    redraw(r.id);
+  });
+  box.append(el("p", "msay", "The Boss then does nothing there for 24 hours, and what it set going there and has not happened yet is called off."), error, part("div", "mtools", yes, button("textkey", "Cancel", stop)));
+  return box;
+}
+
 /** One row: when, what, on whom, what became of it; under them why, the result, the words typed, the remarks. */
 function row(r) {
   const box = el("article", "bossrow"), draft = writing.get(r.id);
@@ -97,6 +129,7 @@ function row(r) {
   if (r.why) box.append(el("p", "bosswhy", r.why));
   if (r.typed) box.append(el("p", "bosstyped", r.typed));
   if (r.result) box.append(el("p", "bossresult msay", r.result));
+  if (r.answer) box.append(inYourPlace(r));
   if (r.tokens) box.append(el("p", "bosswhen", `Tokens: ${tokenWords(r.tokens)}`));
   box.append(...r.remarks.map((m) => part("div", "bossremark", el("p", "msay", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text))));
   box.append(draft ? remarkForm(r.id, draft) : button("textkey", "Add remark", () => {
@@ -197,12 +230,17 @@ async function load(more = false) {
 /** A look back at the page reads it anew, unless a redraw would take a remark being written or the older rows shown. */
 const settled = () => !document.querySelector(".bossform") && shown.length <= PAGE;
 
+const cards = forYou(() => state.project), all = () => { cards.load(); load(); };
 $("bossboard").href = boardUrl(state.project);
-$("bossagain").addEventListener("click", () => load());
+$("bossagain").addEventListener("click", all);
 $("bossmore").addEventListener("click", () => load(true));
-document.addEventListener("visibilitychange", () => { if (!document.hidden && settled()) load(); });
-addEventListener("popstate", () => { state = readQuery(KEYS); pressed(); load(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  cards.load();
+  if (settled()) load();
+});
+addEventListener("popstate", () => { state = readQuery(KEYS); pressed(); all(); });
 $("bossfilters").append(...filters);
 pressed();
 loadMeta().catch((e) => showError($("bossthemeerr"), e.message));
-load();
+all();

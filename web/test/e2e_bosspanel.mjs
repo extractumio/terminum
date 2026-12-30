@@ -31,19 +31,20 @@ function gate() {
   return { shut, open };
 }
 
-/** The panel's kinds of text whose ink is under WCAG's 4.5 on what stands behind them, or that are not there. */
-const faint = async (page) => (await page.evaluate(() => {
+const KINDS = [".bosswhat", ".bosswhen", ".bossend.refused", ".bossend.done", ".bosslasts", ".bosswhy", ".bosstyped", ".bossresult", ".bosstext", ".bossremark .msay", ".bossday h3", ".bossform .field", "#bossstate"];
+/** The `kinds` of the panel's text whose ink is under WCAG's 4.5 on what stands behind them, or that are not there. */
+export const faint = async (page, kinds = KINDS) => (await page.evaluate((kinds) => {
   const dot = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
   const over = (...colors) => {                          // a canvas's pixel: any color form, an ink's own alpha on its ground
     for (const c of ["#fff", ...colors]) { dot.fillStyle = c; dot.fillRect(0, 0, 1, 1); }
     return `#${[...dot.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
   };
-  return [".bosswhat", ".bosswhen", ".bossend.refused", ".bossend.done", ".bosslasts", ".bosswhy", ".bosstyped", ".bossresult", ".bosstext", ".bossremark .msay", ".bossday h3", ".bossform .field", "#bossstate"].map((sel) => {
+  return kinds.map((sel) => {
     const n = document.querySelector(sel), grounds = [];
     for (let up = n; up; up = up.parentElement) grounds.unshift(getComputedStyle(up).backgroundColor);
     return [sel, n && over(...grounds, getComputedStyle(n).color), over(...grounds)];
   });
-})).map(([sel, ink, on]) => [sel, ink && contrast(ink, on)]).filter(([, ratio]) => !(ratio >= 4.5));
+}, kinds)).map(([sel, ink, on]) => [sel, ink && contrast(ink, on)]).filter(([, ratio]) => !(ratio >= 4.5));
 
 const TEXTS = [{ id: 4, session: "api · Fix the importer", text: "Apply only findings of P1 and above.\nThen land.", reason: "four rounds, only P3 left", why: "the agent is working", at: NOW - 60, until: NOW + DAY },
   { id: 5, session: "docs", text: "<i>Stop</i> " + "b".repeat(300), reason: "", why: "its input box holds a draft", at: NOW, until: NOW + DAY }];
@@ -114,6 +115,7 @@ async function thePanel(browser, name, size, device) {
       state.kept = state.kept.filter((t) => String(t.id) !== id);
       return json(r, { cancelled: Number(id) });
     });
+    await page.route("**/api/task-projects/b/boss/cards", (r) => json(r, { cards: [] }));   // e2e_bosscards.mjs
     await page.goto(`${ORIGIN}/boss/?project=b`);
     await page.waitForSelector(".bossrow");
     const all = await seen(page), [sent, stopped, partly, cut] = all.rows;

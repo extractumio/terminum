@@ -11,6 +11,13 @@ const BATCH_WORDS = { "check-again": "Check again", "publish-again": "Publish ag
 /** A human's key on batch `id` (its store ID); answers terminumd's words for what it did, or throws its refusal. */
 export const pressBatch = async (id, key, body) => (await api(`/api/integration/batch/${id}/${key}`, { method: "POST", body: body ?? {} })).said;
 
+/** The owner's Release of task `id`'s commit `held` ({commit, short}) of the Boss's work, asked first (terminum-boss.md
+ *  AC-327); answers what terminumd did, null when it was not meant. The commit is the one shown: another is refused. */
+export async function pressRelease(id, held) {
+  if (!await askConfirm(`Release commit ${held.short} of ${id}? It joins the next batch and lands once its checks pass; your landings count as reaching production.`, "Release")) return null;
+  return (await api(`/api/integration/task/${encodeURIComponent(id)}/release`, { method: "POST", body: { commit: held.commit } })).said;
+}
+
 /** A human's Integrate ("integrate") or Take out ("take-out") of task `id` (AC-193); answers what terminumd did. */
 export async function pressQueue(id, key) {
   const out = key === "take-out", r = await api(`/api/integration/task/${encodeURIComponent(id)}/${out ? "out" : "queue"}`, { method: "POST", body: {} });
@@ -29,15 +36,18 @@ export function batchKey(b, key, task, send, fail) {
   return [BATCH_WORDS[key], press];
 }
 
-/** A task of a project whose integration is on: Integrate while it is in work, Take out while it is queued (AC-193);
- *  terminumd says what it refuses, here. */
+/** A task of a project whose integration is on: Integrate while it is in work, Take out while it is queued (AC-193), and
+ *  Release where its commit is the Boss's work; terminumd says what it refuses, here. */
 function queueKeys(t, refresh, meta) {
   const on = meta?.projects?.some((p) => p.id === t.project && p.integration);
   if (!on || !["IN PROGRESS", "INTEGRATION"].includes(t.status)) return null;
   const wrap = el("section", "tasksec queuekeys"), error = el("p", "error");
   error.setAttribute("role", "alert");
   error.hidden = true;
-  const queued = t.status === "INTEGRATION";
+  const queued = t.status === "INTEGRATION", held = queued ? t.queue?.held : null;
+  const release = held && button("textkey primary", "Release…", async () => {
+    try { if (await pressRelease(t.id, held)) refresh(); } catch (e) { showError(error, e.message); }
+  });
   const key = button("textkey", queued ? "Take out" : "Integrate", async () => {
     try {
       await pressQueue(t.id, queued ? "take-out" : "integrate");
@@ -46,7 +56,8 @@ function queueKeys(t, refresh, meta) {
     } catch (e) { showError(error, e.message); }
   });
   key.title = queued ? "Take it out of the integration queue: it is IN PROGRESS again" : "Queue the commit its session's folder stands at for integration";
-  wrap.append(row(key), error);
+  if (held) wrap.append(el("p", "batchstate", `Commit ${held.short}. ${held.words}`));
+  wrap.append(row(release, key), error);
   return wrap;
 }
 

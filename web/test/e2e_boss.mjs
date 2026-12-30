@@ -186,6 +186,19 @@ async function theTab(browser, name, size, device) {
     check(`AC-318 ${at} the Boss tab: off, the question open and said to count as Yes, only the agents that can hold the seat (AC-319), Turn on in the foot`,
       first.says === "The Boss is off." && first.key === "Turn on" && first.picked === null && first.open && first.agents.join() === "Choose an agent,Opus" && first.others.length === 0 && first.fits && first.chapters === 2 && (!phone || (first.h >= 44 && first.least >= 44)), JSON.stringify(first));
     await shot(page, `boss-tab-${name}-${size}`);
+    // what the answer means for a landing, said before Turn on (AC-327): it holds nothing where integration is off
+    const lands = () => page.evaluate(() => { const p = [...document.querySelectorAll("#bosspanel .choicebox .colempty")].at(-1); return `${p.offsetWidth ? p.textContent : ""}${p.classList.contains("bad") ? " !" : ""}`; });
+    const again = async (over) => { Object.assign(state, over); await page.click("#projecttabgeneral"); await page.click("#projectboss"); };
+    const OPEN = "Landings here are not held: turn integration on, or the Boss's sessions land by their own permission. !";
+    check(`AC-327 ${at} not answered and integration off: the tab says that landings are not held`, await until(async () => (await lands()) === OPEN, 3000), await lands());
+    for (const [over, words] of [[{ production: true }, OPEN], [{ production: true, integration: true }, "A commit of the Boss's work is held in the integration queue until you release it on the board."],
+      [{ production: false, integration: true }, "The Boss may tell a session to land: nothing holds its work back."]]) {
+      await again(over);
+      check(`AC-327 ${at} ${JSON.stringify(over)}: the tab says what follows`, await until(async () => (await lands()) === words, 3000), await lands());
+    }
+    delete state.integration;
+    await again({ production: null });
+    await until(async () => (await tab()).open, 3000);
     state.refuse = "No agent of this project can hold the seat: choose a Claude Code agent.";
     await page.click("#bossok");
     await until(async () => !!(await tab()).error, 3000);
