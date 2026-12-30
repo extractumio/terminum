@@ -2,7 +2,7 @@
 // terminum-boss.md AC-321 on the page against a fake terminumd (fake.mjs), wide and on a phone: the Boss panel's
 // Decisions, reached from the Boss tab: the rows by day, newest first, with what each says; the filters; a remark kept
 // with its row, one begun never lost; the next page; the seat's state while it restarts, is off or its project is gone.
-// And AC-322's texts kept for sessions, each with its Cancel; AC-324's looks, with their tokens and the acts made in them.
+// And AC-322's texts kept for sessions, each with its Cancel; AC-332's marks, each with its Remove; AC-324's looks, with their tokens and the acts made in them.
 import { check, runningIn, until } from "./check.mjs";
 import { contrast } from "../static/contrast.js";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
@@ -73,6 +73,34 @@ async function theTexts(page, at, phone, state, asked, name, size) {
   await until(async () => !(await kept()).shown, 3000);
 }
 
+const MARKS = [{ id: 3, session: "api · Train the model", what: "training run 14, <b>about</b> 6 days", until: NOW + 5 * DAY, past: false, by: "session", runs: "python3 (pid 4312)" },
+  { id: 4, session: "docs", what: "a build on another machine " + "c".repeat(170), until: NOW - 60, past: true, by: "boss", runs: null }];
+
+/** AC-332: the processes sessions leave running, each mark with its Remove, which a refusal keeps with terminumd's words. */
+async function theMarks(page, at, phone, state, asked, name, size) {
+  const marks = () => page.evaluate(() => { const rows = [...document.querySelectorAll("#bossmarks .bossrow")];
+    return { shown: !!document.getElementById("bossexpected").offsetHeight, rows: rows.map((r) => r.innerText), keys: Math.min(...rows.map((r) => r.querySelector("button").getBoundingClientRect().height)),
+      wide: document.documentElement.scrollWidth <= innerWidth && rows.every((r) => r.scrollWidth <= r.clientWidth + 1), error: document.querySelector("#bossmarks [role=alert]:not([hidden])")?.textContent ?? "" }; });
+  check(`AC-332 ${at} with nothing left running the panel has no such part`, !(await marks()).shown);
+  state.expected = MARKS;
+  await page.click("#bossagain");
+  await until(async () => (await marks()).rows.length === 2, 3000);
+  const two = await marks(), [first, second] = two.rows;
+  check(`AC-332 ${at} a mark says the session, what, until when, what it holds and who marked it`, two.shown && ["api · Train the model", "until ", "training run 14, <b>about</b> 6 days", "It holds python3 (pid 4312). Marked by the session."].every((w) => first.includes(w)) && !first.includes("passed")
+    && second.includes(", which has passed") && second.includes("Kept by its time alone. Marked by the Boss.") && two.wide && (!phone || two.keys >= 44), JSON.stringify(two));
+  await shot(page, `boss-panel-marks-${name}-${size}`);
+  const remove = page.getByRole("button", { name: "Remove the mark of api · Train the model: training run 14, <b>about</b> 6 days" });
+  state.refuse = "That mark stands no more: its process ended, or it was removed.";
+  await remove.click();
+  check(`AC-332 ${at} a refused Remove says why`, await until(async () => (await marks()).error === state.refuse, 3000) && (await marks()).rows.length === 2 && await remove.isEnabled());
+  delete state.refuse;
+  await remove.click();
+  check(`AC-332 ${at} Remove asks terminumd and takes the mark off the panel`, await until(async () => (await marks()).rows.length === 1, 3000) && asked.some(([method, path]) => method === "DELETE" && path === "marks/3"), JSON.stringify(asked.slice(-2)));
+  state.expected = [];
+  await page.click("#bossagain");
+  await until(async () => !(await marks()).shown, 3000);
+}
+
 /** What stands on the panel. */
 const seen = (page) => page.evaluate(() => {
   const text = (box, sel) => box.querySelector(sel)?.innerText ?? null, tall = (n) => Math.round(n.getBoundingClientRect().height);
@@ -89,7 +117,7 @@ const seen = (page) => page.evaluate(() => {
 async function thePanel(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile;
   const f = await openPage(browser, { device }), { page } = f;
-  const state = { name: "Billing", row: { state: "on", key: "tmux:local:terminum:%9", says: "" }, rows: structuredClone(ROWS), kept: [], fail: null, more: false, hold: null }, asked = [];
+  const state = { name: "Billing", row: { state: "on", key: "tmux:local:terminum:%9", says: "" }, rows: structuredClone(ROWS), kept: [], expected: [], fail: null, more: false, hold: null }, asked = [];
   try {
     await page.route("**/api/messages/meta", (r) => json(r, { projects: [{ id: "b", name: "Billing", color: 0 }], theme: THEME }));
     await page.route("**/api/task-projects/b/boss/journal**", async (r) => {
@@ -106,14 +134,14 @@ async function thePanel(browser, name, size, device) {
       const older = url.searchParams.has("before");
       const rows = older ? [row(1, "act", "add_comment", { at: NOW - 3 * DAY - 90, task: "BILL-1", why: "Asked.", result: "Comment kept on BILL-1." })] : structuredClone(state.rows.filter(OF[url.searchParams.get("show") ?? ""]));   // as they stand at the ask
       await held;
-      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row, kept: state.kept });
+      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row, kept: state.kept, expected: state.expected });
     });
-    await page.route("**/api/task-projects/b/boss/texts/*", (r) => {
+    for (const [what, list] of [["texts", "kept"], ["marks", "expected"]]) await page.route(`**/api/task-projects/b/boss/${what}/*`, (r) => {
       const id = new URL(r.request().url()).pathname.split("/").at(-1);
-      asked.push([r.request().method(), `texts/${id}`, null]);
+      asked.push([r.request().method(), `${what}/${id}`, null]);
       if (state.refuse) return json(r, { error: state.refuse }, 400);
-      state.kept = state.kept.filter((t) => String(t.id) !== id);
-      return json(r, { cancelled: Number(id) });
+      state[list] = state[list].filter((t) => String(t.id) !== id);
+      return json(r, { gone: Number(id) });
     });
     await page.route("**/api/task-projects/b/boss/cards", (r) => json(r, { cards: [], tasks: [] }));   // e2e_bosscards.mjs
     await page.goto(`${ORIGIN}/boss/?project=b`);
@@ -131,6 +159,7 @@ async function thePanel(browser, name, size, device) {
     check(`AC-321 ${at} the keys are a finger's on a phone`, !phone || all.keys >= 44, String(all.keys));
     await shot(page, `boss-panel-${name}-${size}`);
     await theTexts(page, at, phone, state, asked, name, size);
+    await theMarks(page, at, phone, state, asked, name, size);
     for (const [label, show, count] of [["Acts", "acts", 5], ["Looks on plan", "plan", 1], ["Wakes", "wakes", 3], ["The seat", "seat", 1], ["All", "", 10]]) {
       await page.getByRole("button", { name: label, exact: true }).click();
       const drawn = await until(async () => { const s = await seen(page); return s.on === label && s.rows.length === count; }, 3000);

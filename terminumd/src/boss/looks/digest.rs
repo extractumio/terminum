@@ -2,13 +2,15 @@
 //! The digest (`terminum-boss.md` AC-324): the project's exceptions, built by code alone, for a look or beside a wake's
 //! facts. A new kind of line joins in `kept`, with whether it is an exception; the sessions' lines are sessions.rs's.
 
+use std::collections::HashSet;
+
 use rusqlite::Transaction;
 
 use super::sessions::{self, Off};
 use super::Shown;
 use crate::app::Shared;
 use crate::boss::seat::Seat;
-use crate::boss::{cards, journal, notes, wakes::named};
+use crate::boss::{cards, expected, journal, notes, wakes::named};
 use crate::cli::commands::plural;
 use crate::dispatcher::usage;
 use crate::integrate::{column, red_target, store as batches};
@@ -101,6 +103,7 @@ pub(in crate::boss) async fn digest(app: &Shared, seat: &Seat) -> Result<Digest,
 /// The lines but the sessions': a new kind joins here, those of one list together.
 fn kept(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> {
     let mut lines = notes(tx, project, now)?;
+    lines.extend(expecting(tx, project, now)?);
     lines.extend(queue(tx, project)?);
     lines.extend(routines(tx, project)?);
     lines.extend(spend(tx, project, now)?);
@@ -112,6 +115,15 @@ fn notes(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String>
     let due = notes::due(tx, project, now)?.into_iter().map(|(id, text, due)| format!("Your note {id} was due {}: {}", stamp(due), journal::line(&text, SHORT)));
     let past = cards::past(tx, project, now)?.into_iter().map(|(id, about, at)| format!("Your card {id} has no answer, and you said you would go on with what you recommended at {}: {}", stamp(at), journal::line(&about, SHORT)));
     Ok(due.chain(past).map(|line| Line::of(List::Notes, line)).collect())
+}
+
+/// How many sessions expect a process (AC-332): no exception, its time's coming woke the Boss.
+fn expecting(tx: &Transaction, project: &str, now: i64) -> Result<Option<Line>, String> {
+    let marks = expected::standing(tx, project)?;
+    let sessions = |past: bool| marks.iter().filter(|m| !past || m.until <= now).map(|m| m.life).collect::<HashSet<_>>().len();
+    let past = match sessions(true) { 0 => String::new(), n => format!(", {n} past its time") };
+    let n = sessions(false);
+    Ok((n > 0).then(|| Line::new(format!("{} {} a process{past}.", plural(n as u64, "session"), if n == 1 { "expects" } else { "expect" }), 0)))
 }
 
 /// The integration queue and its target.
@@ -225,7 +237,7 @@ pub(in crate::boss) fn size(text: &str) -> usize {
 }
 
 /// `seconds` in words: "6 min", "3 h", "2 days".
-pub(super) fn span(seconds: i64) -> String {
+pub(in crate::boss) fn span(seconds: i64) -> String {
     match seconds.max(0) / 60 {
         minutes @ 0..120 => format!("{minutes} min"),
         minutes @ 120..2880 => format!("{} h", minutes / 60),

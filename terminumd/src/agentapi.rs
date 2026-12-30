@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 
 use crate::app::Shared;
+use crate::boss::expected;
 use crate::plans::{Details, Plans, Update};
 
 use crate::plans::rules::{self, NOT_IN_PANE, STATUSES};
@@ -117,6 +118,9 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     {
         return answer("Design evidence must come from this local session's main agent.", true);
     }
+    if tool == expected::EXPECT {
+        return said(expect(&app, &server, pane, caller, local, args).await);
+    }
     if crate::tasks::tools::NAMES.contains(&tool.as_str()) {
         return task_tool(&app, &caller, tool, args).await;
     }
@@ -132,6 +136,21 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
         crate::lists::pane_changed(&app, &key);
     }
     answer(&text, error)
+}
+
+/// expect of a session's own agent (terminum-boss.md AC-332): it marks what itself left running, no other session's.
+async fn expect(app: &Shared, server: &crate::tmux::server::Server, pane: &str, caller: Caller, local: Option<Peer>, args: Value) -> Result<String, String> {
+    if caller.other {
+        return Err("Not kept: only the session's main agent marks what it leaves running, not a subagent. Report to it instead.".into());
+    }
+    if let Some(peer) = local && !roles::peer::in_pane(peer, server, pane).await {
+        return Err("Not kept: this call does not come from the pane it names. Call it from the session that leaves the process.".into());
+    }
+    if !args["session"].is_null() {
+        return Err("session is no argument of yours: you mark what this session leaves running.".into());
+    }
+    let title = crate::page::sent::title_of(app, &caller.key);
+    expected::expect(app, expected::By::Session, None, Some(expected::Of { key: caller.key, title, life: None }), &args, None).await
 }
 
 /// A task tool (AC-115): every page hears of what it changed.

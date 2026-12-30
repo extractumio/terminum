@@ -54,15 +54,19 @@ pub(crate) enum Kind {
     Late,
     /// a request for a report closed: given, or why not (AC-334)
     Report,
+    /// the last process a session's mark holds ended (AC-332)
+    Over,
+    /// a mark's time came
+    Past,
 }
 
 impl Kind {
-    const ALL: [Kind; 9] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Declined, Kind::Late, Kind::Report];
+    const ALL: [Kind; 11] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Declined, Kind::Late, Kind::Report, Kind::Over, Kind::Past];
 
     /// As the store and `about` name it.
     fn word(self) -> &'static str {
         match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card",
-            Kind::Declined => "declined", Kind::Late => "late", Kind::Report => "report" }
+            Kind::Declined => "declined", Kind::Late => "late", Kind::Report => "report", Kind::Over => "over", Kind::Past => "past" }
     }
 
     /// As its row of the journal says it.
@@ -77,12 +81,19 @@ impl Kind {
             Kind::Declined => "The owner declined",
             Kind::Late => "A card's 7 days passed",
             Kind::Report => "Report closed",
+            Kind::Over => "Expected process ended",
+            Kind::Past => "Expected process past its time",
         }
     }
 
     /// Whether it is the owner's own word: never dropped, never left out.
     fn owners(self) -> bool {
         matches!(self, Kind::Remark | Kind::Card | Kind::Declined)
+    }
+
+    /// Whether it is told whatever became of its session, but not once that was another project's.
+    fn outlives(self) -> bool {
+        matches!(self, Kind::Report | Kind::Over | Kind::Past)
     }
 }
 
@@ -184,9 +195,25 @@ pub(super) fn reported(tx: &Transaction, open: &reports::Open, end: bool, data: 
     raise(tx, &open.project, &event, ops::now()).map(drop)
 }
 
+/// What became of a process that a session of `project` expects, `life` its session, called `title`: `kind`, Over or Past,
+/// told from every other by `of`. No news to a Boss turned on since, or to none.
+pub(super) fn expected(tx: &Transaction, project: &str, (life, title): (i64, &str), kind: Kind, of: String, data: Value, at: i64) -> Result<(), String> {
+    let place: Option<(i64, String)> = tx.query_row("SELECT s.id, l.pane_key FROM session_stays s JOIN session_lives l ON l.id = s.life JOIN boss_seats b ON b.project = s.project AND b.wakes_from <= ?3
+        WHERE s.life = ?1 AND s.project = ?2 ORDER BY s.id DESC LIMIT 1", (life, project, at), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    let Some((stay, key)) = place else { return Ok(()) };
+    let task = tasks_of(tx, project, &key)?.into_iter().next().map(|t| t.id);
+    raise(tx, project, &Event { kind, of, stay: Some(stay), session: Some(title.into()), task, data, at }, ops::now()).map(drop)
+}
+
 /// What tells a turn's end from every other.
 fn turn_of(conversation: i64, turn: &str) -> String {
     format!("{conversation}:{turn}")
+}
+
+/// The end of `turn` may wake `project`'s Boss anew, where its wake was dropped untold: the mark that quieted it is removed
+/// (AC-332).
+pub(super) fn anew(tx: &Transaction, project: &str, conversation: i64, turn: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_wakes SET about = about || ', dropped ' || id WHERE project = ?1 AND about = ?2 AND state = 'gone'", (project, about(Kind::Turn, &turn_of(conversation, turn)))).map(drop).map_err(sql)
 }
 
 /// Whether `project`'s Boss has, or had, a wake for the end of `turn` as its report's.
@@ -257,13 +284,23 @@ pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool
 /// Why `wake` has nothing to tell any more.
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
     let data = &wake.data;
-    if wake.stay.is_some() && wake.kind != Kind::Report && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
+    if wake.kind.outlives() {
+        let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2
+            AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
+        if !there(tx, its, (wake.stay, project))? {
+            return Ok(Some("the session went to another project"));
+        }
+    } else if wake.stay.is_some() && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
         return Ok(Some("the session closed, left the project, or began another conversation"));
     }
     Ok(match wake.kind {
         Kind::Turn => {
             let over = "SELECT EXISTS (SELECT 1 FROM last_turns WHERE conversation = ?1 AND turn = ?2 AND how IS NOT NULL)";
-            (!there(tx, over, (data["conversation"].as_i64(), data["turn"].as_str()))?).then_some("the session went on")
+            if !there(tx, over, (data["conversation"].as_i64(), data["turn"].as_str()))? {
+                Some("the session went on")
+            } else {
+                find::quiet(tx, project, wake.stay, data)?.then_some("what the turn left running is expected")
+            }
         }
         Kind::Asks => {
             let entered = find::entered(tx, project, data["task"].as_str().unwrap_or_default())?;
@@ -274,13 +311,11 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             let held = crate::integrate::held::of(tx, data["task"].as_str().unwrap_or_default())?;
             (held.map(|h| h.commit).as_deref() != data["commit"].as_str()).then_some("the owner released it, or it left the queue")
         }
-        Kind::Report => {
-            // told whatever became of its session, but not once that was another project's
-            let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2
-                AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
-            (!there(tx, its, (wake.stay, project))?).then_some("the session went to another project")
+        Kind::Past => {
+            let until = "SELECT EXISTS (SELECT 1 FROM expected WHERE id = ?1 AND until = ?2)";
+            (!there(tx, until, (data["mark"].as_i64(), data["until"].as_i64()))?).then_some("its mark was moved or removed")
         }
-        Kind::Remark | Kind::Card | Kind::Declined | Kind::Late => None,
+        Kind::Report | Kind::Over | Kind::Remark | Kind::Card | Kind::Declined | Kind::Late => None,
     })
 }
 
@@ -347,6 +382,8 @@ pub(super) fn prune(tx: &Transaction, old: i64) -> Result<usize, String> {
     tx.execute("DELETE FROM boss_wakes WHERE state <> 'waiting' AND at <= ?1", [old]).map_err(sql)
 }
 
+#[cfg(test)]
+mod expected_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 pub(super) mod tests;

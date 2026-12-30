@@ -133,7 +133,7 @@ fn ac162_the_upgrade_marks_the_firings_whose_task_an_agent_took() {
 fn ac327_the_upgrade_holds_what_may_be_the_boss_s_of_the_schedules() {
     let path = crate::testutil::fresh_dir("store-led-schedules").join("kanban.sqlite");
     let mut db = Connection::open(&path).unwrap();
-    upgrade(&mut db, &path, &MIGRATIONS[..93]).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..94]).unwrap();
     db.execute_batch(r#"PRAGMA foreign_keys = OFF;
         INSERT INTO projects (id, name, color, dir, place) VALUES ('api', 'api', 1, '/w', 1), ('own', 'own', 1, '/o', 2);
         INSERT INTO boss_chapters (project, session, cause, began_at) VALUES ('api', 's', 'turned on', 50);

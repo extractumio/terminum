@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The Boss panel at /boss/?project=<id> (terminum-boss.md AC-321), Decisions: the journal's rows by day, newest first,
 // 100 at a time, by filter, each with the owner's remarks; and the seat's state, whatever it is. terminumd writes every
-// row; the page reads them, and sends a remark. Above them the texts kept for sessions that cannot take them now, each
-// with its Cancel (AC-322), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
+// row; the page reads them, and sends a remark. Above them the texts kept for sessions and the processes they leave
+// running (bosskept.js, AC-322, AC-332), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
 // the look it was made in (AC-324) or that it was the owner's turn or Confirm (AC-333); one that answered in the owner's
 // place its question and rule, with Wrong (AC-326). Beside them Measure (bossmeasure.js, AC-329).
 import { exactly } from "./bossact.js";
 import { forYou } from "./bosscards.js";
+import { drawKept } from "./bosskept.js";
 import { measure } from "./bossmeasure.js";
 import { bossUrl } from "./bossmenu.js";
 import { tokenWords } from "./kanbanspend.js";
@@ -146,29 +147,6 @@ function row(r) {
   return box;
 }
 
-/** One text kept for a session: on whom, until when, the words, why the Boss sends it and why it waits; its Cancel. */
-function keptRow(t) {
-  const box = el("article", "bossrow"), error = alertLine();
-  const cancel = button("textkey", "Cancel", async () => {
-    cancel.disabled = true;
-    showError(error, "");
-    try { await api(`${bossUrl(state.project)}/texts/${t.id}`, { method: "DELETE" }); } catch (e) {
-      cancel.disabled = false;
-      return showError(error, e.message);
-    }
-    load();
-  });
-  cancel.setAttribute("aria-label", `Cancel the text for ${t.session}`);
-  box.append(part("div", "bossline1", el("strong", "bosswhom", t.session), el("span", "bosswhen", `until ${stamp(t.until)}`)),
-    el("p", "bosstyped", t.text), ...(t.reason ? [el("p", "bosswhy", t.reason)] : []), el("p", "msay", `It waits: ${t.why}.`), error, cancel);
-  return box;
-}
-
-function drawKept(kept = []) {
-  $("bosskept").hidden = !kept.length;
-  $("bosstexts").replaceChildren(...kept.map(keptRow));
-}
-
 const filters = FILTERS.map(([show, label]) => {
   const key = button("textkey", label, () => { state.show = show; writeQuery(state, KEYS, true); pressed(); load(); });
   key.dataset.show = show;
@@ -221,7 +199,7 @@ async function load(more = false) {
     $("bossmore").hidden = !got.more;
     showError($("bosserr"), "");
     drawSeat(got);
-    drawKept(got.kept);
+    drawKept(got, state.project, () => load());
     if (more) add(rows); else draw();
   } catch (e) {
     if (mine !== loading) return;

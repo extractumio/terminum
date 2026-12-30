@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
-use super::{answers, chapters, led, reports};
+use super::{answers, chapters, expected, led, reports};
 use crate::app::Shared;
 use crate::dispatcher::digest;
 use crate::http::off;
@@ -106,16 +106,19 @@ pub fn settled(tx: &Transaction, saved: &Saved, now: i64) -> Result<(), String> 
 /// What `project`'s Boss kept of a session goes as it leaves for another project.
 fn left(tx: &Transaction, project: &str, life: i64) -> Result<(), String> {
     reports::left(tx, project, life)?;
+    expected::left(tx, project, life)?;
     for table in ["boss_reads", "boss_sessions"] {
         tx.execute(&format!("DELETE FROM {table} WHERE project = ?1 AND life = ?2"), (project, life)).map_err(sql)?;
     }
     Ok(())
 }
 
-/// What closed before `then` goes, but the panes of a Boss's own chapters.
+/// What closed before `then` goes, but the panes of a Boss's own chapters, and what left a process running that is expected
+/// yet, or was over since.
 fn forget(tx: &Transaction, then: i64) -> Result<(), String> {
     tx.execute("DELETE FROM session_lives WHERE NOT EXISTS (SELECT 1 FROM session_stays s WHERE s.life = session_lives.id AND (s.ended_at IS NULL OR s.ended_at >= ?1))
-                AND NOT EXISTS (SELECT 1 FROM conversation_runs r JOIN conversations v ON v.id = r.conversation JOIN boss_chapters c ON c.session = v.session WHERE r.life = session_lives.id)", [then]).map_err(sql)?;
+                AND NOT EXISTS (SELECT 1 FROM conversation_runs r JOIN conversations v ON v.id = r.conversation JOIN boss_chapters c ON c.session = v.session WHERE r.life = session_lives.id)
+                AND NOT EXISTS (SELECT 1 FROM expected e WHERE e.life = session_lives.id AND (e.over_at IS NULL OR e.over_at >= ?1))", [then]).map_err(sql)?;
     of_no_pane(tx).map(drop)
 }
 
@@ -284,7 +287,7 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
             continue;
         }
         if let Some(m) = crate::tmux::turnmark::parse(mark) {
-            let end = if m.over { End::Turn(m.turn, if m.asks { "asks" } else { "ended" }) } else { End::Begun(m.turn) };
+            let end = if m.over { End::Turn(m.turn, if m.asks { "asks" } else if m.failed { "failed" } else { "ended" }) } else { End::Begun(m.turn) };
             over(app, Some(m.agent.into()), Some(m.session), end, Vec::new());
         }
     }
@@ -297,6 +300,7 @@ fn turned(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, running:
         (number, turn, how, at, serde_json::json!(running).to_string())).map_err(sql)?;
     tx.execute("UPDATE conversations SET turned_at = ?2 WHERE id = ?1", (number, at)).map_err(sql)?;
     reports::turned(tx, number, turn, how, running, at)?;
+    expected::turned(tx, number, turn, how.is_some(), at)?;
     super::looks::turned(tx, number, turn, how, at)
 }
 
@@ -325,7 +329,11 @@ pub fn ended(tx: &Transaction, o: &Over) -> Result<(), String> {
     match &o.end {
         End::Turn(turn, how) => turn_stands(tx, number, turn, Some(how), o),
         End::Begun(turn) => turn_stands(tx, number, turn, None, o),
-        End::Agent => reports::gone(tx, number, o.at).and_then(|()| ["last_turns", "quiet_subs"].iter().try_for_each(|table| tx.execute(&format!("DELETE FROM {table} WHERE conversation = ?1"), [number]).map(drop).map_err(sql))),
+        End::Agent => {
+            reports::gone(tx, number, o.at)?;
+            expected::gone(tx, number, o.at)?;
+            ["last_turns", "quiet_subs"].iter().try_for_each(|table| tx.execute(&format!("DELETE FROM {table} WHERE conversation = ?1"), [number]).map(drop).map_err(sql))
+        }
     }
 }
 

@@ -1,26 +1,35 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
--- Whose work it is, kept where it was not (terminum-boss.md AC-326, AC-327).
+-- A session's expected process (terminum-boss.md AC-332).
 
--- Whether a schedule's words may be the Boss's: a session that took its words, or the Boss, made or changed it, and no
--- human saved it since.
-ALTER TABLE schedules ADD COLUMN led INTEGER NOT NULL DEFAULT 0 CHECK (led IN (0, 1));
--- The schedules of before: whether the agent that saved one last had the Boss's words was not kept.
-UPDATE schedules SET led = 1 WHERE author GLOB 'boss:*' OR author <> 'human'
-  AND EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = schedules.project AND c.began_at <= schedules.updated_at);
--- Their firings not started yet, their starts that wait for room, and their runs. A row that cannot be read stops no upgrade.
-UPDATE events SET data = json_set(coalesce(data, '{}'), '$.led', json('true')) WHERE kind = 'why' AND author = 'dispatcher' AND (data IS NULL OR json_valid(data))
-  AND task IN (SELECT f.task FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE s.led = 1 AND f.state = 'made');
-UPDATE run_waits SET body = json_set(body, '$.led', json('true')) WHERE json_valid(body)
-  AND task IN (SELECT f.task FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE s.led = 1);
-UPDATE runs SET led = 1 WHERE led = 0
-  AND id IN (SELECT m.run FROM run_tasks m JOIN schedule_fires f ON f.task = m.task JOIN schedules s ON s.id = f.schedule WHERE s.led = 1);
+-- When each turn of a conversation ran, as its hooks said it, in unix ms: `ended_at` NULL: it runs, or nobody heard it end.
+CREATE TABLE turn_times (
+  conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
+  turn TEXT NOT NULL,
+  began_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  PRIMARY KEY (conversation, turn)
+) WITHOUT ROWID;
+INSERT INTO turn_times (conversation, turn, began_at) SELECT conversation, turn, at FROM last_turns WHERE how IS NULL;
 
--- The file where a queued commit changes the same lines as the commit `carries` names, which its history does not have.
-ALTER TABLE integration_entries ADD COLUMN same_in TEXT;
-
--- What was typed for a text of the Boss's, as the prompt's hook will say it: the digest of its first 8,000 characters, blanks
--- aside; NULL: a run's words, or a mark from before this was kept.
-ALTER TABLE boss_told ADD COLUMN words TEXT;
-
--- When a human last prompted in the session an answer of the Boss's went into: unix seconds.
-ALTER TABLE boss_answers ADD COLUMN prompted_at INTEGER;
+-- What a session of `project` leaves running until a time: `title`, the session's as it was marked; `until` and `past_at`,
+-- when that time was seen to have come, in unix seconds; `procs`: the processes it holds (JSON: pid, start, name), none:
+-- its time alone; `made_at` in unix ms; `conversation`, `turn`: the turn that left them, which wakes nobody; `over_at`
+-- (unix ms): the last of them was seen to have ended.
+CREATE TABLE expected (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+  life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  what TEXT NOT NULL,
+  until INTEGER NOT NULL,
+  by TEXT NOT NULL CHECK (by IN ('session', 'boss')),
+  procs TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  conversation INTEGER REFERENCES conversations ON DELETE SET NULL,
+  turn TEXT,
+  past_at INTEGER,
+  over_at INTEGER
+);
+CREATE INDEX expected_project ON expected (project);
+CREATE INDEX expected_life ON expected (life);
+CREATE INDEX expected_turn ON expected (conversation, turn);

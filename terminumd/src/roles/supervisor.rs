@@ -71,7 +71,7 @@ impl Role {
             return self == Self::Boss;
         }
         match self {
-            Self::Token { .. } if matches!(tool, supervisor::design_gates::RECORD | supervisor::design_gates::BRIEF) => false,
+            Self::Token { .. } if matches!(tool, supervisor::design_gates::RECORD | supervisor::design_gates::BRIEF | crate::boss::expected::EXPECT) => false,
             Self::Manager | Self::Token { manager: true } => true,
             Self::Worker | Self::Token { manager: false } => !super::MANAGER_TOOLS.contains(&tool) && !crate::reports::tools::MANAGERS.contains(&tool)
                 && !crate::feedback::tools::READS.contains(&tool),
