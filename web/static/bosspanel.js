@@ -251,10 +251,11 @@ function pickTab() {
   });
 }
 
-const cards = forYou(() => state.project), numbers = measure(() => state.project, drawSeat);
+const cards = forYou(() => state.project), numbers = measure(() => state.project, inMeasure, drawSeat);
 /** What the tab shown stands on, read anew. */
 function all() {
   pickTab();
+  loading++;                                            // an answer on its way is the other tab's, or an older one
   if (inMeasure()) return numbers.load();
   cards.load();
   load();

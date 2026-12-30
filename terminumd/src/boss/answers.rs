@@ -174,9 +174,9 @@ pub(crate) fn called_off(tx: &Transaction, run: &str) -> Result<bool, String> {
 }
 
 fn record(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place) -> Result<(), String> {
-    tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, session, conversation)
-        SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
-        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, session, conversation, given_at)
+        SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6, ?7 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
+        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation, ops::now())).map(drop).map_err(sql)
 }
 
 /// Run `run`, still starting, ends there: what it was to answer is not answered.
@@ -241,10 +241,11 @@ fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 
-/// How many answers of `project`'s Boss made from `from` up to `to` reached their agent, and how many of them its owner reversed.
+/// How many answers `project`'s Boss gave from `from` up to `to`, a kept one as it was typed, and how many of them its owner
+/// reversed; none whose run did not take its words, or not yet.
 pub(super) fn counted(tx: &Transaction, project: &str, from: i64, to: i64) -> Result<(i64, i64), String> {
-    tx.query_row(&format!("SELECT count(*), count(a.reversed_at) FROM boss_answers a JOIN boss_journal j ON j.id = a.row
-        WHERE a.project = ?1 AND j.at >= ?2 AND j.at < ?3 AND {REACHED}"), (project, from, to), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
+    tx.query_row("SELECT count(*), count(a.reversed_at) FROM boss_answers a WHERE a.project = ?1 AND a.given_at >= ?2 AND a.given_at < ?3
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.run AND r.prompt IS NOT NULL)", (project, from, to), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
 /// What the journal's rows of answers that reached their agent say beside their act, as SQL on `boss_journal`: the question,

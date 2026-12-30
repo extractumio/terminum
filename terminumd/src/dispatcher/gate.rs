@@ -409,12 +409,15 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         Err(e) => return (Err(other(e)), false),
     };
     // a paste no answer came to (the link failed, AC-132) may stand in the box: nothing says tmux did not take it
-    let mut unknown = false;
+    let (mut unknown, mut at) = (false, 0);
     let pasted = match check(false).await {
-        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
-            unknown = client.may_have_gone(&error);
-            other(format!("tmux {} the paste: {error}", if unknown { "did not answer" } else { "did not take" }))
-        }),
+        Ok(()) => {
+            at = crate::inputs::now_ms();
+            guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
+                unknown = client.may_have_gone(&error);
+                other(format!("tmux {} the paste: {error}", if unknown { "did not answer" } else { "did not take" }))
+            })
+        }
         Err(miss) => Err(miss),
     };
     let took = pasted.is_ok() || unknown;
@@ -437,7 +440,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     };
     if let Some((server, _)) = app.tmux.resolve(&key) {
         let words = if entered.is_ok() { format!("{text}<Enter>") } else { text.to_string() };
-        crate::inputs::wrote(app, who, "prompt", &server, pane, &words, entered.as_ref().err().map(Miss::to_string), None);
+        crate::inputs::prompted(app, who, &server, pane, &words, entered.as_ref().err().map(Miss::to_string), took.then_some(at));
     }
     (entered, took)
 }

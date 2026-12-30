@@ -419,12 +419,15 @@ pub fn link(tx: &Transaction, author: &str, id: &str, session: Option<&str>, at:
     log(tx, key, author, "session", &said, None, at).map(|_| ())
 }
 
+/// What an archiving's words begin with; one brought back says it otherwise.
+pub(crate) const ARCHIVED: &str = "Archived by ";
+
 /// Takes a task off the board, or brings it back to where it stood (AC-118).
 pub fn archive(tx: &Transaction, author: &str, id: &str, on: bool, at: i64) -> Result<(), String> {
     let key = key_of(tx, id)?;
     tx.execute("UPDATE tasks SET archived_at = CASE WHEN ?1 THEN ?2 END, updated_at = ?2 WHERE id = ?3", (on, at, &key)).map_err(sql)?;
     let who = user_name(tx, author)?;
-    log(tx, &key, author, "archive", &if on { format!("Archived by {who}") } else { format!("{who} brought it back") }, None, at).map(|_| ())
+    log(tx, &key, author, "archive", &if on { format!("{ARCHIVED}{who}") } else { format!("{who} brought it back") }, None, at).map(|_| ())
 }
 
 /// A human wipes the task's text for good, a secret pasted by mistake (AC-109).

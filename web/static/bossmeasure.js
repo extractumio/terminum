@@ -26,7 +26,7 @@ const ROWS = [
   ["Of them you reversed", null, "answers", (a) => (!a.count ? none("No answer") : { words: a.few ? `${a.reversed} of ${a.count}` : percent(a.reversed / a.count) })],
   ["Its texts within 60 s of your key", "typed into a session where you had just typed on terminum's page: must be none", "texts", (t) => ({ words: `${t.at_a_key} of ${t.count}`, bad: t.at_a_key > 0 })],
   ["Tokens a look", "on average: input, output and what is written to the cache", "looks",
-    (l) => (l.counted == null ? none(l.count ? "Not read" : "No look") : { words: countOf(l.counted), more: `and ${countOf(l.cache_read)} read from the cache` })],
+    (l) => (l.counted == null ? none(l.count ? "Not read" : "No look") : { words: countOf(l.counted), more: `and ${countOf(l.cache_read)} read from the cache${l.read < l.count ? `, in ${l.read} of ${l.count} looks` : ""}` })],
   ["Looks a day", null, "looks", (l, p) => daily(l.a_day, l.count, tenth, p.on)],
   ["Its tokens a day", "all its turns, counted as a look's", "spent", (s, p) => daily(s.a_day, s.count, (n) => countOf(Math.round(n)), p.on)],
   ["Their share of the project's", "of its tokens and those of the runs terminum started; sessions you opened are not counted", "spent",
@@ -44,9 +44,9 @@ function cell(p, of, words) {
 
 /** A column's head: its days, where it begins later than they do, and how many of them the Boss was on. */
 function head(p, words, on_since) {
-  const th = part("th", null, words), days = Math.max(1, Math.round(p.on / DAY));
+  const th = part("th", null, words), whole = p.to - p.from;
   th.scope = "col";
-  const notes = p.on === undefined ? [`up to ${day(on_since)}`] : [p.from === on_since && `from ${day(on_since)}, its first day`, p.to - p.from - p.on > DAY / 2 && `on for ${days} of its days`].filter(Boolean);
+  const notes = p.on === undefined ? [`up to ${day(on_since)}`] : [p.from === on_since && `from ${day(on_since)}, its first day`, whole - p.on > DAY / 20 && (p.on ? `on for ${tenth(p.on / DAY)} of its ${tenth(whole / DAY)} days` : "off all this time")].filter(Boolean);
   th.append(...notes.map((n) => el("small", null, n)));
   return th;
 }
@@ -64,20 +64,21 @@ function table({ on_since, periods, before }) {
     part("thead", null, part("tr", null, what, ...cols.map((p, n) => head(p, names[n], on_since)))), part("tbody", null, ...rows));
 }
 
-/** The tab of `project`'s panel; `load()` reads it anew and tells `seat` what terminumd says of it. */
-export function measure(project, seat) {
-  let shownFor = null;
+/** The tab of `project`'s panel; `load()` reads it anew and tells `seat` what terminumd says of it. An answer that comes
+ *  after a newer reading, or once the tab is not `shown`, is dropped. */
+export function measure(project, shown, seat) {
+  let shownFor = null, readings = 0;
   async function load() {
-    const id = project();
+    const id = project(), mine = ++readings, late = () => mine !== readings || !shown();
     try {
       const got = await api(`${bossUrl(id)}/measure`);
-      if (id !== project()) return;
+      if (late()) return;
       showError($("bossmeasureerr"), "");
       seat(got);
       $("bossnumbers").replaceChildren(got.on_since == null ? el("p", "msay", "There is nothing to measure: this project's Boss was never turned on.") : table(got));
       shownFor = id;
     } catch (e) {
-      if (id !== project()) return;
+      if (late()) return;
       showError($("bossmeasureerr"), `The numbers could not be read: ${e.message}`);
       if (shownFor !== id) $("bossnumbers").replaceChildren();
     }

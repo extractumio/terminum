@@ -43,7 +43,7 @@ async function theCalls(browser, name, size, device) {
         Object.assign(is(+id), { answer: how === "confirm" ? "Confirmed." : "Declined: not run.", answered_at: NOW });
         Object.assign(is(+id).act, how === "confirm" ? { how: "confirmed", outcome: "done", result: "Haiku is in the pool." } : { how: "declined" });
       }
-      return json(r, { cards: [...state.cards].sort((a, b) => (a.answer !== null) - (b.answer !== null)) });
+      return json(r, { cards: [...state.cards].sort((a, b) => (a.answer !== null) - (b.answer !== null)), tasks: [] });
     });
     await page.goto(`${ORIGIN}/boss/?project=b#foryou`);
     await page.waitForSelector(".bosscard pre");

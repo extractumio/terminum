@@ -72,6 +72,8 @@ pub struct Boss {
     soon: Notify,
     /// a seat's pane, while its Boss is on or its agent is ending: its project
     panes: Mutex<HashMap<String, String>>,
+    /// one reading of the seats at a time, until the rows have it: an older one never replaces a newer
+    reading: tokio::sync::Mutex<()>,
     /// a project's seat as its row shows it (row.rs)
     rows: Mutex<HashMap<String, Value>>,
     /// a seat's agent that asks something of its own before it starts, by project
@@ -249,6 +251,7 @@ async fn beat(app: &Shared) -> Result<bool, String> {
 
 /// The seats as they stand and the panes kept texts wait for, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
+    let _turn = app.boss.reading.lock().await;
     let (seats, waits, counts) = snapshot(app, |tx| {
         let seats = seat::all(tx)?;
         let counts = row::counted(tx, &seats, ops::now())?;

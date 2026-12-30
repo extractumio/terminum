@@ -66,6 +66,12 @@ pub(crate) fn human_cards() -> String {
     format!("t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL AND {} AND {} = t.status", needs_human(), super::query::COLUMN)
 }
 
+/// `project`'s tasks in WAIT FOR HUMAN, as the Kanban key counts them: ID and title, the one that waits longest first.
+pub(crate) fn waiting_in(tx: &Transaction, project: &str) -> Result<Vec<serde_json::Value>, String> {
+    rows(tx, &format!("SELECT t.slug, t.title FROM tasks t WHERE +t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND {} ORDER BY t.updated_at, t.number", human_cards()), [project],
+        |r| Ok(serde_json::json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?})))
+}
+
 /// WAIT FOR HUMAN and FAILED, or only task `one` (its store key) of them; the reason is the one its mover gave with
 /// that move, else the move's own words (who moved it), never a later note (a human's choice of agent).
 fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {

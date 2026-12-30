@@ -2,11 +2,12 @@
 // The Boss panel's For you (terminum-boss.md AC-326): each question the Boss asks its owner, open first, in the shape of an
 // agent's question: what it is about, why a person decides, what the Boss recommends, the other options, what happens
 // with no answer. One press answers, or the owner's own words; what is typed goes with either. One that holds a call has its
-// presses instead (bossact.js, AC-333). Then the answered ones.
+// presses instead (bossact.js, AC-333). Then the project's tasks that wait for him on the board (AC-328), and the answered ones.
 import { became, pressable } from "./bossact.js";
 import { bossUrl } from "./bossmenu.js";
 import { alertLine, button, onSend, showError, stamp } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
+import { taskUrl } from "./tasklink.js";
 import { $, api } from "./msgpage.js";
 
 /** What is typed on a card and not sent, by its ID; kept while the page is open, over a list read anew and an answer of
@@ -76,12 +77,15 @@ const closed = (card) => part("article", "bossrow", part("div", "bossline1", el(
 
 /** The part of `project`'s panel; `load()` reads it anew. A list that says what is shown already is not drawn again. */
 export function forYou(project) {
+  let tasks = [];
   function draw(cards) {
-    const now = JSON.stringify([project(), cards]);
+    const now = JSON.stringify([project(), cards, tasks]);
     if (now === drawn) return;
     drawn = now;
     const [asked, over] = [cards.filter((c) => c.answer === null), cards.filter((c) => c.answer !== null)];
-    $("bosscards").replaceChildren(...(asked.length ? asked.map((c) => open(project(), c, draw, load)) : [el("p", "msay", "Nothing waits for you.")]));
+    $("bosscards").replaceChildren(...(asked.length || tasks.length ? asked.map((c) => open(project(), c, draw, load)) : [el("p", "msay", "Nothing waits for you.")]));
+    $("bosstasks").hidden = !tasks.length;
+    $("bosstasks").replaceChildren(el("h3", null, "Tasks in WAIT FOR HUMAN"), part("ul", "bossoptions", ...tasks.map((t) => part("li", null, Object.assign(el("a", "linklike", `${t.id} ${t.title}`), { href: taskUrl(t.id) })))));
     $("bossanswered").hidden = !over.length;
     if (over.some(unsent)) $("bossanswered").open = true;
     $("bosspast").replaceChildren(...over.map(closed));
@@ -89,8 +93,9 @@ export function forYou(project) {
   async function load() {
     const id = project();
     try {
-      const { cards } = await api(`${bossUrl(id)}/cards`);
+      const { cards, tasks: waiting } = await api(`${bossUrl(id)}/cards`);
       if (id !== project()) return;
+      tasks = waiting;
       showError($("bosscarderr"), "");
       draw(cards);
     } catch (e) { showError($("bosscarderr"), `The questions could not be read: ${e.message}`); }

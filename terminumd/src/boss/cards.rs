@@ -19,7 +19,7 @@ use crate::roles::bossact;
 use crate::plans::rules::clean;
 use crate::tasks::api::{answer, snapshot, store};
 use crate::tasks::cron::stamp;
-use crate::tasks::marks::read_later;
+use crate::tasks::marks::{self, read_later};
 use crate::tasks::ops::{self, sql};
 
 /// The most characters a field holds, and an option; how many options a card has.
@@ -158,10 +158,10 @@ fn answer_it(tx: &Transaction, project: &str, card: i64, said: &str, at: i64) ->
     wakes::answered(tx, project, card, &about, &said, at)
 }
 
-/// `project`'s cards as the panel reads them.
+/// `project`'s cards as the panel reads them, and the tasks that wait for its owner with them (AC-328).
 pub(super) async fn listed(app: &Shared, project: String) -> Result<Value, String> {
     let found = app.tasks.journal_found();
-    snapshot(app, move |tx| Ok(json!({"cards": list(tx, &project, found)?}))).await
+    snapshot(app, move |tx| Ok(json!({"cards": list(tx, &project, found)?, "tasks": marks::waiting_in(tx, &project)?}))).await
 }
 
 /// The answer to a press on a card: the cards as they stand after it, or why it did not count.

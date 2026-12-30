@@ -27,7 +27,7 @@ const seen = (page) => page.evaluate(() => {
 async function theCards(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile;
   const f = await openPage(browser, { device }), { page } = f;
-  const state = { cards: structuredClone([card(5), LONG, OVER]), rows: [row(9), row(8, { answer: { ...ANSWER, reversed: "answered by the owner" } }), row(7, { answer: null })], fail: null, unread: null }, asked = [];
+  const state = { cards: structuredClone([card(5), LONG, OVER]), rows: [row(9), row(8, { answer: { ...ANSWER, reversed: "answered by the owner" } }), row(7, { answer: null })], tasks: [], fail: null, unread: null }, asked = [];
   let theme = THEME;
   const listed = () => [...state.cards].sort((a, b) => (a.answer !== null) - (b.answer !== null));
   try {
@@ -40,7 +40,7 @@ async function theCards(browser, name, size, device) {
       if (path.startsWith("journal/")) { state.rows.find((x) => `journal/${x.id}/wrong` === path).answer = { ...ANSWER, reversed: "marked wrong" }; return json(r, { reversed: 9 }); }
       if (state.unread) return json(r, { error: state.unread }, 400);
       if (posts) Object.assign(state.cards.find((c) => `cards/${c.id}` === path), { answer: req.postDataJSON().answer, answered_at: NOW });
-      return json(r, { cards: listed() });
+      return json(r, { cards: listed(), tasks: state.tasks });
     });
     await page.goto(`${ORIGIN}/boss/?project=b#foryou`);
     await page.waitForSelector(".bosscard");
@@ -83,6 +83,16 @@ async function theCards(browser, name, size, device) {
     Object.assign(state.cards.find((c) => c.id === LONG.id), { answer: "Theirs.", answered_at: NOW });
     await last.press("Control+Enter");
     check(`AC-326 ${at} Ctrl+Enter sends the owner's words; one answered elsewhere first shows that answer`, await until(async () => (await seen(page)).none === "Nothing waits for you.", 3000) && JSON.stringify(asked.at(-1)) === JSON.stringify(["cards/4", { answer: "Mine." }]) && (await page.innerText("#bosspast")).includes("Theirs."), JSON.stringify(await seen(page)));
+    // AC-328: the row's "waits for you" leads here, so the tasks it counts stand here too
+    const tasks = () => page.evaluate(() => ({ links: [...document.querySelectorAll("#bosstasks a")].filter((a) => a.offsetWidth).map((a) => [a.textContent, a.getAttribute("href")]), none: document.querySelector("#bosscards > .msay")?.textContent ?? "", wide: document.documentElement.scrollWidth <= innerWidth }));
+    state.tasks = [{ id: "BILL-12", title: "<b>Which</b> rate " + "a".repeat(200) }, { id: "BILL-13", title: "Round up?" }];
+    await page.click("#bossagain");
+    const listedTasks = await until(async () => (await tasks()).links.length === 2, 3000), waiting = await tasks();
+    check(`AC-328 ${at} For you lists the tasks that wait for the owner too, each with its link, and does not say that nothing waits`, listedTasks && waiting.links[0][0].startsWith("BILL-12 <b>Which</b>") && waiting.links[1].join() === "BILL-13 Round up?,/kanban/BILL-13" && !waiting.none && waiting.wide, JSON.stringify(waiting));
+    await shot(page, `boss-cards-tasks-${name}-${size}`);
+    state.tasks = [];
+    await page.click("#bossagain");
+    check(`AC-328 ${at} with none it says that nothing waits`, await until(async () => { const t = await tasks(); return !t.links.length && t.none === "Nothing waits for you."; }, 3000), JSON.stringify(await tasks()));
     const beside = page.locator("#bosspast .bossrow", { hasText: "Theirs." });
     const besides = await beside.innerText();
     await beside.scrollIntoViewIfNeeded();

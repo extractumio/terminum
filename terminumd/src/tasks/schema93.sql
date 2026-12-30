@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 -- What a project's Boss is judged by (terminum-boss.md AC-329). A row of its spending is what its conversation's total grew
--- by, as its hooks report it; the seat says when its Boss was first turned on, and since when its tokens are counted.
+-- by, as its hooks report it; the seat says when its Boss was first turned on, and since when its
+-- tokens, and its texts beside a human's keys, are counted: the input log's typed rows end at their last key from now on.
 CREATE TABLE boss_usage (
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
@@ -19,8 +20,14 @@ CREATE INDEX boss_usage_conversation ON boss_usage (conversation);
 CREATE INDEX inputs_boss ON inputs (project, at) WHERE sender = 'boss';
 
 ALTER TABLE boss_seats ADD COLUMN first_on INTEGER;
-ALTER TABLE boss_seats ADD COLUMN spent_from INTEGER;
-UPDATE boss_seats SET first_on = coalesce(
-  (SELECT min(j.at) FROM boss_journal j WHERE j.project = boss_seats.project AND j.kind = 'seat' AND j.what = 'Turned on'),
-  (SELECT min(c.began_at) FROM boss_chapters c WHERE c.project = boss_seats.project), started_at);
-UPDATE boss_seats SET spent_from = unixepoch() WHERE first_on IS NOT NULL;
+ALTER TABLE boss_seats ADD COLUMN counted_from INTEGER;
+-- the earliest trace of it: the journal keeps its presses 180 days, the chapters stay
+UPDATE boss_seats SET first_on = (SELECT min(at) FROM (
+  SELECT j.at FROM boss_journal j WHERE j.project = boss_seats.project AND j.kind = 'seat' AND j.what = 'Turned on'
+  UNION ALL SELECT c.began_at FROM boss_chapters c WHERE c.project = boss_seats.project
+  UNION ALL SELECT boss_seats.started_at));
+UPDATE boss_seats SET counted_from = unixepoch() WHERE first_on IS NOT NULL;
+
+-- When an answer in the owner's place went to its agent; a kept one is given long after its call.
+ALTER TABLE boss_answers ADD COLUMN given_at INTEGER;
+UPDATE boss_answers SET given_at = (SELECT at FROM boss_journal WHERE id = boss_answers.row);

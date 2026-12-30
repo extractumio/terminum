@@ -115,7 +115,7 @@ async function thePanel(browser, name, size, device) {
       state.kept = state.kept.filter((t) => String(t.id) !== id);
       return json(r, { cancelled: Number(id) });
     });
-    await page.route("**/api/task-projects/b/boss/cards", (r) => json(r, { cards: [] }));   // e2e_bosscards.mjs
+    await page.route("**/api/task-projects/b/boss/cards", (r) => json(r, { cards: [], tasks: [] }));   // e2e_bosscards.mjs
     await page.goto(`${ORIGIN}/boss/?project=b`);
     await page.waitForSelector(".bossrow");
     const all = await seen(page), [sent, stopped, partly, cut] = all.rows;

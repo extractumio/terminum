@@ -14,18 +14,18 @@ const TOLD = {
   name: "Billing", row: { state: "on", says: "" }, on_since: ON,
   periods: [
     period(7, NOW - 7 * DAY, 7 * DAY, { waits: { count: 3, median: 1500, longest: 26 * 3600, over_day: 1, since: null }, answers: { count: 4, reversed: 1, few: true }, texts: { count: 12, at_a_key: 0, since: null },
-      looks: { count: 98, counted: 1501, cache_read: 45_001, a_day: 14 }, spent: { count: 7000, a_day: 1000, share: 0.25, since: null } }),
+      looks: { count: 98, read: 98, counted: 1501, cache_read: 45_001, a_day: 14 }, spent: { count: 7000, a_day: 1000, share: 0.25, since: null } }),
     period(28, ON, 8 * DAY, { waits: { count: 5, median: 4 * 3600, longest: 6 * DAY, over_day: 2, since: null }, answers: { count: 40, reversed: 5, few: false }, texts: { count: 30, at_a_key: 2, since: ON + DAY },
-      looks: { count: 20, counted: 990, cache_read: 12, a_day: 2.5 }, spent: { count: 8, a_day: 1, share: 0.004, since: ON + 2 * DAY } }),
+      looks: { count: 20, read: 19, counted: 990, cache_read: 12, a_day: 2.5 }, spent: { count: 8, a_day: 1, share: 0.004, since: ON + 2 * DAY } }),
   ],
   before: { days: 28, waits: { count: 2, median: 5 * DAY, longest: 5 * DAY, over_day: 1, since: null } },
 };
-const NOTHING = { waits: null, answers: { count: 0, reversed: 0, few: true }, texts: null, looks: { count: 0, counted: null, cache_read: null, a_day: null }, spent: null };
+const NOTHING = { waits: null, answers: { count: 0, reversed: 0, few: true }, texts: null, looks: { count: 0, read: 0, counted: null, cache_read: null, a_day: null }, spent: null };
 /** Turned on an hour ago, before terminum kept anything of the project. */
 const YOUNG = { ...TOLD, on_since: NOW - 3600, periods: [7, 28].map((days) => period(days, NOW - 3600, 3600, NOTHING)), before: { days: 28, waits: null } };
 const WANT = [
   ["25 min", "4.0 h", "5.0 days"], ["26.0 h", "6.0 days", "5.0 days"], ["1 of 3", "2 of 5", "1 of 2"], ["4", "40", "–"], ["1 of 4", "13%", "–"],
-  ["0 of 12", `2 of 30|since ${day(ON + DAY)}`, "–"], ["1.5k|and 45k read from the cache", "990|and 12 read from the cache", "–"], ["14", "2.5", "–"],
+  ["0 of 12", `2 of 30|since ${day(ON + DAY)}`, "–"], ["1.5k|and 45k read from the cache", "990|and 12 read from the cache, in 19 of 20 looks", "–"], ["14", "2.5", "–"],
   ["1k", `1|since ${day(ON + 2 * DAY)}`, "–"], ["25%", `under 1%|since ${day(ON + 2 * DAY)}`, "–"],
 ];
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
@@ -44,14 +44,15 @@ const seen = (page) => page.evaluate(() => {
 
 async function theMeasure(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile, f = await openPage(browser, { device }), { page } = f;
-  const state = { told: TOLD, fail: null }, asked = [];
+  const state = { told: TOLD, fail: null, hold: null }, asked = [];
   try {
     await page.route("**/api/messages/meta", (r) => json(r, { projects: [{ id: "b", name: "Billing", color: 0 }], theme: THEME }));
-    await page.route("**/api/task-projects/b/boss/**", (r) => {
-      const what = new URL(r.request().url()).pathname.split("/").at(-1);
+    await page.route("**/api/task-projects/b/boss/**", async (r) => {
+      const what = new URL(r.request().url()).pathname.split("/").at(-1), { hold, told } = state;
       asked.push(what);
+      if (what === "measure" && hold) { await hold; return json(r, told); }
       if (what === "measure") return state.fail ? json(r, { error: state.fail }, 400) : json(r, state.told);
-      return json(r, what === "cards" ? { cards: [] } : { name: "Billing", rows: [], more: false, row: TOLD.row, kept: [] });
+      return json(r, what === "cards" ? { cards: [], tasks: [] } : { name: "Billing", rows: [], more: false, row: TOLD.row, kept: [] });
     });
     await page.goto(`${ORIGIN}/boss/?project=b`);
     await until(async () => (await seen(page)).state, 3000);
@@ -62,7 +63,7 @@ async function theMeasure(browser, name, size, device) {
     const now = await seen(page);
     check(`AC-329 ${at} Measure stands alone, at an address of its own, under the seat's state`, now.shown && !now.decisions && page.url().includes("tab=measure") && now.title === "Billing · Boss" && now.state === "The Boss is on.", JSON.stringify([page.url(), now.state, now.title]));
     check(`AC-329 ${at} the last 7 and 28 days stand beside the 28 before the Boss, each saying where it begins and how long the Boss was on`,
-      JSON.stringify(now.head) === JSON.stringify(["What is counted", "Last 7 days", `Last 28 days|from ${day(ON)}, its first day|on for 8 of its days`, `28 days before the Boss|up to ${day(ON)}`]), JSON.stringify(now.head));
+      JSON.stringify(now.head) === JSON.stringify(["What is counted", "Last 7 days", `Last 28 days|from ${day(ON)}, its first day|on for 8 of its 10 days`, `28 days before the Boss|up to ${day(ON)}`]), JSON.stringify(now.head));
     WANT.forEach((want, n) => check(`AC-329 ${at} ${now.names[n]}: ${want.join(" / ")}`, now.rows[n]?.join(" / ") === want.join(" / "), JSON.stringify(now.rows[n])));
     check(`AC-329 ${at} only a text typed at a human's key is alarming, and no price is shown`, now.bad.join() === "2 of 30" && now.rows.length === WANT.length && !/[$€]|cost|price/i.test(now.text), JSON.stringify(now.bad));
     check(`AC-329 ${at} the table fits`, now.fits);
@@ -72,6 +73,17 @@ async function theMeasure(browser, name, size, device) {
     await until(async () => (await seen(page)).rows[0]?.[0] === "Not known", 3000);
     const young = await seen(page);
     check(`AC-329 ${at} a number with no source says so and is never a zero`, [0, 5, 8, 9].every((n) => young.rows[n].slice(0, 2).join() === "Not known,Not known") && young.rows[0][2] === "Not known" && young.rows[4][0] === "No answer" && young.rows[6][0] === "No look" && young.rows[7][0] === "0|so far, in under a day", JSON.stringify(young.rows));
+    // two readings answered in the other order: the older one, of another state, comes last
+    let answer;
+    Object.assign(state, { hold: new Promise((done) => { answer = done; }), told: { ...TOLD, row: { state: "stopped", says: "Too late" } } });
+    await page.click("#bossagain");
+    Object.assign(state, { hold: null, told: { ...YOUNG, periods: YOUNG.periods.map((p) => ({ ...p, from: ON - DAY, on: 0 })) } });
+    await page.click("#bossagain");
+    await until(async () => /off all this time/.test((await seen(page)).text), 3000);
+    answer();
+    await page.waitForTimeout(200);
+    const last = await seen(page);
+    check(`AC-329 ${at} a period the Boss was off in says so, and an older answer come late changes nothing`, last.head[1] === "Last 7 days|off all this time" && last.rows[7][0] === "The Boss was off" && last.state === "The Boss is on.", JSON.stringify([last.head, last.state]));
     state.fail = "The tasks' store is busy.";
     await page.click("#bossagain");
     check(`AC-329 ${at} a failed read says so and keeps what was read`, await until(async () => (await seen(page)).error.includes(state.fail), 3000) && (await seen(page)).rows.length === WANT.length, (await seen(page)).error);

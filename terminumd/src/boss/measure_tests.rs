@@ -25,7 +25,7 @@ fn run(tx: &Transaction, statement: &str) -> Result<(), String> {
 fn judged(tag: &str) -> Store {
     let s = billing(&format!("measure-{tag}"));
     s.with(|tx| {
-        run(tx, &format!("INSERT INTO boss_seats (project, state, first_on, spent_from, started_at) VALUES ('b', 'on', {ON}, {ON}, {ON})"))?;
+        run(tx, &format!("INSERT INTO boss_seats (project, state, first_on, counted_from, started_at) VALUES ('b', 'on', {ON}, {ON}, {ON})"))?;
         journal::seat(tx, "b", "Turned on", "by the owner", ON)
     }).unwrap();
     s
@@ -61,7 +61,12 @@ fn ac329_the_waits_for_a_human_of_each_period() {
         let again = stay("twice", NOW - 2 * DAY, Some(NOW - 2 * DAY + HOUR / 2))?;
         ops::move_to(tx, DISPATCHER, &again.id, "WAIT FOR HUMAN", NOW - 26 * HOUR)?;
         let gone = stay("archived as it waited", NOW - 3 * DAY, None)?;
-        ops::archive(tx, HUMAN, &gone.id, true, NOW - 3 * DAY + HOUR)
+        ops::archive(tx, HUMAN, &gone.id, true, NOW - 3 * DAY + HOUR)?;
+        // moved on in the archive, so nothing of it waits as it comes back
+        let done = stay("archived, then done", ON - 60 * DAY, None)?;
+        ops::archive(tx, HUMAN, &done.id, true, ON - 60 * DAY + 1)?;
+        ops::move_to(tx, HUMAN, &done.id, "DONE", ON - 60 * DAY + 2)?;
+        ops::archive(tx, HUMAN, &done.id, false, NOW - DAY)
     }).unwrap();
     let told = told(&s);
     let [week, month] = both(&told, "waits");
@@ -69,6 +74,29 @@ fn ac329_the_waits_for_a_human_of_each_period() {
     assert_eq!(month, json!({"count": 5, "median": 4 * HOUR, "longest": 6 * DAY, "over_day": 2, "since": null}));
     assert_eq!(told["before"]["waits"], json!({"count": 2, "median": 5 * DAY, "longest": 5 * DAY, "over_day": 1, "since": null}), "up to the Boss's first day, no later");
     assert_eq!([0, 1].map(|n| told["periods"][n]["from"].as_i64().unwrap()), [NOW - 7 * DAY, ON], "no period begins before the Boss");
+}
+
+#[test]
+fn ac329_a_task_brought_back_or_moved_here_as_it_waits_waits_anew() {
+    let s = judged("anew");
+    s.with(|tx| {
+        let back = task(tx, "brought back", NOW - 6 * DAY)?;
+        ops::move_to(tx, DISPATCHER, &back.id, "WAIT FOR HUMAN", NOW - 5 * DAY)?;
+        ops::archive(tx, HUMAN, &back.id, true, NOW - 5 * DAY + HOUR)?;
+        ops::archive(tx, HUMAN, &back.id, false, NOW - 25 * HOUR)
+    }).unwrap();
+    let [week, _] = both(&told(&s), "waits");
+    assert_eq!(week, json!({"count": 2, "median": 25 * HOUR, "longest": 25 * HOUR, "over_day": 1, "since": NOW - 6 * DAY}), "the time in the archive is no wait");
+    // another project's task, which waited there for a month, comes here
+    let s = judged("moved");
+    s.with(|tx| {
+        let theirs = ops::create(tx, HUMAN, NewTask { title: "another's".into(), project: Some("n".into()), ..Default::default() }, ON - 40 * DAY)?;
+        ops::move_to(tx, DISPATCHER, &theirs.id, "WAIT FOR HUMAN", ON - 30 * DAY)?;
+        ops::change_project(tx, HUMAN, &theirs.id, "b", None, NOW - 26 * HOUR).map(drop)
+    }).unwrap();
+    let told = told(&s);
+    assert_eq!(told["periods"][0]["waits"], json!({"count": 1, "median": 26 * HOUR, "longest": 26 * HOUR, "over_day": 1, "since": NOW - 26 * HOUR}), "it waits for this project's owner since it came");
+    assert_eq!(told["before"]["waits"], Value::Null, "and says nothing of the time before");
 }
 
 #[test]
@@ -83,7 +111,7 @@ fn ac329_a_number_with_no_source_is_none_and_never_a_zero() {
     // each source began within the longer period
     s.with(|tx| {
         task(tx, "first", ON + DAY)?;
-        run(tx, &format!("UPDATE boss_seats SET spent_from = {}; INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, version) VALUES ({at}, {at}, 'human', 'page', 'typed', 'ls', 2, 'x', '1')", ON + DAY, at = (ON + DAY) * 1000))?;
+        run(tx, &format!("UPDATE boss_seats SET counted_from = {}; INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, version) VALUES ({at}, {at}, 'human', 'page', 'typed', 'ls', 2, 'x', '1')", ON + DAY, at = (ON + DAY) * 1000))?;
         grew(tx, "b", "s1", Totals { input: 10, output: 1, ..Totals::default() }, NOW - DAY)
     }).unwrap();
     let told = told(&s);
@@ -93,6 +121,8 @@ fn ac329_a_number_with_no_source_is_none_and_never_a_zero() {
     }
     assert_eq!((told["periods"][1]["waits"]["count"].as_i64(), told["periods"][1]["waits"]["median"].clone()), (Some(0), Value::Null), "no wait is a count of none, with no length");
     assert_eq!(told["before"]["waits"], Value::Null, "the project had no board then");
+    // the input log goes on, and holds nothing of the last week
+    assert_eq!((told["periods"][0]["texts"].clone(), told["periods"][1]["texts"]["count"].as_i64()), (Value::Null, Some(0)));
     // one that never had a Boss
     assert_eq!(s.with(|tx| numbers(tx, "n", NOW)).unwrap(), json!({"on_since": null}));
 }
@@ -100,16 +130,21 @@ fn ac329_a_number_with_no_source_is_none_and_never_a_zero() {
 #[test]
 fn ac329_the_answers_and_those_the_owner_reversed() {
     let s = judged("answers");
-    let answer = |at: i64, how: Option<&'static str>| s.with(move |tx| {
+    // called at `called`, given at `given`, by run `by`
+    let answer = |called: i64, given: i64, by: Option<&'static str>, how: Option<&'static str>| s.with(move |tx| {
         let t = task(tx, "asked", ON)?;
-        let row = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "run_task", ..Default::default() }, at)?;
-        tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, reversed_at, how) VALUES (?1, 'b', ?2, 'q', 'r', ?3, ?4)", (row, t.key, how.map(|_| NOW), how)).map(drop).map_err(sql)
+        let row = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "run_task", ..Default::default() }, called)?;
+        tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, given_at, reversed_at, how) VALUES (?1, 'b', ?2, 'q', 'r', ?3, ?4, ?5, ?6)", (row, t.key, by, given, how.map(|_| NOW), how)).map(drop).map_err(sql)
     }).unwrap();
-    for (at, how) in [(NOW - 8 * DAY, None), (NOW - DAY, None), (NOW - DAY, Some("marked wrong")), (NOW - HOUR, None), (NOW - HOUR, None)] {
-        answer(at, how);
+    s.with(|tx| run(tx, "INSERT INTO runs (id, project, agent_id, kind, command, folder, state, prompt) VALUES ('took', 'b', 'a', 'claude', 'claude', '/w', 'closed', NULL), ('starts', 'b', 'a', 'claude', 'claude', '/w', 'starting', 'Go on'), ('gone', 'b', 'a', 'claude', 'claude', '/w', 'gone', 'Go on')")).unwrap();
+    for (at, how) in [(NOW - 8 * DAY, None), (NOW - DAY, None), (NOW - DAY, Some("marked wrong")), (NOW - HOUR, None)] {
+        answer(at, at, None, how);
     }
-    assert_eq!(both(&told(&s), "answers"), [json!({"count": 4, "reversed": 1, "few": true}), json!({"count": 5, "reversed": 1, "few": true})]);
-    (0..6).for_each(|_| answer(NOW - HOUR, None));
+    answer(NOW - 7 * DAY - HOUR, NOW - 7 * DAY + HOUR, Some("took"), None);          // kept, and typed two hours later
+    answer(NOW - HOUR, NOW - HOUR, Some("starts"), None);
+    answer(NOW - HOUR, NOW - HOUR, Some("gone"), None);
+    assert_eq!(both(&told(&s), "answers"), [json!({"count": 4, "reversed": 1, "few": true}), json!({"count": 5, "reversed": 1, "few": true})], "by when each was given; none whose words did not go in");
+    (0..6).for_each(|_| answer(NOW - HOUR, NOW - HOUR, None, None));
     assert_eq!(both(&told(&s), "answers"), [json!({"count": 10, "reversed": 1, "few": false}), json!({"count": 11, "reversed": 1, "few": false})], "from ten on, a share");
 }
 
@@ -137,9 +172,17 @@ fn ac329_a_text_within_a_minute_of_a_human_s_key_in_its_pane() {
             wrote(at, at, crate::inputs::BOSS, "prompt", PANE, project)?;
         }
         let at = (NOW - 8 * DAY) * 1000;
-        wrote(at, at, crate::inputs::BOSS, "prompt", PANE, "b")
+        wrote(at, at, crate::inputs::BOSS, "prompt", PANE, "b")?;
+        // one a human's key kept out: tmux took nothing of it
+        let at = (NOW - 2 * DAY) * 1000;
+        wrote(at - 100, at - 100, HUMAN, "typed", PANE, "b")?;
+        wrote(at, at, crate::inputs::BOSS, "prompt", PANE, "b")?;
+        run(tx, &format!("UPDATE inputs SET bytes = 0 WHERE at = {at}"))
     }).unwrap();
     assert_eq!(both(&told(&s), "texts"), [json!({"count": 6, "at_a_key": 2, "since": null}), json!({"count": 7, "at_a_key": 2, "since": null})]);
+    // a Boss from before the update: the rows written until then ended when the silence was noticed, no key's time
+    s.with(|tx| run(tx, &format!("UPDATE boss_seats SET counted_from = {}", NOW - HOUR))).unwrap();
+    assert_eq!(both(&told(&s), "texts"), [Value::Null, Value::Null], "nothing was logged since");
 }
 
 #[test]
@@ -164,7 +207,7 @@ fn ac329_the_tokens_of_a_look_and_of_a_day_and_their_share() {
     }).unwrap();
     let told = told(&s);
     let [week, month] = both(&told, "looks");
-    assert_eq!((week["count"].as_i64(), week["counted"].as_i64(), week["cache_read"].as_i64()), (Some(3), Some(1_501), Some(45_001)), "on average, of those whose tokens were read");
+    assert_eq!((week["count"].as_i64(), week["read"].as_i64(), week["counted"].as_i64(), week["cache_read"].as_i64()), (Some(3), Some(2), Some(1_501), Some(45_001)), "on average, of those whose tokens were read");
     assert_eq!((week["a_day"].as_f64(), month["a_day"].as_f64()), (Some(3.0 / 7.0), Some(0.4)), "over the days it was on");
     let [week, month] = both(&told, "spent");
     assert_eq!((week["count"].as_i64(), week["a_day"].as_f64(), week["share"].as_f64()), (Some(7_000), Some(1_000.0), Some(0.25)));
@@ -174,22 +217,22 @@ fn ac329_the_tokens_of_a_look_and_of_a_day_and_their_share() {
 #[test]
 fn ac329_a_day_s_numbers_count_the_time_it_was_on() {
     let span = Span { from: ON, to: NOW };
-    assert_eq!(on_for(ON, &[(ON, true)], span), 10 * DAY);
-    assert_eq!(on_for(ON, &[(ON, true), (ON + DAY, false), (ON + 4 * DAY, true)], span), 7 * DAY);
-    assert_eq!(on_for(ON, &[(ON, true), (ON + DAY, false)], Span { from: NOW - 7 * DAY, to: NOW }), 0, "off all through the week");
-    assert_eq!(on_for(ON - 200 * DAY, &[], span), 10 * DAY, "the press is older than the journal");
-    assert_eq!(on_for(ON - 200 * DAY, &[(ON + DAY, false)], span), DAY);
+    assert_eq!(on_for(ON, &[(ON, true)], true, span), 10 * DAY);
+    assert_eq!(on_for(ON, &[(ON, true), (ON + DAY, false), (ON + 4 * DAY, true)], true, span), 7 * DAY);
+    assert_eq!(on_for(ON, &[(ON, true), (ON + DAY, false)], false, Span { from: NOW - 7 * DAY, to: NOW }), 0, "off all through the week");
+    assert_eq!([true, false].map(|is_on| on_for(ON - 200 * DAY, &[], is_on, span)), [10 * DAY, 0], "its presses are older than the journal: it is what it is now");
+    assert_eq!(on_for(ON - 200 * DAY, &[(ON + DAY, false)], false, span), DAY);
     assert_eq!((a_day(5, DAY - 1), a_day(5, DAY)), (None, Some(5.0)), "some hours say nothing of a day");
 }
 
 #[test]
 fn ac329_its_days_begin_as_it_is_first_turned_on() {
     let s = billing("measure-first");
-    let first = || s.with(|tx| tx.query_row("SELECT first_on, spent_from FROM boss_seats WHERE project = 'b'", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))).map_err(sql)).unwrap();
+    let first = || s.with(|tx| tx.query_row("SELECT first_on, counted_from FROM boss_seats WHERE project = 'b'", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))).map_err(sql)).unwrap();
     s.with(|tx| seat::change(tx, "b", &seat::Change { production: Some(false), ..Default::default() })).unwrap();
     assert_eq!((first(), s.with(|tx| numbers(tx, "b", NOW)).unwrap()), ((None, None), json!({"on_since": null})), "an answer alone turns nothing on");
     press(&s, true).unwrap();
-    s.with(|tx| run(tx, "UPDATE boss_seats SET first_on = 5, spent_from = 6")).unwrap();
+    s.with(|tx| run(tx, "UPDATE boss_seats SET first_on = 5, counted_from = 6")).unwrap();
     press(&s, false).unwrap();
     press(&s, true).unwrap();
     assert_eq!(first(), (Some(5), Some(6)), "the first time alone");
@@ -242,18 +285,21 @@ fn ac328_the_row_counts_what_runs_what_landed_today_and_what_waits() {
         run(tx, "UPDATE boss_seats SET begins_at = NULL; UPDATE boss_chapters SET brief = 'read'") }).unwrap();
     let row = shown(at);
     assert_eq!((row["says"].as_str(), row["counts"].clone()), (Some(""), json!({"run": 2, "landed": null, "waits": 2})), "with integration off nobody knows what landed");
-    // two landings of one task and one of yesterday
+    // since midnight and not in the last 24 hours, by the batch: a task landed twice, one that went to another project since
+    let midnight: i64 = s.with(|tx| tx.query_row("SELECT unixepoch(?1, 'unixepoch', 'localtime', 'start of day', 'utc')", [at], |r| r.get(0)).map_err(sql)).unwrap();
+    let late = midnight + 20 * HOUR;
     s.with(|tx| {
-        let landed = |title: &str, times: &[i64]| {
-            let t = task(tx, title, at - 3 * DAY)?;
-            for at in times { ops::log(tx, &t.key, DISPATCHER, "comment", "Landed.", Some(&json!({"left": "landed"})), *at)?; }
-            ops::move_to(tx, DISPATCHER, &t.id, "DONE", at)
-        };
-        landed("today", &[at, at])?;
-        landed("yesterday", &[at - 2 * DAY])
+        for (batch, (title, of, times)) in [("twice", "b", vec![midnight, late]), ("at night", "b", vec![midnight - 1]), ("gone since", "b", vec![late]), ("theirs", "n", vec![late])].into_iter().enumerate() {
+            let t = ops::create(tx, HUMAN, NewTask { title: title.into(), project: Some(of.into()), ..Default::default() }, midnight - DAY)?;
+            tx.execute("INSERT INTO integration_batches (id, project, number, tasks, base_sha, state, created_at, ended_at) VALUES (?1, ?2, ?1, json_array(?3), 'x', 'landed', ?4, ?5)",
+                (batch as i64 + 1, of, &t.key, midnight - DAY, times.last())).map_err(sql)?;
+            for at in times { ops::log(tx, &t.key, DISPATCHER, "comment", "Landed.", Some(&json!({"left": "landed", "batch": batch + 1})), at)?; }
+            if title == "gone since" { ops::change_project(tx, HUMAN, &t.id, "n", None, late + 1)?; }
+        }
+        Ok(())
     }).unwrap();
-    assert_eq!(shown(at)["counts"]["landed"], 1);
-    assert_eq!(shown(at + 2 * DAY)["counts"]["landed"], Value::Null, "another day");
+    assert_eq!(shown(late + 2)["counts"]["landed"], 2);
+    assert_eq!(shown(midnight + 2 * DAY)["counts"]["landed"], Value::Null, "another day");
     s.with(|tx| run(tx, "UPDATE boss_seats SET missed = 'restarted'")).unwrap();
     let late = shown(at);
     assert!(late["says"].as_str().unwrap().starts_with("No look since ") && late["counts"].is_null(), "said instead: {late}");

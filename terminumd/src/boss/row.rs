@@ -36,10 +36,10 @@ fn counts(tx: &Transaction, project: &str, now: i64) -> Result<Counts, String> {
     let (run, waits): (i64, i64) = tx.prepare_cached(&format!("SELECT (SELECT count(*) FROM tasks t WHERE +t.project = ?1 AND t.status = 'IN PROGRESS' AND t.archived_at IS NULL),
         (SELECT count(*) FROM tasks t WHERE +t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND {}) + (SELECT count(*) FROM boss_cards c WHERE c.project = ?1 AND c.answer IS NULL)", marks::human_cards()))
         .map_err(sql)?.query_row([project], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
-    // a landing moves its task, so one before midnight need not be looked at
+    // by the batches: a task moved to another project since has landed in the one whose batch took it
     let landed: i64 = tx.prepare_cached("WITH today (at) AS (SELECT unixepoch(?2, 'unixepoch', 'localtime', 'start of day', 'utc'))
-        SELECT count(DISTINCT e.task) FROM today JOIN tasks t ON t.project = ?1 AND t.updated_at >= today.at
-        JOIN events e ON e.task = t.id AND e.kind = 'comment' AND e.at >= today.at AND json_extract(e.data, '$.left') = 'landed'")
+        SELECT count(DISTINCT e.task) FROM today JOIN integration_batches b ON b.project = ?1 AND coalesce(b.ended_at, today.at) >= today.at JOIN json_each(b.tasks) k
+        JOIN events e ON e.task = k.value AND e.kind = 'comment' AND e.at >= today.at AND json_extract(e.data, '$.left') = 'landed' AND json_extract(e.data, '$.batch') = b.id")
         .map_err(sql)?.query_row((project, now), |r| r.get(0)).map_err(sql)?;
     let known = landed > 0 || integration::read(tx, project)?.on;
     Ok(Counts { run, landed: known.then_some(landed), waits })
