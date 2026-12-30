@@ -3,7 +3,9 @@
 // 100 at a time, by filter, each with the owner's remarks; and the seat's state, whatever it is. terminumd writes every
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions that cannot take them now, each
 // with its Cancel (AC-322), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
-// the look it was made in (AC-324); one that answered in the owner's place its question and rule, with Wrong (AC-326).
+// the look it was made in (AC-324) or that it was the owner's turn or Confirm (AC-333); one that answered in the owner's
+// place its question and rule, with Wrong (AC-326).
+import { exactly } from "./bossact.js";
 import { forYou } from "./bosscards.js";
 import { bossUrl } from "./bossmenu.js";
 import { tokenWords } from "./kanbanspend.js";
@@ -124,10 +126,12 @@ function row(r) {
   if (r.task || r.session) head.append(onWhom(r));
   if (r.kind !== "seat" || r.outcome !== "done") head.append(el("span", `bossend ${r.outcome}`, (r.kind === "wake" && WAKES[r.outcome]) || (OUTCOMES[r.outcome] ?? r.outcome)));
   if (r.look) head.append(el("span", "bosswhen", `in the look of ${hmOf(r.look * 1000)}`));
+  if (r.owner) head.append(el("span", "bosswhen", r.owner === "confirm" ? "confirmed by the owner" : "in the owner's turn"));
   if (r.lasting) head.append(el("span", "bosslasts", "cannot be undone"));
   box.append(head);
   if (r.why) box.append(el("p", "bosswhy", r.why));
   if (r.typed) box.append(el("p", "bosstyped", r.typed));
+  if (r.call) box.append(exactly(r.call));
   if (r.result) box.append(el("p", "bossresult msay", r.result));
   if (r.answer) box.append(inYourPlace(r));
   if (r.tokens) box.append(el("p", "bosswhen", `Tokens: ${tokenWords(r.tokens)}`));

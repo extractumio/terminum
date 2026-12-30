@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The Boss panel's For you (terminum-boss.md AC-326): each question the Boss asks its owner, open first, in the shape of an
 // agent's question: what it is about, why a person decides, what the Boss recommends, the other options, what happens
-// with no answer. One press answers, or the owner's own words; what is typed goes with either. Then the answered ones.
+// with no answer. One press answers, or the owner's own words; what is typed goes with either. One that holds a call has its
+// presses instead (bossact.js, AC-333). Then the answered ones.
+import { became, pressable } from "./bossact.js";
 import { bossUrl } from "./bossmenu.js";
 import { alertLine, button, onSend, showError, stamp } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
@@ -14,10 +16,22 @@ let drawn = "";
 
 const labelled = (label, text) => part("div", "bossasks", el("h4", null, label), el("p", "bosstext", text));
 
+/** The recommended answer, `take` it by its key, if any, and the other options. */
+const courses = (card, take, others) => [part("div", "bosschoice first", labelled("The Boss recommends", card.recommended), ...take),
+  ...(others.length ? [part("div", "bossasks", el("h4", null, "Or"), part("ul", "bossoptions", ...others))] : [])];
+
 /** An open card. `answered(list)`: the cards as they stand after an answer; `again()`: read anew. */
 function open(project, card, answered, again) {
-  const box = el("article", "bossrow bosscard"), error = alertLine(), keys = [];
+  const box = el("article", "bossrow bosscard");
   box.dataset.card = card.id;
+  box.append(part("div", "bossline1", el("strong", null, `Card ${card.id}`), el("span", "bosswhen", stamp(card.at))), el("p", "bossabout", card.about), labelled("Why you", card.why_you));
+  box.append(...(card.act ? [...courses(card, [], card.options.map((words) => el("li", "bosstext", words))), ...pressable(project, card, answered, again)] : answerable(project, card, answered, again)));
+  return box;
+}
+
+/** The part of an open card that takes an answer. */
+function answerable(project, card, answered, again) {
+  const error = alertLine(), keys = [];
   const field = Object.assign(el("textarea", "field"), { rows: 3, value: typed.get(card.id) ?? "", placeholder: "Your own words" });
   field.setAttribute("aria-label", `Your answer to card ${card.id}`);
   const busy = (on) => { for (const key of keys) key.disabled = on; field.readOnly = on; if (!on) mine(); };
@@ -49,19 +63,15 @@ function open(project, card, answered, again) {
   onSend(field, () => send());
   mine();
   const others = card.options.map((words) => part("li", "bosschoice", el("p", "bosstext", words), key("textkey", "Choose this", words, `Choose: ${words}`)));
-  box.append(part("div", "bossline1", el("strong", null, `Card ${card.id}`), el("span", "bosswhen", stamp(card.at))),
-    el("p", "bossabout", card.about), labelled("Why you", card.why_you),
-    part("div", "bosschoice first", labelled("The Boss recommends", card.recommended), key("textkey primary", "Take it", `As you recommend: ${card.recommended}`, "Take what the Boss recommends")),
-    ...(others.length ? [part("div", "bossasks", el("h4", null, "Or"), part("ul", "bossoptions", ...others))] : []),
+  return [...courses(card, [key("textkey primary", "Take it", `As you recommend: ${card.recommended}`, "Take what the Boss recommends")], others),
     el("p", "msay", card.default_at ? `With no answer by ${stamp(card.default_at)} the Boss goes on with what it recommends.` : "It waits for your answer, however long."),
-    part("div", "bossform", field, error, part("div", "mtools", own)));
-  return box;
+    part("div", "bossform", field, error, part("div", "mtools", own))];
 }
 
 const unsent = (card) => typed.get(card.id)?.trim() ?? "";
 
-const closed = (card) => part("article", "bossrow", part("div", "bossline1", el("strong", null, `Card ${card.id}`), el("span", "bosswhen", `answered ${stamp(card.answered_at)}`)),
-  el("p", "bossabout", card.about), part("div", "bossremark", el("p", "msay", "You"), el("p", "bosstext", card.answer)),
+const closed = (card) => part("article", "bossrow", part("div", "bossline1", el("strong", null, `Card ${card.id}`), el("span", "bosswhen", `${card.act ? "closed" : "answered"} ${stamp(card.answered_at)}`)),
+  el("p", "bossabout", card.about), ...(card.act ? became(card) : [part("div", "bossremark", el("p", "msay", "You"), el("p", "bosstext", card.answer))]),
   ...(unsent(card) ? [labelled("Not sent: it was answered before, from another page", unsent(card))] : []));
 
 /** The part of `project`'s panel; `load()` reads it anew. A list that says what is shown already is not drawn again. */

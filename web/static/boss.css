@@ -21,8 +21,9 @@
 .bosswhy { font-size: var(--fs-body); }
 .bosstyped, .bosstext { white-space: pre-wrap; font-size: var(--fs-small); }
 .bossremark { --lbar: var(--said-human); padding-block: var(--sp-2); padding-right: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); max-width: 100%; box-sizing: border-box; }
+.bosscall { margin: 0; padding: var(--sp-2) var(--sp-3); box-sizing: border-box; width: 100%; min-width: 0; border-radius: var(--r-sm); background: var(--surface-0); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-small)/var(--lh-prose) var(--term-font); }
 .bosscard { gap: var(--sp-3); }
-.bosscard h4 { margin: 0; font-size: var(--fs-meta); font-weight: var(--fw-head); color: var(--muted-text); }
+.bossrow h4 { margin: 0; font-size: var(--fs-meta); font-weight: var(--fw-head); color: var(--muted-text); }
 .bossabout { font-size: var(--fs-body); white-space: pre-wrap; }
 .bossasks { display: grid; gap: var(--sp-1); min-width: 0; width: 100%; }
 .bossoptions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
