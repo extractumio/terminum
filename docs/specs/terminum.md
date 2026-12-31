@@ -690,6 +690,15 @@ Scenario: AC-18 happy path — the panel
   And the keyboard's button is lit only while the on-screen keyboard is up; while a hardware keyboard types (the terminal has the keys and the view did not shrink by an on-screen keyboard's height, or a key came that an on-screen keyboard does not send: an arrow, Esc, Tab, a ⌘, ⌃ or ⌥ chord) the keyboard's and the hot keys' buttons are not shown (the hot keys' while its panel is open is); they come back when the terminal lets the keys go or the on-screen keyboard comes up
   And the cursor where the terminal does not have the keys is a dim block on a touch screen, never a hollow box (which reads as a character the font lacks)
   And on a tablet (a touch screen 861 px wide or wider) the header is laid out as a computer's (AC-01) with a finger's keys: every key in it (☰, the sections, ✎, Plan, Copy, the quick shell, Files and View, ⚙) one height and one look, their middles on one line, none touching the header's edge; ✎, Plan and the folder's Copy stand together right of the title
+Scenario: AC-18 edge — the last row on a touch screen
+  Given a phone or tablet with a coding agent's input at the bottom of a full view
+  When the status lines are hidden or shown with ⓘ, including on reopening the page
+  Then the keyboard, hot keys and ⓘ buttons stand below the scrolling terminal, clear of the input and cursor
+  And ⓘ is pressed when the status lines are shown, the last line whole at the bottom
+  And the buttons and hot keys together leave the bottom safe area once
+  When a hardware keyboard takes over or the user scrolls up a little
+  Then the remaining buttons still leave the visible input and cursor clear
+
 Scenario: AC-18 happy path — a layout of the user's
   Given "~/.terminum/hotkeys.json" lists rows of keys by name ("F5", "C-r", "text:git status", "Paste")
   Then the panel shows those rows within 1 s of the file changing; a key tmux has no name for is refused with its line number in a toast and the default panel stays
@@ -1706,7 +1715,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-10 — terminumd/src/auth/checks_tests.rs, scripts/e2e_access.py
 - [x] AC-12 — terminumd/src/theme_tests.rs, web/test/e2e_live.mjs, web/test/e2e_split.mjs, web/test/e2e_liveprogs.mjs
 - [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is, its size kept beside a panel and under a touch screen's view), scripts/e2e_sizing.py (Ask's quote sizes nothing, a touch screen's key after a computer's), scripts/e2e_core.py (a new window, a session and a quick shell at the page's grid), scripts/e2e_roles.py (+ Session's window at the grid its request names), web/test/e2e_split.mjs (`most` beside a quick shell; the grid named for one), web/test/e2e_livequick.mjs, web/test/e2e_navsession.mjs and web/test/e2e_sessbox.mjs (+ Session names the browser's grid), web/test/e2e_dock.mjs (`most`), web/test/e2e_ask.mjs (Ask's keys marked), scripts/e2e_attach.py (a window made in the user's own tmux), scripts/e2e_sizestale.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_livetouch.mjs (real Claude Code typed in from a touch screen), web/test/e2e_phonegrid.mjs (a touch screen's keyboard, its widest grid)
-- [x] AC-18 — web/test/e2e_tmux.mjs, web/test/e2e_hold.mjs, web/test/e2e_phonerow.mjs, web/test/e2e_sheets.mjs, web/test/e2e_fold.mjs, web/test/onekbd.test.mjs, web/test/e2e_touchkeys.mjs (the keyboard's light, a hardware keyboard, the cursor), web/test/e2e_tabhead.mjs (a tablet's header)
+- [x] AC-18 — web/test/e2e_tmux.mjs, web/test/e2e_hold.mjs, web/test/e2e_phonerow.mjs, web/test/e2e_sheets.mjs, web/test/e2e_fold.mjs, web/test/onekbd.test.mjs, web/test/e2e_touchkeys.mjs (the keyboard's light, a hardware keyboard, the cursor), web/test/e2e_phonegrid.mjs (the input and status lines above the buttons), web/test/e2e_tabhead.mjs (a tablet's header)
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)
 - [x] AC-88 — web/test/e2e_split.mjs, web/test/e2e_livequick.mjs

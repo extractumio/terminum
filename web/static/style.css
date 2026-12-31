@@ -401,15 +401,25 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 /* ---------- floating keyboard and hot keys buttons (touch screens and narrow windows) ---------- */
 #fabs { display: none; position: absolute; right: 12px; z-index: 6; gap: 10px;
   bottom: calc(12px + max(var(--keys-h, 0px), env(safe-area-inset-bottom))); }
-#fabs button { width: 44px; height: 44px; border-radius: var(--blob-a); display: grid; place-items: center;
+#fabs button { width: var(--icon-key-touch); height: var(--icon-key-touch); border-radius: var(--blob-a); display: grid; place-items: center;
   background: color-mix(in srgb, var(--chrome-2) 85%, transparent);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: var(--shadow-near); }
 #fabs button[aria-pressed="true"], #fabs #copyfab { background: var(--accent); color: var(--t-bg); }
 @media (hover: none), (max-width: 860px) {
-  #fabs { display: flex; }
+  /* Keep the controls outside the scrollport, even while typing hides a button. The hot keys
+     include the bottom inset in their own height. An embedded shell shares its parent’s strip. */
+  #main { --fab-gap: max(4px, var(--safe-bottom, env(safe-area-inset-bottom))); }
+  #main:has(#hotkeys:not([hidden])) { --fab-gap: 4px; }
+  body:not(.embed) #main {
+    --fab-strip: calc(var(--icon-key-touch) + var(--fab-gap) + 6px);
+    --fab-bottom: calc(var(--keys-h, 0px) + var(--fab-gap));
+  }
+  body:not(.embed) #termrow { margin-bottom: var(--fab-strip); }
+  #fabs { display: flex; bottom: var(--fab-bottom); }
   #keysbtn { display: none !important; }
-  #bottom { right: 14px; bottom: calc(66px + max(var(--keys-h, 0px), env(safe-area-inset-bottom))); }
-  #term { padding-bottom: 60px; }      /* the last line scrolls clear of the buttons */
+  body:not(.embed) #bottom { right: auto; left: 16px; bottom: var(--fab-bottom);
+    width: var(--icon-key-touch); height: var(--icon-key-touch); }
+  body:not(.embed) #compacts { bottom: calc(8px + var(--keys-h, 0px) + var(--fab-strip)); }
 }
 /* A coding agent's input box as a panel, its status lines behind the ⓘ button (agentbox.js) */
 #fabs #footfab { display: none; }
@@ -440,7 +450,7 @@ body.ctxtrace #fabs { display: flex; }
 
 /* ---------- hot keys panel ---------- */
 #hotkeys { background: var(--chrome);
-  padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+  padding: 8px 8px max(8px, var(--safe-bottom, env(safe-area-inset-bottom))); }
 #hotkeys .keys { display: flex; flex-direction: column; gap: 6px; max-width: 640px; margin: 0 auto; }
 .keyrow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .key { height: 40px; min-width: 0; padding: 0 2px; display: grid; place-items: center; border-radius: var(--r-sm);

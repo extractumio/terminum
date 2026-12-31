@@ -450,9 +450,9 @@ function syncControls() {
   const keysOn = !$("hotkeys").hidden;
   $("keysbtn").setAttribute("aria-pressed", String(keysOn));
   $("keysfab").setAttribute("aria-pressed", String(keysOn));
-  document.documentElement.style.setProperty("--keys-h", `${$("hotkeys").offsetHeight}px`);
   applyFit();
 }
+new ResizeObserver(([e]) => $("main").style.setProperty("--keys-h", `${e.borderBoxSize[0].blockSize}px`)).observe($("hotkeys"), { box: "border-box" });
 
 $("smaller").onclick = () => view.keepBottom(() => { setSize(st.size - 1); applyFit(); });
 $("bigger").onclick = () => view.keepBottom(() => { setSize(st.size + 1); applyFit(); });
