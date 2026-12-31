@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """AC-213, AC-224, AC-241, AC-245: the cost outlier's runaway raise through the real collector, Dispatcher and owner keys in a
 private terminumd and tmux. A Bug task's marked run of the fake agent (scripts/fake_agent.py) spends far past
-twenty earlier Bug tasks: Auto-Dispatcher started it, and the detector raises it to level 3; while replay has not qualified holds the stop is a
+twenty earlier Bug tasks: Auto-Dispatcher started it, its account pays by the token as its usage command says, and the detector raises it to level 3; while replay has not qualified holds the stop is a
 shadow, the run works on and the incident's comment tells its session; its next long turn joins that incident without another alert (AC-224); once holds are eligible code stops the run without a round; the owner's RUN of the
-unchanged work starts again and code does not stop it again.
+unchanged work starts again and code does not stop it again. Once the usage command reads a subscription's windows, the
+incident closes and the run's $400 are no signal, nor are those of a fresh run Auto-Dispatcher starts, which code could stop.
 
     python3 scripts/e2e_supervisor_runaway.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -12,6 +13,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import sys
 import time
@@ -26,6 +28,10 @@ RULE = "flow.cost_outlier"
 FAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_agent.py")
 # claude-opus-5-5's output price is $20 a million tokens.
 DOLLAR = 50_000
+# What Claude Code's usage command answers on a subscription, and on an account that pays by the token (AC-168).
+ANSWERS = {"windows": [{"type": "assistant", "usage_report": {"rate_limits": {"limits": [
+               {"kind": "weekly_all", "percent": 61, "resets_at": None, "scope": None}]}}}, {"type": "result", "total_cost_usd": 0}],
+           "no_limits": [{"type": "result", "result": "You are using an API key", "total_cost_usd": 0.01}]}
 
 
 def main():
@@ -65,7 +71,20 @@ def main():
                   (RULE, slug))
         return rows[0] if rows else None
 
+    def account(answer):
+        """Claude Code's account from here on, read by terminumd's own beat from its usage command."""
+        said = Path(server.root, f"{answer}.json")
+        said.write_text(json.dumps(ANSWERS[answer]))
+        os.makedirs(server.home, exist_ok=True)
+        Path(server.home, "settings.json").write_text(json.dumps(
+            {"dispatcher": {"usageCommands": {"claude": f"cat {shlex.quote(str(said))}", "codex": ""}}}))
+
+    def account_read(answer):
+        return wait_for(lambda: db("SELECT 1 FROM meta WHERE key = 'subscriptions' AND json_type(value, ?) IS NOT NULL",
+                                   [f"$.claude.{answer}"]), bool, 40, 0.3)
+
     try:
+        account("no_limits")
         server.start()
         credential = server.signin()
         project = call("/api/task-projects", "POST", {"name": "Runaway fixture", "dir": server.root})["id"]
@@ -86,16 +105,21 @@ def main():
                "VALUES (?, ?, 'dispatcher', 'dispatcher.start', 'launch', '', 0, '', ?, '')", (old * 1000, old * 1000, run))
             spend(run, old + 60, 1 + n / 10)
 
-        # Auto-Dispatcher starts it: a human's RUN would hold the Supervisor off the task for 24 hours (AC-239).
-        task = call("/api/tasks", "POST", {"title": "Runaway fixture WORKS", "project": project, "type": "Bug"})["id"]
-        auto = f"/api/task-projects/{project}/auto"
-        call(auto, "PUT", {"on": True, "mode": "order", "default": agent, "severities": ["P2"], "wait_minutes": 0})
-        first = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][1] == "working" and rows[0][2], 60, 0.3, last=True)
-        call(auto, "PUT", {"on": False})
+        def started():
+            """A new Bug and its run. Auto-Dispatcher starts it: a human's RUN would hold the Supervisor off the task for 24 hours (AC-239)."""
+            task = call("/api/tasks", "POST", {"title": "Runaway fixture WORKS", "project": project, "type": "Bug"})["id"]
+            auto = f"/api/task-projects/{project}/auto"
+            call(auto, "PUT", {"on": True, "mode": "order", "default": agent, "severities": ["P2"], "wait_minutes": 0})
+            run = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][1] == "working" and rows[0][2], 60, 0.3, last=True)
+            call(auto, "PUT", {"on": False})
+            return task, run
+
+        task, first = started()
         check("setup: Auto-Dispatcher's marked run of the fake agent works on the task", bool(first and first[0][1] == "working"), first)
         original = first[0][0]
         spend(original, int(time.time()), 40)
 
+        check("setup: its account is read as one with no limits", account_read("no_limits"))
         call(path, "PUT", {"enabled": True})
         shadow = wait_for(lambda: stops(task), bool, 40, 0.5, last=True)
         check("AC-213 the real detector raises the fresh $40 run to level 3, naming that run",
@@ -171,6 +195,29 @@ def main():
               and len([h for h in stops(task) if h[1] == 0]) == 1
               and call(f"/api/tasks/{task}")["status"] != "FAILED"
               and (signal(task) or (0,))[0] < 3, (resumed, stops(task), signal(task)))
+
+        before = db("SELECT id, closed_at FROM supervisor_incidents")
+        account("windows")
+        read = account_read("windows")
+        # No look(): the account read makes a pass due by itself.
+        closed = wait_for(lambda: db("SELECT 1 FROM supervisor_incidents WHERE closed_at IS NOT NULL"), bool, 40, 0.3)
+        spend(resumed[0][0], int(time.time()), 400)
+        look()
+        states = db("SELECT DISTINCT state FROM supervisor_signals WHERE detector = ?", [RULE])
+        after = db("SELECT id, closed_at FROM supervisor_incidents")
+        check("AC-213 AC-224 AC-245 its account read as a subscription closes the incident, and $400 more raise and stop nothing",
+              read and closed and before == [(incident, None)] and len(after) == 1 and after[0][1] and states == [("resolved",)]
+              and len(stops(task)) == 2 and run_of(task)[0][:2] == (resumed[0][0], "working"), (before, after, states, run_of(task)))
+
+        # No owner's RUN and no earlier hold keeps code off this one: only its account does.
+        other, run = started()
+        spend(run[0][0], int(time.time()), 400)
+        look()
+        gate = db("SELECT json_extract(attachment, ?), json_extract(attachment, ?) FROM project_supervisor WHERE project = ?",
+                  (scan + ".can_run", scan + ".holds.live_at_attach", project))
+        check("AC-213 AC-245 a fresh run on a subscription, $400 in and stoppable by code, is no signal and works on",
+              gate == [(1, 1)] and signal(other) is None and not stops(other) and run_of(other)[0][:2] == (run[0][0], "working")
+              and len(db("SELECT 1 FROM supervisor_incidents")) == 1, (gate, signal(other), stops(other), run_of(other)))
     finally:
         server.cleanup()
 

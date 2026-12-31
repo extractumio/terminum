@@ -33,8 +33,8 @@ pub(super) enum Source {
     AgeSince(i64),
     BlockingLinks,
     BacklogGrowth,
-    /// A share of the week's spend above a target share.
-    SpendAbove(f64),
+    /// A share of the week's spend, or of its tokens, above a target share.
+    UseAbove(Unit, f64),
     RunUsage,
     LeadDays,
     ExcessOwnerHours,

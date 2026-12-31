@@ -10,12 +10,12 @@ use crate::tasks::ops::rows;
 use super::flow::project_events;
 use super::impact::{Assessment, Share, Source, Unit, relative_noise};
 use super::scoreboard::Week;
-use super::spend::usage_reports;
+use super::spend::{Use, usage_reports};
 use super::{DAY, Detector, Finding, Reading, WEEK, Window};
 
 pub(super) struct Attribution<'a> {
     weeks: &'a [Week],
-    usage: Vec<BTreeMap<String, (f64, Option<f64>)>>,
+    usage: Vec<BTreeMap<String, Use>>,
     waits: BTreeMap<String, Vec<f64>>,
     totals: BTreeMap<Unit, (f64, Vec<Option<f64>>)>,
 }
@@ -24,12 +24,9 @@ impl<'a> Attribution<'a> {
     pub fn read(tx: &Transaction, project: &str, weeks: &'a [Week]) -> Result<Self, String> {
         let end = weeks.last().expect("scoreboard weeks").end;
         let start = Window::week(weeks[0].end).start;
-        let mut usage: Vec<BTreeMap<_, (f64, Option<f64>)>> = weeks.iter().map(|_| BTreeMap::new()).collect();
+        let mut usage: Vec<BTreeMap<_, Use>> = weeks.iter().map(|_| BTreeMap::new()).collect();
         for report in usage_reports(tx, project, start, end)? {
-            let (tokens, dollars) = usage[((report.at - start) / WEEK) as usize]
-                .entry(report.run).or_insert((0.0, Some(0.0)));
-            *tokens += report.tokens;
-            *dollars = dollars.zip(report.dollars).map(|(sum, cost)| sum + cost);
+            usage[((report.at - start) / WEEK) as usize].entry(report.run.clone()).or_default().add(&report);
         }
 
         // Each retained WAIT transition contributes only the part of its interval in each week.
@@ -87,8 +84,8 @@ impl<'a> Attribution<'a> {
                     Unit::Switches => week.load.switch_count,
                     Unit::Operations => week.operations.iter().sum(),
                     Unit::StrategicActs => week.strategic_acts(),
-                    Unit::Tokens => usage[i].values().map(|r| r.0).sum(),
-                    Unit::Spend => usage[i].values().map(|r| r.1).sum::<Option<f64>>()?,
+                    Unit::Tokens => usage[i].values().map(|r| r.tokens).sum(),
+                    Unit::Spend => usage[i].values().map(|r| r.at_most).sum::<Option<f64>>()?,
                     Unit::RunEvents => week.launches,
                 })
             }).collect();
@@ -120,7 +117,11 @@ impl<'a> Attribution<'a> {
                 }
                 Source::RateExcess(unit, _) => some(unit, reading.and_then(|r| rate_excess(r, detector)).unwrap_or(0.0)),
                 Source::BacklogGrowth => some(Unit::Tasks, week.net_growth()),
-                Source::SpendAbove(target) => some(Unit::Spend, (value - target).max(0.0) * self.totals[&Unit::Spend].1[i].unwrap_or_default()),
+                // Each week's share is of what that week was measured in.
+                Source::UseAbove(..) => match reading.map(|r| r.source) {
+                    Some(Source::UseAbove(unit, target)) => some(unit, (value - target).max(0.0) * self.totals[&unit].1[i].unwrap_or_default()),
+                    _ => Vec::new(),
+                },
                 Source::ExcessOwnerHours | Source::ExcessOperations | Source::ExcessSwitches | Source::ExcessOffHours | Source::LeadDays
                     => self.excess(i, found.source, reading),
                 Source::RunUsage => self.report_amounts(i, &found.attributed_runs),
@@ -156,8 +157,8 @@ impl<'a> Attribution<'a> {
 
     fn report_amounts(&self, i: usize, runs: &BTreeSet<String>) -> Vec<(Unit, f64)> {
         let attributed = || runs.iter().filter_map(|id| self.usage[i].get(id));
-        let tokens = attributed().map(|r| r.0).sum();
-        let dollars = attributed().map(|r| r.1).sum::<Option<f64>>();
+        let tokens = attributed().map(|r| r.tokens).sum();
+        let dollars = attributed().map(|r| r.cost).sum::<Option<f64>>();
         [(Unit::Tokens, Some(tokens)), (Unit::Spend, dollars)].into_iter()
             .filter_map(|(unit, amount)| Some((unit, amount?))).collect()
     }
