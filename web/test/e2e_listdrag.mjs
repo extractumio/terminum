@@ -67,6 +67,18 @@ export async function webListDrag(browser, name) {
   await pause(page);
   check("AC-07 Esc mid-drag puts the row back and sends nothing",
     (await order(page)) === before && reorders(sent).length === n && !(await page.$("#sessions .dragging, #sessions .dragghost")), `${before} ${await order(page)}`);
+  // a drag whose lift never came (a menu of the browser's took it): the mouse moves over the terminal with nothing pressed
+  await page.evaluate(() => addEventListener("pointerdown", (e) => { window.mouseId = e.pointerId; }, { capture: true, once: true }));
+  await page.mouse.move(b.x, b.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y + 2 * b.h, { steps: 6 });
+  const dragging = await midDrag(page);
+  await page.evaluate(() => document.getElementById("term").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: window.mouseId, buttons: 0 })));
+  const left = await midDrag(page);
+  await page.mouse.up();
+  await pause(page);
+  check("AC-07 a drag whose lift never came ends when the mouse moves outside the list with nothing pressed, and sends nothing",
+    dragging.ghost && !left.ghost && !left.slot && (await order(page)) === before && reorders(sent).length === n, JSON.stringify({ dragging, left, order: await order(page) }));
   const groups = () => page.evaluate(() => [...document.querySelectorAll("#sessions section[data-wid]")].map((s) => `${s.dataset.wid}:${s.querySelector(".toggle").getAttribute("aria-expanded")}`).join());
   const g0 = await groups(), hd = await page.evaluate(() => { const r = document.querySelector('#sessions section[data-wid="local/main"] h2 .toggle').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
   const last = await page.evaluate(() => { const r = document.querySelector('#sessions section[data-wid="local/notes"]').getBoundingClientRect(); return r.bottom - 6; });
