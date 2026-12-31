@@ -11,11 +11,19 @@ const FOREIGN = { status: 200, contentType: "application/json", body: "{}" };
 const WHY = "the answer on terminumd's port is not terminumd's";
 
 export async function panelForeign(context, errors) {
+  // Before any page: a listing read just before a file was made is served for 200 ms, and no report corrects it here.
+  fs.writeFileSync(`${SB}/foreign-read.txt`, "file from terminumd\n");
+  fs.writeFileSync(`${SB}/foreign-save.txt`, "before\n");
   let serial = 0;
   const fresh = async () => {
     const page = await context.newPage(), key = `foreign-${serial++}`;
     page.setDefaultTimeout(5000);
     page.on("pageerror", (e) => errors.push(`foreign: ${e.message}`));
+    // These checks count what one opening or refresh asks for. terminumd's reports of changes (fs-change) rightly
+    // make the panel list a folder and read an open file again (AC-61), so they are kept from these panels.
+    await page.routeWebSocket("**/fb/api/ws", (ws) => {
+      ws.connectToServer().onMessage((m) => { if (JSON.parse(m).event !== "fs-change") ws.send(m); });
+    });
     return { page, key, url: panelUrl(key) };
   };
   const row = (name) => `#tree .row[data-p="${SB}/${name}"]`;
@@ -75,7 +83,6 @@ export async function panelForeign(context, errors) {
     finally { await page.close(); }
   }
 
-  fs.writeFileSync(`${SB}/foreign-read.txt`, "file from terminumd\n");
   for (const repeated of [false, true]) {
     const { page, url } = await fresh();
     try {
@@ -92,7 +99,6 @@ export async function panelForeign(context, errors) {
     finally { await page.close(); }
   }
 
-  fs.writeFileSync(`${SB}/foreign-save.txt`, "before\n");
   const file = await fresh();
   try {
     const { page, url } = file;
