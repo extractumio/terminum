@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { until } from "./check.mjs";
-import { openBoardPage } from "./boardkit.mjs";
 import { ownTmp } from "./testrun.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -28,36 +26,6 @@ test("AC-201: retries cover failures in both lanes, an incomplete result never q
     assert.equal(verdict([a, { ...b, ...bad }]), null);
   const green = { ...a, code: 0, summary: "PASS (5 checks)", failures: [] };
   assert.deepEqual(verdict([green]), { count: 5, failed: 0, red: [] });
-});
-
-test("AC-201: stalled setup reports the document response per attempt and retries only a timeout", async (t) => {
-  const page = new EventEmitter();
-  page.mainFrame = () => page;
-  const url = "http://127.0.0.1/kanban/?project=example";
-  const logs = t.mock.method(console, "error", () => {});
-  const timeout = Object.assign(new Error("stalled"), { name: "TimeoutError" });
-  let calls = 0;
-  page.goto = async () => {
-    if (++calls === 1) page.emit("response", {
-      request: () => ({ isNavigationRequest: () => true }), frame: () => page, status: () => 200,
-    });
-    throw timeout;
-  };
-  await assert.rejects(openBoardPage(page, url), timeout);
-  assert.deepEqual(logs.mock.calls.map((c) => c.arguments[0]), [
-    "Board navigation /kanban/ attempt 1 timed out (HTTP 200)",
-    "Board navigation /kanban/ attempt 2 timed out (no document response)",
-  ]);
-  assert.equal(page.listenerCount("response"), 0);
-  calls = 0;
-  page.goto = async () => { if (++calls === 1) throw timeout; };
-  await openBoardPage(page, url);
-  assert.equal(calls, 2);
-  calls = 0;
-  page.goto = async () => { calls++; throw Error("closed"); };
-  await assert.rejects(openBoardPage(page, url), /closed/);
-  assert.equal(calls, 1);
-  assert.equal(page.listenerCount("response"), 0);
 });
 
 test("AC-201: a lane without a summary identifies its exit status or signal and fails the whole step", async () => {

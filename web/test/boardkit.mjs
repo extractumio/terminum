@@ -151,27 +151,6 @@ export const rpc = (id, method, params) => JSON.stringify({ jsonrpc: "2.0", ...(
 /** How a client opens `terminum mcp`, before its calls. */
 export const mcpOpening = [rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } }), rpc(null, "notifications/initialized")];
 
-/** AC-201. Only for setup followed by a check of the actual UI. Give a stalled
- *  navigation one more try and report whether the document reached the browser. */
-export async function openBoardPage(page, url) {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    let answer = "no document response";
-    const observe = (response) => {
-      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame())
-        answer = "HTTP " + response.status();
-    };
-    page.on("response", observe);
-    try {
-      await page.goto(url, { waitUntil: "domcontentloaded" });
-      return;
-    } catch (e) {
-      if (e.name !== "TimeoutError") throw e;
-      console.error(`Board navigation ${new URL(url).pathname} attempt ${attempt} timed out (${answer})`);
-      if (attempt === 2) throw e;
-    } finally { page.off("response", observe); }
-  }
-}
-
 export function boardKit(page, { base, tmux, work, bin, home, app }) {
   const cli = path.join(ownTmp("tmb-"), "terminum");
   fs.symlinkSync(bin, cli);
@@ -211,7 +190,7 @@ export function boardKit(page, { base, tmux, work, bin, home, app }) {
    *  each: on CI's runner WebKit's read outlasts any fixed wait, and a check then found no card.
    *  Then its socket is open: the board subscribes only after that read, and says so (kanban.js listen). */
   const open = async (query = "") => {
-    await openBoardPage(page, `${base}/kanban/${query}`);
+    await page.goto(`${base}/kanban/${query}`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => document.querySelector(".col .cards") && !document.querySelector(".col .cards:empty") && document.body.dataset.socket === "open");
   };
   /** Where the live test goes on: a session shown on the session page. */

@@ -17,7 +17,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { check, inSuite, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
-import { openBoardPage } from "./boardkit.mjs";
+import { spendFirstNavigations } from "./firstnav.mjs";
 import { freePort, liveSocket, shortTmp } from "./testrun.mjs";
 import { endOnAbort, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
@@ -336,7 +336,7 @@ async function wide(browser, name) {
   const bgIs = (p, want) => p.waitForFunction((c) => getComputedStyle(document.documentElement).getPropertyValue("--t-bg").trim() === c, want, { timeout: 5000 });
   const kept = () => JSON.parse(fs.readFileSync(path.join(HOME, "settings.json"), "utf8")).page?.colorScheme ?? null;
   const board = await other.newPage();
-  await openBoardPage(board, `${BASE}/kanban/`);
+  await board.goto(`${BASE}/kanban/`, { waitUntil: "domcontentloaded" });
   await board.waitForFunction(() => document.documentElement.style.getPropertyValue("--t-bg"), null, { timeout: 5000 });   // its meta came
   const boardOwn = await bg(board);
   await page.click("#menubtn");
@@ -474,7 +474,7 @@ try {
   const which = process.argv.slice(2).filter((a) => ["chromium", "webkit"].includes(a));
   for (const name of which.length ? which : ["chromium", "webkit"]) {
     await start();
-    const browser = await pw[name].launch(NO_SIGNALS);
+    const browser = spendFirstNavigations(await pw[name].launch(NO_SIGNALS), BASE);
     try {
       const ctx = await wide(browser, name);
       if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE && !BOARDS_STEP && !NAMED.length) await phone(browser, name);
