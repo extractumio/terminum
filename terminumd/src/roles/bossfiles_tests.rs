@@ -113,6 +113,23 @@ fn ac331_a_file_put_in_anothers_place_is_judged_by_what_was_opened() {
 }
 
 #[test]
+fn ac331_a_path_whose_link_was_replaced_meanwhile_is_resolved_again_and_no_other_error_is() {
+    // the answer when the first `times` tries fail with `code`, and the tries made
+    let asked = |code: i32, times: usize| {
+        let tries = Cell::new(0);
+        let answer = followed(|| {
+            tries.set(tries.get() + 1);
+            if tries.get() <= times { Err(std::io::Error::from_raw_os_error(code)) } else { Ok("/there".into()) }
+        });
+        (answer.map_err(|e| e.raw_os_error().unwrap()), tries.get())
+    };
+    assert_eq!(asked(libc::EINVAL, 0), (Ok("/there".into()), 1));
+    assert_eq!(asked(libc::EINVAL, AGAIN), (Ok("/there".into()), AGAIN + 1));
+    assert_eq!(asked(libc::EINVAL, usize::MAX), (Err(libc::EINVAL), AGAIN + 1), "one that stays is told");
+    assert_eq!(asked(libc::ENOENT, 1), (Err(libc::ENOENT), 1));
+}
+
+#[test]
 fn ac331_a_files_lines_come_a_page_at_a_time_with_secrets_left_out_where_they_stood() {
     let (base, root) = repo("lines");
     let v = read(&root, "docs/billing.md", 1, None).unwrap();

@@ -69,12 +69,12 @@ fn under_secret(path: &Path) -> bool {
 /// Times a path is resolved again where a link on it was replaced meanwhile.
 const AGAIN: usize = 8;
 
-/// `path` with its links followed. macOS answers EINVAL where a link becomes a file between the look at it and its
+/// What `resolve` answers, asked again on EINVAL: macOS says so where a link becomes a file between the look at it and its
 /// reading, as when a save replaces it; Linux takes the file.
-fn followed(path: &Path) -> std::io::Result<PathBuf> {
+fn followed(resolve: impl Fn() -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
     let mut left = AGAIN;
     loop {
-        match fs::canonicalize(path) {
+        match resolve() {
             Err(e) if e.raw_os_error() == Some(libc::EINVAL) && left > 0 => left -= 1,
             done => return done,
         }
@@ -108,7 +108,7 @@ impl Root {
 
     /// The file or folder `given` names, from the project's folder: where it really is.
     fn real(&self, given: &str) -> Result<PathBuf, String> {
-        match followed(&self.dir.join(given)) {
+        match followed(|| fs::canonicalize(self.dir.join(given))) {
             Ok(real) => self.judged(given, &real, real.is_dir()).map(|()| real),
             // said alike whatever is there: nothing outside is told to be, or not to be
             Err(e) => {
