@@ -2,6 +2,7 @@
 // AC-224–226, AC-165: a real watchdog signal and owner keys on a private terminumd.
 import path from "node:path";
 import { boardKit, intoStore, openBoardPage } from "./boardkit.mjs";
+import { holdFirstNavigations } from "./firstnav.mjs";
 import { check, playwright, until } from "./check.mjs";
 import { NO_SIGNALS } from "../../ui/test/process-stop.mjs";
 
@@ -23,7 +24,7 @@ export async function liveIncidents(page, opts) {
   const wideName = page.context().browser().browserType().name();
   const phoneName = wideName === "chromium" ? "webkit" : "chromium";
   const pw = await playwright();
-  const other = await pw[phoneName].launch(NO_SIGNALS);
+  const other = holdFirstNavigations(await pw[phoneName].launch(NO_SIGNALS));
   const filesContext = await page.context().browser().newContext();
   try {
     const context = await other.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true,

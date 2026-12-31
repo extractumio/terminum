@@ -1282,6 +1282,12 @@ Scenario: AC-201 failure — a board suite stops during setup
   And the drill fails and clears its incident before the next suite can click
   But if the lane itself exits without a summary the runner reports its exit code or signal, ends its private servers and fails the whole step
 
+Scenario: AC-201 edge — WebKit moves a new page's first navigation to another web process
+  Given a live suite in WebKit makes a page, which terminumd's Cross-Origin-Opener-Policy (AC-09) gives another web process at its first navigation
+  When the suite opens an address in it
+  Then the document's request leaves only once the browser's driver has heard of it, so WebKit does not cancel the navigation on its way
+  And nothing is opened twice: a document terminumd does not answer still fails the suite
+
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
   When make check runs again on the same content
@@ -1975,7 +1981,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_rustc_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`
-- [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_step_keys.py`, `web/test/board_lanes.test.mjs` (every board suite once, an incomplete lane red), `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`, `scripts/tests/test_checks_tidy.py`
+- [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_step_keys.py`, `web/test/board_lanes.test.mjs` (every board suite once, an incomplete lane red), `web/test/firstnav.test.mjs`, `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`, `scripts/tests/test_checks_tidy.py`
 - [ ] AC-206 — `scripts/tests/test_target_bound.py`, `scripts/tests/test_worktree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_package.py` (one agents' build a platform), `scripts/tests/test_target_bound.py` `IdleTrees`, `scripts/tests/test_build_caches.py` (a disk of their own); on this Mac: the integration tree's next Check line, the primary checkout's next `make build` line, `du -sh`, `tmutil isexcluded` of a new tree's target
 - [ ] AC-202 — the project's schedules "Nightly full run" and "Weekly review" (terminum's board), `scripts/tests/test_check_all.py` (a rehearsal runs every step with a full pass already recorded), `scripts/tests/test_gate_record.py`
 - [x] AC-197 — `scripts/tests/test_check_changed.py` (`test_ac197_*`), `cargo test integrate::retry_notes`, `cargo test integrate::stages::tests::ac197` (Verify and Check histories, cleanup, a reused tree), `cargo test integrate::retry_live_tests` (real retry commands through private tmux, Verify and Check)
