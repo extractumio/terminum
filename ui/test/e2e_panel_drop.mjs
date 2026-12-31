@@ -4,7 +4,7 @@
 // below the rows: the root), the files are saved there, a name taken asks and Keep Both saves the
 // next number, nothing written over. Run by e2e_panel.mjs on its page.
 import fs from "node:fs";
-import { check, SB, waitFor } from "./e2e_harness.mjs";
+import { check, SB, toastLog, toastShown, waitFor } from "./e2e_harness.mjs";
 
 /** Dispatches `type` with files `names` (their text "hello <name>") on `sel`; then the marked rows and the line over the tree.
  *  The row is found and the event sent in one go, again while the panel did not take it: the tree
@@ -42,26 +42,30 @@ export async function panelDrop(page, { row }) {
       && JSON.stringify(overDir.marked) === JSON.stringify([`${SB}/docs`]) && overDir.note === "Upload 1 file to docs"
       && overRoot.note?.endsWith("(the root)") && overRoot.marked.includes(`${SB}/docs`), JSON.stringify({ overFile, overDir, overRoot }));
 
+  const reported = (text) => toastShown(page, text, 3000).then(() => true, () => false);
+  await toastLog(page);
   await drag(page, row("data/pkg.json"), ["note.txt", "two.txt"], "drop");
-  const saved = await waitFor(() => fs.existsSync(`${SB}/data/two.txt`)).then(() => true, () => false);
-  const toast = await page.evaluate(() => document.getElementById("toast")?.textContent ?? "");
+  const toast = await reported("Uploaded 2 files to data");
+  const saved = fs.existsSync(`${SB}/data/two.txt`);
   const after = await page.evaluate(() => ({ marked: document.querySelectorAll("#tree .row.drop").length, note: !document.querySelector(".dropnote")?.hidden }));
   check("AC-95 dropped, each is saved in that folder with its bytes, the tree shows them, a toast says so; the marks go",
-    saved && fs.readFileSync(`${SB}/data/note.txt`, "utf8") === "hello note.txt" && toast === "Uploaded 2 files to data" && !after.marked && !after.note
+    saved && fs.readFileSync(`${SB}/data/note.txt`, "utf8") === "hello note.txt" && toast && !after.marked && !after.note
       && await page.waitForSelector(row("data/two.txt"), { timeout: 3000 }).then(() => true, () => false), JSON.stringify({ saved, toast, after }));
 
   fs.writeFileSync(`${SB}/data/note.txt`, "mine");
   await drag(page, row("data"), ["note.txt"], "drop");
   const asked = await page.waitForSelector(".modal .btn.primary", { timeout: 3000 }).then(() => page.$eval(".modal .mtitle", (e) => e.textContent), () => null);
+  await toastLog(page);
   await page.click(".modal .btn.primary");
-  const both = await waitFor(() => fs.existsSync(`${SB}/data/note 2.txt`)).then(() => true, () => false);
+  const both = await reported("Uploaded 1 file to data") && fs.existsSync(`${SB}/data/note 2.txt`);
   check("AC-95 a name taken asks; Keep Both saves it as \"note 2.txt\", the file there kept as it was",
     asked === "“note.txt” is in data already" && both && fs.readFileSync(`${SB}/data/note.txt`, "utf8") === "mine" && fs.readFileSync(`${SB}/data/note 2.txt`, "utf8") === "hello note.txt",
     JSON.stringify({ asked, both }));
 
   // two drops at once, each a name taken: one question shows, the other waits; one Enter answers one (AC-165)
   fs.writeFileSync(`${SB}/data/two.txt`, "mine too");
-  const kept = () => ["note 3.txt", "two 2.txt"].filter((f) => fs.existsSync(`${SB}/data/${f}`)).length;
+  const copies = { "“note.txt” is in data already": "note 3.txt", "“two.txt” is in data already": "two 2.txt" };
+  const kept = () => Object.values(copies).filter((f) => fs.existsSync(`${SB}/data/${f}`)).length;
   let refused = 0;
   const taken = (r) => { if (r.url().includes("/api/fs/upload") && !r.ok()) refused++; };
   page.on("response", taken);
@@ -73,15 +77,20 @@ export async function panelDrop(page, { row }) {
   await page.waitForSelector(".modal .btn.primary", { timeout: 3000 });
   const shown = await page.$$eval(".modal .mtitle", (t) => t.map((e) => e.textContent));
   const focused = await page.evaluate(() => document.activeElement?.textContent);
+  // The upload confirmation can arrive after Esc and replace the skipped message before the next frame.
+  await toastLog(page);
   await page.keyboard.press("Enter");
   const first = await waitFor(() => kept() === 1).then(() => true, () => false);
   const next = await page.waitForFunction(() => document.querySelectorAll(".modal").length === 1, null, { timeout: 3000 })
     .then(() => page.$eval(".modal .mtitle", (e) => e.textContent), () => null);
   check("AC-165 two drops' questions at once: one shows, Keep Both in focus; one Enter keeps one file, and the other question shows then",
-    shown.length === 1 && focused === "Keep Both" && first && kept() === 1 && !!next && next !== shown[0], JSON.stringify({ shown, focused, first, kept: kept(), next }));
+    shown.length === 1 && focused === "Keep Both" && first && kept() === 1 && !!copies[next] && next !== shown[0], JSON.stringify({ shown, focused, first, kept: kept(), next }));
   await page.keyboard.press("Escape");
-  const skipped = await page.waitForFunction(() => document.getElementById("toast")?.textContent.includes("1 skipped"), null, { timeout: 3000 }).then(() => true, () => false);
-  check("AC-165 Esc then skips the other alone", skipped && kept() === 1 && !(await page.$(".modal")));
+  const outcomes = await Promise.all(["Uploaded 1 file to data", "Uploaded 0 files to data; 1 skipped"].map(reported));
+  const copy = copies[shown[0]];
+  const open = await page.locator(".modal").count();
+  check("AC-165 Esc then skips the other alone", outcomes.every(Boolean) && kept() === 1 && !!copy && fs.existsSync(`${SB}/data/${copy}`) && !open,
+    JSON.stringify({ copy, kept: kept(), open, toasts: await page.evaluate(() => window.__toasts) }));
 
   // a question over a context menu has the keys: Esc answers it, the menu stays for the next Esc
   await page.click(row("data"), { button: "right" });
