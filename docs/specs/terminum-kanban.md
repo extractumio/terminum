@@ -1095,11 +1095,19 @@ Scenario: AC-133 edge — answers out of order, a drag under a change
   Then the card is the same, and the press lands
   When the board's connection to terminumd opens, or opens again
   Then the board reads its columns again: a change made before it opened shows; signed out, the board goes to sign in (AC-09)
-  When two fields of a task's window are changed quickly, terminumd slow to answer the first
+  When two fields of a task's window are changed quickly, terminumd slow to answer the first but within its deadline
   Then the second goes only once the first is answered: the last choice made stands, and the window shows it
   And a choice terminumd refuses goes back to what stands in its field, even while another edit is open
   When a text or a comment is saved or cancelled while another edit is open in the window
   Then nothing is drawn over that edit; the closed editor's keys go off until the window is drawn anew
+
+Scenario: AC-133 failure — a task change gets no answer
+  When a field change, an agent choice or the text's Save has no complete answer within 10 seconds of its turn
+  Then the window names the task and field and says the save is unconfirmed
+  And it keeps the edited text and enables Save again, without repeating the request
+  And the next change gets its own turn and its own 10 seconds, without hiding the warning
+  And Run waiting for an agent choice starts nothing on timeout, and a new press works after the task is read again
+  And time spent choosing how to move a session or whether to overwrite text does not count against the next request
 
 Scenario: AC-133 edge — closing while a task is being read
   Given a task's window open, with another read to open a task still waiting, and unrelated board reads in flight
@@ -1716,7 +1724,7 @@ Depends on: nothing more.
 - [x] AC-119 — `cargo test tasks::store`
 - [x] AC-136 — `cargo test tasks::tell` (fresh settlement with and without background work, a new prompt), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_livebackground.mjs` (monitor-only Stop, work ending, immediate failure), `web/test/cardstate.test.mjs` (its background work)
 - [x] AC-296 — `cargo test tasks::failure` (each cause, an agent's move with and without its reason, `waits_for`, a session that did not start with its command, its agent and its routine, a failure kept as it failed, one anew, the reason's own line, no move to FAILED but by `fail`), `cargo test dispatcher::runs` (a run that ends before its agent takes its tasks), `cargo test tasks::store::failure_tests` (the upgrade), `cargo test tasks::tools` (`move_task`, `get_task`), `cargo test tasks::marks` (the line's reason), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: what leads, the three labels, the card's color, long steps, the command a session did not start with), `web/test/e2e_livenostart.mjs` (that command on the real page, its agent's window, Run on it), `web/test/e2e_liveboard.mjs` (`node web/test/e2e_live.mjs board`: the real page and terminumd, a task whose session closed)
-- [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
+- [x] AC-133 — `web/test/e2e_taskrun.mjs` (an Agent answer whose body stalls while Run waits), `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a stalled text Save with a queued field change, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
 - [x] AC-134 — `web/test/e2e_liveboardsession.mjs`, `cargo test page::plans`
 - [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, tabs inside a phone)
 - [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_dock.mjs`
