@@ -101,6 +101,23 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, n: &mut Counts, notes
     Ok(())
 }
 
+/// What the report says of the old machine's own sessions (`private`, its tmux's id), listed under their new host:
+/// layout.json alone names them, so what it may miss is said with the way to compare and to add one. None: they did
+/// not travel, or stay their machine's own.
+pub fn listed(map: &Map, private: &str, shown: &Shown, settings: &Value, rehearsal: bool) -> Option<String> {
+    let Fate::To(new) = map.server(private) else { return None };
+    let (host, socket) = (split_id(&new)?.0, split_id(private)?.1);
+    let names = shown.iter().find(|(id, _)| *id == new).map(|(_, names)| names.join(", ")).filter(|n| !n.is_empty());
+    let list = names.map_or_else(|| "none, layout.json names no session of it".to_string(), |n| format!("{n}, as layout.json names them"));
+    let left = if map.scoped() { " (those of removed projects left out)" } else { "" };
+    let missing = if settings["restore"] == false {
+        "\"restore\" is false in settings.json, so layout.json does not follow the sessions and others may be missing".to_string()
+    } else {
+        format!("one made or renamed in the last seconds before the {} may be missing", if rehearsal { "copy" } else { "stop" })
+    };
+    Some(format!("host {host} lists the old machine's sessions: {list}{left}; {missing}: compare with `tmux -L {socket} list-sessions` on the old machine, add one on the new server with `terminum tmux attach <session> --host {host}`"))
+}
+
 /// `sessions/<id(host, path)>/` of the source copied into the copy `to` under its new host's id (meta.json says
 /// it), the pane keys in its files rewritten; a dropped host's left out.
 pub fn sessions(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Result<(), String> {

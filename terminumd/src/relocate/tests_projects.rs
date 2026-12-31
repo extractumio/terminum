@@ -177,6 +177,7 @@ fn ac297_keep_only_the_named_projects() {
     let f = split("ko");
     let a = with(args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["local:default", "ci"]), &["API"], &[], false);
     let report = run(&a).unwrap().text();
+    assert!(report.contains(", as layout.json names them (those of removed projects left out); "), "{report}");
     let db = f.to.join("state/kanban.sqlite");
     assert_eq!(rows(&db, "SELECT id FROM projects ORDER BY id"), ["api", "default"], "Default stays, empty");
     assert_eq!(rows(&db, "SELECT title FROM tasks ORDER BY title"), ["blocked", "linked", "under"]);
