@@ -236,7 +236,7 @@ fn read_batch(
     let (settings_revision, expired) = settings::recall_due(tx, &project.id, previous, at)?;
     let sources_changed = cursor != project.cursor && tx.query_row("SELECT EXISTS(
         SELECT 1 FROM supervisor_changes WHERE project = ?1 AND seq > ?2
-            AND source IN ('supervisor_probe_status', 'project_integration'))",
+            AND source IN ('supervisor_probe_status', 'project_integration', 'subscriptions'))",
         (&project.id, project.cursor), |r| r.get::<_, bool>(0)).map_err(sql)?;
     let scan_due = first_run || project.settings_revision != Some(settings_revision) || expired || sources_changed;
     let changed = cursor != project.cursor || sampled || scan_due;
@@ -297,7 +297,8 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
         let age_due = chores || memo.and_then(|m| m.aged_due).is_some_and(|due| at >= due);
         (current && due).then(|| read_batch(tx, app, project, at, &pending.overflow, age_due)).transpose()
     })?;
-    let Some(batch) = batch else { return Ok(()) };
+    let live = &app.dispatcher.subscriptions;
+    let Some(batch) = batch.filter(|b| b.accounts.as_ref().is_none_or(|seen| seen.current(live))) else { return Ok(()) };
     let at = batch.at;
     let evaluated = batch.evaluation.is_some().then_some(at);
     let aged_due = batch.evaluation.as_ref().and_then(|e| beat::aged_due(&e.detectors)).unwrap_or(memo.and_then(|m| m.aged_due));

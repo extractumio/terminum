@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Transaction;
 
-use crate::dispatcher::{runs::Run, usageask};
+use crate::dispatcher::{runs::Run, subscriptions::Readings, usageask};
 use crate::tasks::ops::{rows, sql};
-use crate::supervisor::{DAY, Evaluation, Mode, Rule, flow::LAUNCH, incidents, register, settings, signals::{self, ACTIVE, Signal}};
+use crate::supervisor::{Evaluation, Mode, Rule, flow::LAUNCH, incidents, register, signals::{self, ACTIVE, Signal}};
 use crate::transcript::place;
 
 /// Who pays for a run's tokens, by the last known of its account, however old (terminum-dispatcher.md AC-168, AC-292).
@@ -56,12 +56,10 @@ impl Accounts {
 
 fn account(limits: &Limits, host: &str, kind: &str, command: &str) -> Account {
     let set = place::assigned(command);
-    if kind == "claude" && set.iter().any(|(name, value)| PAID_BY.contains(&name.as_str()) && !matches!(value.as_str(), "" | "0" | "false")) {
-        return Account::Paid;
-    }
+    let on = |name: &str| set.get(name).is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false"));
+    if kind == "claude" && PAID_BY.into_iter().any(on) { return Account::Paid; }
     // A folder of its own is an account of its own, which no reading names.
-    let home = place::home_of(kind).0;
-    if set.iter().any(|(name, value)| name == home && !value.is_empty()) { return Account::Unread; }
+    if set.get(place::home_of(kind).0).is_some_and(|folder| !folder.is_empty()) { return Account::Unread; }
     match limits.get(&(host.into(), kind.into())) {
         Some(true) => Account::Subscription,
         Some(false) => Account::Paid,
@@ -91,34 +89,41 @@ pub(in crate::supervisor) struct Seen {
 }
 
 impl Seen {
-    /// The dollar signals `evaluation` measures and whose own runs, those of the window they were last seen in, are
-    /// all on a subscription: their account was read, or terminum learned to ask, after they fired.
+    /// The dollar signals `evaluation` measures of whose own runs, those of the window they were last seen in, none
+    /// pays by the token and one is on a subscription: its account was read, or terminum learned to ask, after they fired.
     pub fn read(tx: &Transaction, evaluation: &Evaluation) -> Result<Self, String> {
         let mut accounts = Accounts::read(tx)?;
         let mut withdrawn = Vec::new();
         if !accounts.limits.values().any(|limited| *limited) { return Ok(Self { limits: accounts.limits, withdrawn }); }
         let project = &evaluation.project;
-        let settings = settings::read(tx, project)?.settings;
         for (rule, metrics) in DOLLARS {
             if !evaluation.detectors.iter().any(|d| d.rule == rule && d.mode != Mode::Off) { continue; }
-            let mut own: BTreeMap<String, bool> = BTreeMap::new();
+            let mut own: BTreeMap<String, (bool, bool)> = BTreeMap::new();
             for (signal, run, host, kind, command) in rows(tx, &format!("SELECT s.fingerprint, r.id, coalesce(r.host, ''), r.kind, r.command
                 FROM supervisor_signals s JOIN json_each(s.evidence) e ON json_extract(e.value, '$.table') = 'runs'
                 JOIN runs r ON r.id = json_extract(e.value, '$.id')
                 WHERE s.project = ?1 AND s.detector = ?2 AND s.metric IN (SELECT value FROM json_each(?3)) AND s.last_seen < ?4
                   AND (s.{ACTIVE} OR EXISTS (SELECT 1 FROM supervisor_problem_signals y JOIN supervisor_problems p ON p.id = y.problem
                     WHERE y.fingerprint = s.fingerprint AND p.state NOT IN ('resolved', 'accepted')))
-                  AND (SELECT i.at FROM inputs i WHERE i.run = r.id AND {LAUNCH} ORDER BY i.at, i.id LIMIT 1) >= (s.last_seen - ?5) * 1000
+                  AND (SELECT i.at FROM inputs i WHERE i.run = r.id AND {LAUNCH} ORDER BY i.at, i.id LIMIT 1) >= json_extract(s.measure, '$.window_start') * 1000
                   AND CASE s.subject_kind WHEN 'task' THEN EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = r.id AND m.task = s.subject_id)
                     WHEN 'agent_task_type' THEN substr(s.subject_id, 1, length(r.agent_id) + 1) = r.agent_id || '/' ELSE 1 END"),
-                (project, rule.id(), signals::encode(&metrics)?, evaluation.at, i64::from(settings.detector(rule).window_days) * DAY),
+                (project, rule.id(), signals::encode(&metrics)?, evaluation.at),
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
             {
-                *own.entry(signal).or_insert(true) &= accounts.of(&run, &host, &kind, &command) == Account::Subscription;
+                let (subscribed, paid) = own.entry(signal).or_default();
+                let account = accounts.of(&run, &host, &kind, &command);
+                *subscribed |= account == Account::Subscription;
+                *paid |= account == Account::Paid;
             }
-            withdrawn.extend(own.into_iter().filter(|(_, all)| *all).map(|(signal, _)| (rule, signal)));
+            withdrawn.extend(own.into_iter().filter(|(_, (subscribed, paid))| *subscribed && !paid).map(|(signal, _)| (rule, signal)));
         }
         Ok(Self { limits: accounts.limits, withdrawn })
+    }
+
+    /// Whether `live` knows no account otherwise: a reading just heard is not in the store yet.
+    pub fn current(&self, live: &Readings) -> bool {
+        live.limited().iter().all(|(account, limited)| self.limits.get(account) == Some(limited))
     }
 
     /// Whether the accounts are still known as the pass took them: one read since can turn what it measured around.

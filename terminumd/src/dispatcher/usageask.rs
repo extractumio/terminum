@@ -124,6 +124,16 @@ pub(crate) fn kept(tx: &Transaction) -> Result<Readings, String> {
     Ok(readings)
 }
 
+/// Keeps `readings`. An account read for the first time, or whose having limits changed, is news to every Supervisor: it
+/// judges dollars by that (terminum-supervisor.md AC-213).
+pub(crate) fn save(tx: &Transaction, readings: &Readings) -> Result<(), String> {
+    if kept(tx)?.limited() != readings.limited() {
+        tx.execute("INSERT INTO supervisor_changes (project, source, source_id)
+            SELECT project, 'subscriptions', 'limits' FROM project_supervisor WHERE enabled = 1", []).map_err(sql)?;
+    }
+    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", [KEY, &readings.kept().to_string()]).map(drop).map_err(sql)
+}
+
 /// The store's readings into `readings`, once, before any is saved (`loaded`).
 fn load_once(tx: &Transaction, loaded: &AtomicBool, readings: &Readings) -> Result<(), String> {
     if !loaded.load(Ordering::SeqCst) {
@@ -232,7 +242,7 @@ pub fn told(app: &Shared) {
         let saved = store(&app, move |tx| {
             let (asking, readings) = (&a.dispatcher.asking, &a.dispatcher.subscriptions);
             load_once(tx, &asking.loaded, readings)?;
-            tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", [KEY, &readings.kept().to_string()]).map(|_| ()).map_err(sql)
+            save(tx, readings)
         }).await;
         if let Err(e) = saved {
             tracing::warn!(event = "dispatcher.usage.save", error = %e);

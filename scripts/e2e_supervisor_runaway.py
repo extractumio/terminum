@@ -199,12 +199,14 @@ def main():
         before = db("SELECT id, closed_at FROM supervisor_incidents")
         account("windows")
         read = account_read("windows")
+        # No look(): the account read makes a pass due by itself.
+        closed = wait_for(lambda: db("SELECT 1 FROM supervisor_incidents WHERE closed_at IS NOT NULL"), bool, 40, 0.3)
         spend(resumed[0][0], int(time.time()), 400)
         look()
         states = db("SELECT DISTINCT state FROM supervisor_signals WHERE detector = ?", [RULE])
         after = db("SELECT id, closed_at FROM supervisor_incidents")
         check("AC-213 AC-224 AC-245 its account read as a subscription closes the incident, and $400 more raise and stop nothing",
-              read and before == [(incident, None)] and len(after) == 1 and after[0][1] and states == [("resolved",)]
+              read and closed and before == [(incident, None)] and len(after) == 1 and after[0][1] and states == [("resolved",)]
               and len(stops(task)) == 2 and run_of(task)[0][:2] == (resumed[0][0], "working"), (before, after, states, run_of(task)))
 
         # No owner's RUN and no earlier hold keeps code off this one: only its account does.

@@ -16,7 +16,6 @@ mod accounts_tests;
 
 /// Read only the numeric reports and stable row IDs. No usage report's text enters the signal.
 struct Spend {
-    account: Account,
     /// At list prices, whoever pays: how much work it took.
     dollars: f64,
     complete: bool,
@@ -99,7 +98,7 @@ fn usage_rows(q: &Query<'_, '_>) -> Result<BTreeMap<String, Spend>, String> {
     let mut out = BTreeMap::new();
     for row in usage_reports(q.tx, q.project, q.window.before, q.window.end)? {
         let spend = out.entry(row.run).or_insert_with(|| Spend {
-            account: row.account, dollars: 0.0, complete: true, last: 0, evidence: vec![] });
+            dollars: 0.0, complete: true, last: 0, evidence: vec![] });
         spend.last = spend.last.max(row.at);
         if let Some(dollars) = row.dollars {
             spend.dollars += dollars;
@@ -114,24 +113,28 @@ fn usage_rows(q: &Query<'_, '_>) -> Result<BTreeMap<String, Spend>, String> {
 struct Run {
     id: String,
     agent: String,
+    account: Account,
     at: i64,
     tasks: Vec<(String, Option<String>)>,
     total_tasks: i64,
 }
 
 fn runs(q: &Query<'_, '_>) -> Result<Vec<Run>, String> {
-    let rows = rows(q.tx, &format!("SELECT r.id, r.agent_id, launch.at, t.id, t.type, (SELECT count(*) FROM run_tasks a WHERE a.run = r.id) FROM runs r
+    let mut accounts = Accounts::read(q.tx)?;
+    let rows = rows(q.tx, &format!("SELECT r.id, r.agent_id, launch.at, t.id, t.type, (SELECT count(*) FROM run_tasks a WHERE a.run = r.id),
+            coalesce(r.host, ''), r.kind, r.command FROM runs r
         JOIN run_tasks m ON m.run = r.id JOIN tasks t ON t.id = m.task
         JOIN inputs launch ON launch.id = (SELECT i.id FROM inputs i WHERE i.run = r.id
             AND {LAUNCH}
             ORDER BY i.at, i.id LIMIT 1)
         WHERE r.project = ?1 AND t.project = ?1 AND launch.at BETWEEN ?2 * 1000 AND ?3 * 1000 + 999
         ORDER BY r.id, t.id"), (q.project, q.window.before, q.window.end), |r| Ok((
+        accounts.of(&r.get::<_, String>(0)?, r.get_ref(6)?.as_str()?, r.get_ref(7)?.as_str()?, r.get_ref(8)?.as_str()?),
         r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? / 1000,
         r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, i64>(5)?)))?;
     let mut out: BTreeMap<String, Run> = BTreeMap::new();
-    for (id, agent, at, task, kind, total_tasks) in rows {
-        out.entry(id.clone()).or_insert_with(|| Run { id, agent, at, tasks: vec![], total_tasks }).tasks.push((task, kind));
+    for (account, id, agent, at, task, kind, total_tasks) in rows {
+        out.entry(id.clone()).or_insert_with(|| Run { id, agent, account, at, tasks: vec![], total_tasks }).tasks.push((task, kind));
     }
     Ok(out.into_values().collect())
 }
@@ -168,14 +171,13 @@ pub(super) fn outliers(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let mut out = Measurements::default();
     for run in &runs {
         let is_current = q.window.current(run.at);
-        let spend = usage.get(&run.id);
         // Only paid dollars are judged; the earlier tasks' are the norm of such work, whoever paid them.
-        let paid = spend.is_none_or(|s| s.account == Account::Paid);
+        let paid = run.account == Account::Paid;
         if is_current && !paid {
-            if spend.is_some_and(|s| s.account == Account::Unread) { unavailable(&mut out, UNREAD); }
+            if run.account == Account::Unread { unavailable(&mut out, UNREAD); }
             continue;
         }
-        let Some(spend) = spend.filter(|s| s.complete) else {
+        let Some(spend) = usage.get(&run.id).filter(|s| s.complete) else {
             missing = true;
             continue;
         };
@@ -377,16 +379,15 @@ fn samples(q: &Query<'_, '_>, typed: bool, integration: bool) -> Result<BTreeMap
         }
         for kind in &categories {
             let sample = out.get_mut(&(kind.to_string(), run.agent.clone())).expect("category has a sample");
-            let account = usage.get(&run.id).map_or(Account::Paid, |s| s.account);
-            sample.paid_runs += usize::from(account == Account::Paid);
-            sample.unread |= account == Account::Unread;
+            sample.paid_runs += usize::from(run.account == Account::Paid);
+            sample.unread |= run.account == Account::Unread;
             sample.runs += 1;
             sample.evidence.push(Evidence::Runs(run.id.clone()));
             if categories.len() == 1 && run.total_tasks == run.tasks.len() as i64 && run.tasks.iter().all(|(_, kind)| kind.is_some())
                 && let Some(spend) = usage.get(&run.id).filter(|s| s.complete) {
                 sample.spend.add(&run, spend);
                 sample.costs.push(spend.dollars);
-                if account == Account::Paid { sample.paid.push(spend.dollars); }
+                if run.account == Account::Paid { sample.paid.push(spend.dollars); }
             }
         }
     }

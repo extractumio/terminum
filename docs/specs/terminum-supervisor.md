@@ -388,12 +388,13 @@ Scenario Outline: AC-213 edge — whose account a run's is
     | devbox | `claude` | paid by the token |
     | this Mac | `CLAUDE_CODE_USE_BEDROCK=1 claude`, or with CLAUDE_CODE_USE_VERTEX or ANTHROPIC_API_KEY set | paid by the token |
     | either | `CLAUDE_CONFIG_DIR=~/two claude`, as Codex's with CODEX_HOME | not read: a folder of its own is an account of its own |
-    | this Mac | `claude --append-system-prompt 'Explain CLAUDE_CODE_USE_BEDROCK=1 here'`: words in quotes set nothing | a subscription |
+    | this Mac | `claude --append-system-prompt 'CLAUDE_CODE_USE_BEDROCK=1'`: a program's own words set nothing | a subscription |
 
 Scenario: AC-213 edge — an account read while a pass measures
   Given a pass measured API's runs as paid by the token
   When their account is read with subscription windows before the pass writes its results
   Then it writes nothing, and the next beat measures anew
+  And an account read for the first time, or whose having limits changed, makes a pass of each Supervisor due at the next beat
 
 Scenario: AC-213 edge — runs of both kinds in one project
   Given API-9's run is on a subscription at $400, and API-12's marked run on devbox, paid by the token, is at $30
@@ -726,7 +727,7 @@ Scenario: AC-224 edge — an alerted run whose incident closed
 
 Scenario: AC-224 edge — an incident over dollars whose account turns out to be a subscription
   Given incident 5 is open on API-9's dollars, and its signal is in the yardstick of register problem 7
-  When the account of every run behind that signal, its comparison's earlier runs aside, is read with subscription windows and flow.cost_outlier is evaluated
+  When the account of a run behind that signal is read with subscription windows, none of its runs pays by the token, its comparison's earlier runs aside, and flow.cost_outlier is evaluated
   Then the signal resolves and incident 5 closes with its all-clear, unless another signal or a hold is on it
   And problem 7 loses that yardstick; with none left it closes as accepted, saying the work was done on a subscription, and no fix is credited with it
   When the run spends on
@@ -2151,7 +2152,7 @@ Every reading names its quantity or the reason it has none; the reason sits in t
 | `improve.involvement`, `improve.operations`, `owner.load` | Owner hours, operations, switches and off-hours above the earlier rate. |
 | `owner.priority_churn` | Priority reversals as strategic acts and confirmed owner-started, owner-stopped runs as run events. The run baseline requires attributable launches in the preceding window. |
 
-**Whose dollars count.** Dollars are list prices; only an account that pays by the token spends them. Each run's account is found from its row: its machine, its agent's kind and its agent's command. A command that sets ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX pays by the token. One that sets its kind's CLAUDE_CONFIG_DIR or CODEX_HOME has an account of its own, which no reading names. Any other run has its machine's account of that kind, as last read, however long ago (`terminum-dispatcher.md` AC-168, AC-292): windows make it a subscription, "no subscription limits" one that pays by the token.
+**Whose dollars count.** Dollars are list prices; only an account that pays by the token spends them. Each run's account is found from its row: its machine, its agent's kind and its agent's command. A command sets a variable by the words before its program's name, `env`'s among them, the last of a name counting. A Claude Code command that sets ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX pays by the token. One that sets its kind's CLAUDE_CONFIG_DIR or CODEX_HOME has an account of its own, which no reading names. Any other run has its machine's account of that kind, as last read, however long ago (`terminum-dispatcher.md` AC-168, AC-292): windows make it a subscription, "no subscription limits" one that pays by the token.
 
 | Account | Its runs' dollars |
 |---|---|
@@ -2159,7 +2160,7 @@ Every reading names its quantity or the reason it has none; the reason sits in t
 | Subscription | Nothing: no signal, share, raise, stop or fix task counts them; tokens and time size the work. |
 | Never read | Not judged, and the detector names the missing input, as it does a model without a price: a stop needs evidence that the money is spent. The price still counts in the week's total, the most the week can have cost. terminum asks each kind's account as it starts and every 10 minutes while a run works, so this lasts minutes, unless the usage command is off or fails, a host cannot be reached or the command names a folder of its own: such a run's price protects nothing until its account is read. |
 
-A type's threshold and the peers' band stay at list prices of all their runs, whoever paid: there a price only says how much such work takes. A past evaluation or replay judges by the account as last read. The Supervisor tab's agent scorecard shows the cost of an agent's runs paid by the token, or, with none, its runs' list price as advisory. Once an account is read as a subscription, the next evaluation withdraws the signals of spend it no longer raises whose own runs, those launched in the window they were last seen in, are all on a subscription (AC-224). A pass whose accounts changed before its commit writes nothing.
+A type's threshold and the peers' band stay at list prices of all their runs, whoever paid: there a price only says how much such work takes. A past evaluation or replay judges by the account as last read. The Supervisor tab's agent scorecard shows the cost of an agent's runs paid by the token, or, with none, its runs' list price as advisory. Once an account is read as a subscription, a pass is due at the next beat; it withdraws the signals of spend it no longer raises when none of their own runs, those launched in the window they were last seen in, pays by the token and one is on a subscription (AC-224). A pass whose accounts changed before its commit writes nothing.
 
 The rest size no impact and state why: questions per task (`drift.ask_rate`, `drift.agent_scorecard`), because answers come in several kinds and some stay unanswered; the median answer latency, because a question's wait is not WAIT FOR HUMAN time; a streak of recommended choices (`owner.rubber_stamp`), a habit of answering whose effect a standing rule measures (AC-240); concurrent sessions, a peak; red integration rounds and the red target, batches and a present state; Verify verdicts and diff sizes, whose rework `flow.returned` sizes; `arch.*` code-structure risks, whose later failures and returns are sized by the flow rules; gate retries and nightly results; release time and cadence, whole-project measures; guards, which compare indicators that are sized by their own rules; queue, limit and plan snapshots and hook counters, which have no weekly total; and `self.*`, the Supervisor's own health. Such a signal keeps impact 0; its detector's blast radius and reversibility still set its level, and a checked round may raise that level with evidence. Independent collector and critical-line failures and authored critical reports keep their critical response.
 

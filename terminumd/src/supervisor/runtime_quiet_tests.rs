@@ -7,6 +7,7 @@ use std::path::Path;
 use super::*;
 use super::tests::ready;
 use crate::supervisor::{self, engine_tests::{Fixture, NOW, PROJECT}};
+use crate::dispatcher::{subscriptions::{Via, Window}, usageask};
 
 /// Moves with every commit of another connection to the store.
 fn commits(root: &Path) -> impl Fn() -> i64 {
@@ -95,4 +96,36 @@ async fn ac217_a_wake_runs_the_chores_on_the_next_beat() {
     let quiet = version();
     collect_project(&app, &ready(s), || NOW + 4 * BEAT).unwrap();
     assert_eq!(version(), quiet, "the next beat is quiet again");
+}
+
+#[tokio::test]
+async fn ac213_a_pass_measured_before_an_account_was_read_writes_nothing() {
+    let (_, app) = crate::testutil::app_with_tasks("supervisor-account-read");
+    let (store, live) = (&app.tasks, &app.dispatcher.subscriptions);
+    set_enabled(store, PROJECT, true, NOW).unwrap();
+    let count = |table: &str| store.with(|tx| tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    let news = || count("supervisor_changes WHERE source = 'subscriptions'");
+    let read = |host: &str, used| assert!(live.heard(host, "claude", vec![Window { minutes: 10080, used, resets_at: None }], NOW, Via::Usage));
+    let save = || store.with(|tx| usageask::save(tx, live)).unwrap();
+    // Heard, and its save still waits for the store's turn: it counts already.
+    read("", 5.0);
+    collect_project(&app, &ready(store), || NOW).unwrap();
+    assert_eq!((count("supervisor_evaluations"), news()), (0, 0), "the next beat measures anew");
+    save();
+    assert_eq!(news(), 1, "an account read makes a pass due");
+
+    // Read and saved between a pass's measurement and its commit.
+    let project = ready(store);
+    let batch = || store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default(), true)).unwrap();
+    let pending = app.supervisor.sensors.take(PROJECT, project.generation);
+    let measured = batch();
+    read("devbox", 5.0);
+    save();
+    assert!(!commit(store, &project, measured, &pending, || NOW).unwrap().0);
+    assert_eq!((count("supervisor_evaluations"), news()), (0, 2));
+    let measured = batch();
+    read("", 6.0);
+    save();
+    assert_eq!(news(), 2, "more used is the same account");
+    assert!(commit(store, &project, measured, &pending, || NOW).unwrap().0);
 }

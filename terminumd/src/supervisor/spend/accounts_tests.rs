@@ -125,6 +125,9 @@ fn ac213_a_command_names_its_own_account() {
         ("", "claude", "CLAUDE_CONFIG_DIR=~/two ANTHROPIC_API_KEY=$KEY claude", Account::Paid),
         ("", "claude", "CLAUDE_CODE_USE_BEDROCK=0 ANTHROPIC_API_KEY= claude", Account::Subscription),
         ("", "claude", "claude --append-system-prompt 'Explain CLAUDE_CODE_USE_BEDROCK=1 here'", Account::Subscription),
+        ("", "claude", "claude --append-system-prompt 'CLAUDE_CODE_USE_BEDROCK=1'", Account::Subscription),
+        ("", "claude", "CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_BEDROCK=0 claude", Account::Subscription),
+        ("", "claude", "cd ~/x && env -u FOO CLAUDE_CODE_USE_VERTEX=1 claude", Account::Paid),
         ("", "claude", "env 'CLAUDE_CONFIG_DIR=/srv/a folder' claude", Account::Unread),
         ("", "claude", "CODEX_HOME=/srv/x claude", Account::Subscription),
     ] {
@@ -241,6 +244,21 @@ fn ac213_a_paid_signal_stays_though_its_task_s_earlier_run_was_on_a_subscription
 }
 
 #[test]
+fn ac224_a_signal_none_of_whose_runs_pays_is_withdrawn_beside_a_run_never_read() {
+    let at = ops::now();
+    let (f, id) = alerted("subscription-mixed", 40, at);
+    // Its task's other run has a folder of its own.
+    f.run("lead", "own-home", "agent", at - 30);
+    f.write("UPDATE runs SET command = 'CODEX_HOME=/srv/two codex' WHERE id = 'own-home'", []);
+    f.write("UPDATE run_tasks SET rowid = -1 WHERE run = 'own-home'", []);
+    f.write("UPDATE supervisor_signals SET evidence = json_insert(evidence, '$[#]', json('{\"table\":\"runs\",\"id\":\"own-home\"}'))", []);
+    f.accounts(json!({"codex": windows()}));
+    pass(&f, at + 60);
+    let closed: Option<i64> = f.store.with(|tx| tx.query_row("SELECT closed_at FROM supervisor_incidents WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)).unwrap();
+    assert_eq!(closed, Some(at + 60));
+}
+
+#[test]
 fn ac245_no_one_stops_a_subscription_run_over_an_earlier_run_s_dollars() {
     let at = ops::now();
     let f = project("subscription-operator", 40, at);
@@ -258,6 +276,11 @@ fn ac245_no_one_stops_a_subscription_run_over_an_earlier_run_s_dollars() {
     };
     assert!(stop(windows()).unwrap_err().contains("not known to pay"));
     assert!(stop(json!({})).unwrap_err().contains("not known to pay"));
+    // Nor is a shadow stop recorded, as if it could have been one.
+    f.write("UPDATE supervisor_signals SET state = 'shadow'", []);
+    assert!(stop(windows()).unwrap_err().contains("not known to pay"));
+    assert_eq!(count(&f, "SELECT count(*) FROM supervisor_holds"), 0);
+    f.write("UPDATE supervisor_signals SET state = 'raised'", []);
     assert_eq!(stop(no_limits()), Ok(true), "one that pays by the token is stopped as ever");
 }
 
@@ -281,6 +304,14 @@ fn ac213_a_project_attached_before_its_account_is_read_judges_dollars_once_it_is
     assert_eq!((&read["can_run"], &read["holds"]["live_at_attach"]), (&json!(true), &json!(true)));
     assert_eq!((&unread["can_run"], &unread["holds"]), (&read["can_run"], &read["holds"]));
     assert_eq!(unread["unavailable"], json!([UNREAD]), "what it lacks is said all the same");
+    // Beside a run that reported no usage yet.
+    f.task("silent", Some("Bug"), "P2", "IN PROGRESS", at - 100);
+    f.run("silent", "silent-run", "agent", at - 90);
+    f.write("UPDATE runs SET host = 'devbox' WHERE id = 'silent-run'", []);
+    let paid = json!({"devbox": {"codex": no_limits()}});
+    let (read, unread) = (attached(json!({"codex": no_limits(), "hosts": paid})), attached(json!({"hosts": paid})));
+    assert_eq!(unread["unavailable"].as_array().unwrap().len(), 2, "{unread}");
+    assert_eq!((&read["holds"]["live_at_attach"], &unread["holds"]), (&json!(true), &read["holds"]));
 }
 
 #[test]
@@ -349,7 +380,12 @@ fn ac213_allocation_is_shared_out_in_tokens_and_agents_are_not_compared_by_price
     f.run("dear-more", "dear-more-run", "dear", NOW - 120);
     f.cost("dear-more-run", NOW - 118, DOLLAR);
     f.write("UPDATE runs SET host = 'devbox' WHERE id = 'dear-more-run'", []);
-    assert_eq!(priced(json!({"codex": no_limits(), "hosts": {"devbox": {"codex": windows()}}})), (1, false));
+    let both = json!({"codex": no_limits(), "hosts": {"devbox": {"codex": windows()}}});
+    let average = || found(&evaluated(&f, Rule::AgentScorecard, NOW), "dollars_per_run").iter().map(|f| f.measure.value).collect::<Vec<_>>();
+    assert_eq!((priced(both), average()), ((1, false), vec![9.0]), "of the paid runs alone");
+    f.write("DELETE FROM usage WHERE run = 'dear-more-run'", []);
+    assert_eq!(average(), [9.0], "one that reported nothing yet is no paid run either");
+    f.cost("dear-more-run", NOW - 118, DOLLAR);
     // The dear agent alone pays by the token: its peer's price is still the norm of such work.
     f.write("UPDATE runs SET host = 'devbox' WHERE agent_id = 'dear'", []);
     assert_eq!(priced(json!({"codex": windows(), "hosts": {"devbox": {"codex": no_limits()}}})), (1, false));
