@@ -9,7 +9,7 @@
 // The full run's steps: noboards (all but the board's suites) and boards (those alone, the wide size only; board adds
 // the phone's board suites and its scale budgets); a red board suite is said by name ("red suites: …") and runs alone by it (AC-201).
 //
-//   node web/test/e2e_live.mjs [chromium|webkit] [board|boards|noboards|smoke|incidents|<suite…>]
+//   node web/test/e2e_live.mjs [chromium|webkit] [board|boards|noboards|smoke|redraw|incidents|<suite…>]
 //     (needs terminumd built: cd terminumd && cargo build; and ui built: cd ui && npm run build)
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -44,7 +44,7 @@ import { layoutKept } from "./e2e_livelayout.mjs";
 import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveNoStart, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
 import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, GROW_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
-  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS, BOARDS_STEP } from "./e2e_livemodes.mjs";
+  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, REDRAW_ALONE, NO_BOARDS, BOARDS_STEP } from "./e2e_livemodes.mjs";
 const NAMED = process.argv.slice(2).filter((a) => /^live[A-Z]/.test(a));   // board suites by name, alone: the full run's retry
 const unknown = NAMED.filter((n) => !Object.hasOwn(BY_NAME, n));
 if (unknown.length) {
@@ -184,10 +184,8 @@ async function wide(browser, name) {
   if (FOLDS_ALONE) { await liveFolds(page, live); return ctx; }
   if (RAISE_ALONE) { await boards([liveRaise]); return ctx; }
   if (FOLDED_ALONE) { await liveFolded(page, live); return ctx; }
-  if (BACKGROUND_ALONE) {
-    await boards([liveBackground]);
-    return ctx;
-  }
+  if (BACKGROUND_ALONE) { await boards([liveBackground]); return ctx; }
+  if (REDRAW_ALONE) { await boards([liveJitter]); return ctx; }
   if (SIGNIN_ALONE) { await boards([liveBoardBusy, liveBoardSignin, liveBoardTasks]); return ctx; }
   if (REQUESTS_ALONE) { await liveRequests(page, live); return ctx; }
   if (process.env.TM_TEST_REAL_AGENTS) {
