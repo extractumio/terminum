@@ -182,6 +182,9 @@ fn ac297_the_files_follow_the_map() {
     }
 }
 
+/// The report's advice on a session its list may miss.
+const HOW: &str = "compare with `tmux -L terminum list-sessions` on the old machine, add one on the new server with `terminum tmux attach <session> --host mac` once that host's plain `tmux` reaches them";
+
 #[test]
 fn ac297_settings_and_sessions_follow_the_map() {
     let f = fixture("h");
@@ -190,13 +193,69 @@ fn ac297_settings_and_sessions_follow_the_map() {
     assert_eq!(st["hosts"], json!({"mac": {"ssh": ["mac"], "off": true, "attach": ["main", "api"]}}), "devbox is the server's own now, ci dropped");
     assert_eq!(st["attach"], json!({"main": ["work"]}), "devbox's attached sessions are this machine's, on its socket");
     assert_eq!(st["themes"]["hosts"], json!({}));
-    assert!(report.contains("host mac added to settings.json, off"), "{report}");
+    assert!(report.contains("host mac added to settings.json, off: check its ssh line"), "{report}");
+    assert!(report.contains(&format!("host mac lists the old machine's sessions: \"main\", \"api\", as layout.json names them; one made or renamed in the last seconds before the stop may be missing: {HOW}")), "{report}");
     let sessions = f.to.join("sessions");
     let api = sessions.join(crate::sent::id("mac", "/Users/alex/api"));
     assert_eq!(read(&api.join("meta.json")), json!({"host": "mac", "path": "/Users/alex/api"}));
     assert!(std::fs::read_to_string(api.join("ends.jsonl")).unwrap().contains("tmux:mac:default:%3"));
     assert_eq!(read(&api.join("quotes.json")), json!({"tmux:mac:default:%3": 2}));
     assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 1, "ci's folder is not copied");
+}
+
+/// The old machine's sessions come from layout.json alone: whatever it lacks, their host is added and the report says so.
+#[test]
+fn ac297_what_the_session_list_may_miss_is_said() {
+    let edited = |tag: &str, rehearsal: bool, change: &dyn Fn(&Path)| {
+        let f = fixture(tag);
+        change(&f.from);
+        let report = run(&Args { rehearsal, ..moved(&f) }).unwrap().text();
+        (read(&f.to.join("settings.json"))["hosts"]["mac"].clone(), report)
+    };
+    let record = |names: Value| json!({"ssh": ["mac"], "off": true, "attach": names});
+    let restore_off = |from: &Path| {
+        let mut st = read(&from.join("settings.json"));
+        st["restore"] = json!(false);
+        write(&from.join("settings.json"), &st);
+    };
+    let no_layout = |from: &Path| std::fs::remove_file(from.join("state/layout.json")).unwrap();
+    let unkept = "\"restore\" is false in settings.json, so layout.json does not follow the sessions and others may be missing";
+    let (mac, report) = edited("l2", false, &restore_off);
+    assert_eq!(mac, record(json!(["main", "api"])), "an old layout's names are still a help");
+    assert!(report.contains(&format!("\"main\", \"api\", as layout.json names them; {unkept}: {HOW}")), "{report}");
+    let none = "host mac lists the old machine's sessions: none, layout.json names no session of it";
+    let (mac, report) = edited("l3", false, &|from| {
+        restore_off(from);
+        no_layout(from);
+    });
+    assert_eq!(mac, record(json!([])), "its host is added: the moved panes' keys name it");
+    assert!(report.contains(&format!("{none}; {unkept}: {HOW}")), "{report}");
+    // one name settings.json refuses would cost the whole list when terminumd reads it
+    let long = "x".repeat(101);
+    let (mac, report) = edited("l6", false, &|from| {
+        let mut l = read(&from.join("state/layout.json"));
+        l["sessions"] = json!([{"name": "main"}, {"name": long}, {"name": "caf\u{e9}\u{a0}\"api\", x"}]);
+        write(&from.join("state/layout.json"), &l);
+    });
+    assert_eq!(mac, record(json!(["main", "caf\u{e9}\u{a0}\"api\", x"])));
+    let (loaded, bad) = crate::settings::parse(&json!({"hosts": {"mac": mac}}).to_string());
+    assert!(bad.is_empty() && loaded.hosts["mac"]["attach"].as_array().unwrap().len() == 2, "terminumd reads the list whole: {bad:?}");
+    assert!(report.contains(&format!("not listed on mac:default, terminum takes no such session name: \"{long}\"")), "{report}");
+    assert!(report.contains("sessions: \"main\", \"caf\u{e9}\u{a0}\\\"api\\\", x\", as layout.json names them; "), "the names are JSON strings: {report}");
+    // a source never configured: no settings.json either
+    for (tag, rehearsal, names) in [("l4", false, json!(["main", "api"])), ("l5", true, json!([]))] {
+        let (mac, report) = edited(tag, rehearsal, &|from| {
+            std::fs::remove_file(from.join("settings.json")).unwrap();
+            if rehearsal {
+                no_layout(from);
+            }
+        });
+        assert_eq!(mac, record(names), "{report}");
+        assert_eq!(report.contains(none), rehearsal, "{report}");
+        // a rehearsal copy acts on no host: how to turn one on or attach there is not said
+        assert_eq!(["terminum hosts on", "terminum tmux attach", "before the stop"].map(|w| report.contains(w)), [!rehearsal; 3], "{report}");
+        assert_eq!(report.contains("in the last seconds before the copy may be missing: compare with `tmux -L terminum list-sessions` on the old machine"), rehearsal, "{report}");
+    }
 }
 
 #[test]
@@ -212,6 +271,16 @@ fn ac297_refusals_write_nothing() {
     check(&args(&f, &["local:terminum=mac:terminum"], &["local:default", "ci", "devbox"]), "on socket default");
     check(&args(&f, &["local:terminum=devbox:default"], &["local:default", "ci"]), "already names devbox:default");
     check(&args(&f, &["local:terminum=mac:default", "local:default=mac:default"], &[]), "two servers map to mac:default");
+    check(&args(&f, &[&format!("local:terminum={}:default", "m".repeat(33))], &["local:default", "ci"]), "not a host name");
+    // terminumd reads no settings.json over 64 KB: adding the host takes this one past it
+    let settings = std::fs::read(f.from.join("settings.json")).unwrap();
+    let mut st = read(&f.from.join("settings.json"));
+    st["themes"]["hosts"]["pad"] = json!("");
+    st["themes"]["hosts"]["pad"] = json!("x".repeat(64 * 1024 - st.to_string().len()));
+    write(&f.from.join("settings.json"), &st);
+    assert!(crate::settings::read_capped(&f.from.join("settings.json")).is_ok(), "the source's is read");
+    check(&args(&f, &["local:terminum=mac:default"], &["local:default"]), "the copy's settings.json: larger than 64 KB, not read");
+    std::fs::write(f.from.join("settings.json"), settings).unwrap();
     for inside in [f.from.join("x"), f.from.join("sessions/x"), f.from.join("state/../x")] {
         let err = run(&Args { to: inside.clone(), ..moved(&f) }).unwrap_err();
         assert!(err.contains("hold one another: write the new home outside the source"), "{err}");
