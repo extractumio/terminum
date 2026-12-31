@@ -42,6 +42,11 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
     assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true);
     // AC-293: a compaction's end, counted; no tool, no matcher
     assert_eq!(v["hooks"]["PostCompact"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]}]));
+    // terminum-boss.md AC-322: Codex waits for the hook before the tool that asks and does not wait, and for no other tool's
+    assert_eq!(v["hooks"]["PreToolUse"], json!([
+        {"matcher": ".*", "hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]},
+        {"matcher": "request_user_input_async", "hooks": [{"type": "command", "command": format!("{CMD} --ask-mark"), "timeout": 2}]},
+    ]));
     assert_eq!(codex_add(Some(&v.to_string()), CMD).unwrap(), v, "a second install changes nothing");
     let back = codex_remove(&v, CMD);
     assert_eq!(back, serde_json::from_str::<Value>(theirs).unwrap(), "only ours go; an event left empty goes");

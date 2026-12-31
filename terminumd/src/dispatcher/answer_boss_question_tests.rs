@@ -72,6 +72,26 @@ async fn ac322_a_question_is_left_behind_by_a_later_turn_alone() {
     assert!(b.stage.typed_nothing());
 }
 
+/// The end of the turn before comes late, the first that a terminumd started anew hears: the turn at work is the mark's, and
+/// so is the question it asks.
+#[tokio::test]
+async fn ac322_a_late_end_of_the_turn_before_hides_no_question() {
+    let b = Billing::new("boss-late-end", "codex", "").await;
+    b.hook("UserPromptSubmit", json!({"turn": "t2", "prompt": "Go on"})).await;
+    b.stage.forgotten();
+    b.hook("Stop", json!({"turn": "t1"})).await;
+    b.stage.marked("codex conv-1 t2 working");
+    b.later();
+    assert_eq!(b.kept_for(TEXT).await, "the agent is working");
+    b.hook("Stop", json!({"turn": "t2", "asks": true})).await;
+    b.stage.marked("codex conv-1 t2 asked");
+    b.later();
+    b.beat().await;
+    b.beat().await;
+    assert_eq!(b.kept()[0]["why"], ASKED);
+    assert!(b.stage.typed_nothing());
+}
+
 /// A text sent while the turn goes on beside its question may be followed by another question of the same turn: it is no
 /// answer, and one sent once the turn is over is.
 #[tokio::test]

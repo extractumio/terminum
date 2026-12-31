@@ -74,6 +74,20 @@ impl Billing {
         self.stage.app.dispatcher.later.a_minute_on();
     }
 
+    /// What `act` comes to when `change` happens while it waits for the pane's typing queue, the gate's reads before it over.
+    async fn behind<T, U>(&self, act: impl Future<Output = T>, change: impl Future<Output = U>) -> T {
+        let queue = self.stage.app.tmux.local.typing(&self.stage.pane);
+        let held = queue.clone().lock_owned().await;
+        let change = async {
+            // the server's, this one's and the holder's; the fourth is the act's
+            let waits = async { while std::sync::Arc::strong_count(&queue) < 4 { tokio::time::sleep(std::time::Duration::from_millis(5)).await } };
+            tokio::time::timeout(std::time::Duration::from_secs(60), waits).await.expect("the act never waited for the pane");
+            change.await;
+            drop(held);
+        };
+        tokio::join!(act, change).0
+    }
+
     /// The pane's agent says `event`, as its hook posts it.
     async fn hook(&self, event: &str, extra: Value) {
         let mut ev = json!({"agent": self.kind, "event": event, "pane": self.stage.pane, "session": "conv-1", "cwd": "/w", "transcript": "/w/conv-1.jsonl"});

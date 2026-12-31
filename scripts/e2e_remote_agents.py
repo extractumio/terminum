@@ -329,6 +329,7 @@ def main():
         # 7. agents with files off, past the helper's 90 s rule
         t.stop()
         t.start()
+        until(lambda: host_rec(t), lambda h: h.get("state") == "attached", 30)   # agents-on refuses a host still connecting
         agents_only(t, home, hb, pane)
         st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example", "files": True})
         files = until(lambda: host_rec(t), lambda h: h.get("files") == "enabled" and h.get("agents") == "up", 60)

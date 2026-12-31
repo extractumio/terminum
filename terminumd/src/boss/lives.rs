@@ -323,6 +323,11 @@ fn began(tx: &Transaction, session: &str, turn: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM conversation_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.turn = ?2)", (session, turn), |r| r.get(0)).map_err(sql)
 }
 
+/// Whether `turn` is the last heard of in the conversation its agent calls `session`.
+fn is_last(tx: &Transaction, session: &str, turn: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.turn = ?2)", (session, turn), |r| r.get(0)).map_err(sql)
+}
+
 /// Whether the last turn of the conversation its agent calls `session` ended asking something, by the hooks of any time.
 /// `turn`: the one its pane is at, where that is known. As in `turn_stands`, one whose beginning was not heard is newer:
 /// it left that question behind.
@@ -338,9 +343,10 @@ pub(crate) fn asks(tx: &Transaction, session: &str, turn: Option<&str>) -> Resul
 /// record of its hooks, `heard`, by its mark, `marked`, each a turn and whether it asks, and by the store.
 pub(crate) fn stands_at(tx: &Transaction, session: &str, heard: (Option<String>, bool), marked: (Option<String>, bool)) -> Result<(Option<String>, bool), String> {
     let (turn, asks) = match (&heard.0, &marked.0) {
-        // tmux did not take the mark of the newer one
-        (Some(last), Some(other)) if last != other && began(tx, session, other)? => heard,
-        // the mark's began unheard: it is newer, and left the question before it behind, if that one was heard to begin
+        // tmux did not take the mark of the newer one: not where the mark's is the last heard to begin, for a terminumd that
+        // started since may first hear the end of one before it, come late
+        (Some(last), Some(other)) if last != other && began(tx, session, other)? && !(is_last(tx, session, other)? && began(tx, session, last)?) => heard,
+        // the mark's is newer, and left the question before it behind, if that one was heard to begin
         (Some(last), Some(other)) if last != other => {
             let asks = marked.1 || heard.1 && !began(tx, session, last)?;
             (marked.0, asks)

@@ -3,7 +3,8 @@
 """A project's Boss types into its project's sessions (terminum-boss.md AC-322) against a private terminumd and tmux,
 scripts/fake_seat.cjs in the seat, scripts/fake_agent.py in the sessions: into one the human opened and into a worker's of
 Dispatcher's, under terminumd's first line; refused in a shell; kept while the agent works, over terminumd's restart, and
-typed once; never as the answer to a question a Codex asked before that restart; the human first: a draft holds it, their
+typed once; never as the answer to a question a Codex asked before that restart, after an event too large to read, or by a
+hook of every tool that runs late, its hooks run as Codex runs those `terminum hooks install codex` writes; the human first: a draft holds it, their
 prompt drops it; Cancel; dropped as the Boss is turned off.
 
     python3 scripts/e2e_boss_typing.py      (needs terminumd built: cd terminumd && cargo build)
@@ -14,6 +15,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -77,11 +79,14 @@ class Session:
     def ends(self):
         self.go.touch()
 
-    def hook(self, event, **fields):
-        """A hook of its agent that the stand-in itself does not send, in its first turn."""
+    def hook(self, event, command=None, **fields):
+        """A hook of its agent that the stand-in itself does not send, in its first turn, run by its `command`."""
         fields = {"hook_event_name": event, "cwd": self.t.root, "session_id": f"fake-{tmux('display', '-p', '-t', self.pane, '#{pane_pid}').strip()}", "prompt_id": "p1", **fields}
         env = {**self.t.env, "TMUX": f"{tmux('display', '-p', '#{socket_path}').strip()},0,0", "TMUX_PANE": self.pane}
-        subprocess.run([BIN, "hook", self.kind], input=json.dumps(fields), text=True, env=env, timeout=10, check=False, capture_output=True)
+        subprocess.run(command or shlex.join([BIN, "hook", self.kind]), shell=True, input=json.dumps(fields), text=True, env=env, timeout=10, check=False, capture_output=True)
+
+    def mark(self):
+        return tmux("display", "-p", "-t", self.pane, "#{@terminum-turn}").strip()
 
 
 class Typing:
@@ -157,25 +162,60 @@ def kept_then_typed(billing, boss, s, restart):
     check("AC-322 a row of the journal says so; the session's row no more", boss.last() == ("Kept text typed", "done", "Typed into the session, with Enter.") and boss.kept() == [] and boss.waits(s.key, said=False), boss.last())
 
 
-def a_question_over_a_restart(billing, boss, work, restart):
-    """Codex asks by its tool that does not wait, terminumd restarts while its turn goes on, and the turn ends."""
-    s = Session(billing, work, "asker", "--turns", kind="codex")
-    s.human("Read the routes")
-    wait_for(Path(f"{s.go}.sent").exists, bool, 10)     # its first turn is over: the barrier is the next one's
-    s.works("Remove the old ones")
+ASKS = "request_user_input_async"
+
+
+def installed_before_asks(t):
+    """The commands terminum installs for Codex before its tool that asks and does not wait, picked as Codex picks them (a
+    matcher of word characters alone is the tool's whole name): those it waits for, and those in the background."""
+    subprocess.run([BIN, "hooks", "install", "codex"], env=t.env, check=True, capture_output=True, timeout=30)
+    entries = json.loads(Path(t.env["HOME"], ".codex", "hooks.json").read_text())["hooks"]["PreToolUse"]
+    meant = lambda m: m == ASKS if re.fullmatch(r"\w+", m) else re.search(m, ASKS)  # noqa: E731
+    hooks = [h for e in entries if meant(e["matcher"]) for h in e["hooks"]]
+    return [[h["command"] for h in hooks if h.get("async", False) is late] for late in (False, True)]
+
+
+class Asker(Session):
+    """A Codex whose second turn is at work and asks by that tool."""
+
+    def __init__(self, billing, work, name):
+        super().__init__(billing, work, name, "--turns", kind="codex")
+        self.human("Read the routes")
+        wait_for(Path(f"{self.go}.sent").exists, bool, 10)      # its first turn is over: the barrier is the next one's
+        self.works("Remove the old ones")
+        self.before = len(self.prompts())
+
+    def asks(self, commands):
+        for command in commands:
+            self.hook("PreToolUse", command, prompt_id="p2", tool_name=ASKS, tool_input={"questions": [{"title": "v1 or v2?"}]})
+
+
+def questions(t, billing, boss, work, restart):
+    """Codex asks by its tool that does not wait while a text is kept for it, and its turn ends: before terminumd's restart;
+    so after an event too large to read; and after the restart, the hook of every tool running only once the turn is over."""
+    waited, background = installed_before_asks(t)
+    before, unread, late = askers = [Asker(billing, work, name) for name in ("asker", "unread asker", "late asker")]
     time.sleep(QUIET)
-    said = boss.send(s.pane)
-    check("AC-322 a Codex at work: kept", "(the agent is working)" in said[0], said)
-    s.hook("PreToolUse", prompt_id="p2", tool_name="request_user_input_async", tool_input={"questions": [{"title": "v1 or v2?"}]})
-    n = len(s.prompts())
+    said = [boss.send(s.pane) for s in askers]
+    check("AC-322 a Codex at work: kept", all("(the agent is working)" in one[0] for one in said), said)
+    before.asks(waited + background)
+    unread.hook("PostToolUse", prompt_id="p2", tool_name="Bash", tool_response="x" * (1 << 20))
+    check("AC-285 an event too large to read takes the turn's mark away", unread.mark() == "", unread.mark())
+    unread.asks(waited + background)
     restart()
-    s.ends()
-    kept = wait_for(boss.kept, lambda k: k and "asked a question after the text was sent" in k[0]["why"], 40)
+    late.asks(waited)
+    for s in askers:
+        s.ends()
+    ended = lambda: [k["why"] for k in boss.kept() if "asked a question after the text was sent" in k["why"]]  # noqa: E731
+    kept = wait_for(ended, lambda k: len(k) == len(askers), 40)
+    late.asks(background)
     time.sleep(QUIET + 2)
-    check("AC-322 the question it asked before terminumd's restart: the text kept from before is not typed as its answer", s.prompts()[n:] == [] and boss.kept() == kept, [kept, s.prompts()[n:]])
-    asked = boss.seat.run(("ask_status", {"session": s.pane, "why": WHY}))[0]
-    check("AC-334 nor is it asked for a report", asked == (f"Not asked: {s.pane} waits with a question; get_session has it.", True), asked)
-    boss.billing.call(f"{boss.at}/texts/{boss.kept()[0]['id']}", "DELETE")
+    for s, when in (before, "asked before terminumd's restart"), (unread, "asked after an event too large to read, then a restart"), (late, "whose hook of every tool ran after its turn's end"):
+        check(f"AC-322 the question {when}: the text kept from before is not typed as its answer", s.prompts()[s.before:] == [] and s.mark().endswith(" p2 asked"), [kept, s.mark(), s.prompts()[s.before:]])
+    asked = boss.seat.run(("ask_status", {"session": before.pane, "why": WHY}))[0]
+    check("AC-334 nor is it asked for a report", asked == (f"Not asked: {before.pane} waits with a question; get_session has it.", True), asked)
+    for text in boss.kept():
+        boss.billing.call(f"{boss.at}/texts/{text['id']}", "DELETE")
 
 
 def the_human_first(billing, boss, s):
@@ -247,7 +287,7 @@ def stand_ins(t, billing, boss, work):
     a_worker(billing, boss, work)
     kept_then_typed(billing, boss, s, restart)
     the_human_first(billing, boss, s)
-    a_question_over_a_restart(billing, boss, work, restart)
+    questions(t, billing, boss, work, restart)
     the_owner(billing, boss, s)
 
 

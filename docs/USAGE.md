@@ -266,6 +266,8 @@ out.
   Choose **Review hooks** (or open `/hooks` later). Press Enter on each event to inspect the
   full command and path. Press **t** in the individual hook's details only if you recognize
   and trust the command. The event list's **t** trusts all hooks, including other programs'.
+  An update can add a hook, as the one before Codex's `request_user_input_async` (it lets terminum
+  know of the question before the turn goes on): trust it once and start Codex again.
 - **MCP server** (`terminum mcp`): the agent keeps its plan and works the board. Claude Code gets
   it through the plugin; Codex as one block in `~/.codex/config.toml` between `# >>> terminum: MCP
   server …` and `# <<< terminum` (the file backed up first, nothing else changed). An
