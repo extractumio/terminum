@@ -82,6 +82,24 @@ pub fn fresh_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// Runs `body` while a thread of its own repeats `again`. However `body` ends, a failed assertion too, the thread is told
+/// to stop and is joined, so the failure is shown at once.
+pub fn meanwhile<T>(mut again: impl FnMut() + Send, body: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    struct Stop<'a>(&'a AtomicBool);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Relaxed);
+        }
+    }
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| while !stop.load(Relaxed) { again() });
+        let _stop = Stop(&stop);
+        body()
+    })
+}
+
 impl Drop for Tmux {
     fn drop(&mut self) {
         let _ = self.tmux(&["kill-server"]);

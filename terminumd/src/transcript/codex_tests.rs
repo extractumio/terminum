@@ -204,17 +204,16 @@ fn ac331_a_file_replaced_while_it_is_opened_is_judged_by_what_was_opened() {
     fs::write(&a, "fine").unwrap();
     fs::write(&secret, "KEY=1").unwrap();
     symlink(&a, &link).unwrap();
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|s| {
-        // the link leads to the one, then the other, and the secret is saved anew each time, as an editor does
-        s.spawn(|| for i in 0.. {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) { break }
-            let next = lab.dir.join("next");
-            symlink(if i % 2 == 0 { &secret } else { &a }, &next).unwrap();
-            fs::rename(&next, &link).unwrap();
-            fs::write(lab.dir.join("env.new"), "KEY=1").unwrap();
-            fs::rename(lab.dir.join("env.new"), &secret).unwrap();
-        });
+    let mut i = 0;
+    // the link leads to the one, then the other, and the secret is saved anew each time, as an editor does
+    crate::testutil::meanwhile(|| {
+        let next = lab.dir.join("next");
+        symlink(if i % 2 == 0 { &secret } else { &a }, &next).unwrap();
+        fs::rename(&next, &link).unwrap();
+        fs::write(lab.dir.join("env.new"), "KEY=1").unwrap();
+        fs::rename(lab.dir.join("env.new"), &secret).unwrap();
+        i += 1;
+    }, || {
         let mut read = 0;
         for _ in 0..3000 {
             if let Ok(mut o) = open_judged(&link, |real| real.file_name().is_some_and(|n| n == "a.txt")) {
@@ -224,7 +223,6 @@ fn ac331_a_file_replaced_while_it_is_opened_is_judged_by_what_was_opened() {
                 read += 1;
             }
         }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(read > 0);
     });
 }

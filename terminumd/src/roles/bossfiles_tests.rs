@@ -95,14 +95,12 @@ fn ac331_a_file_put_in_anothers_place_is_judged_by_what_was_opened() {
     let (base, root) = repo("swap");
     let (path, plain, link) = (base.join("repo/docs/swap.md"), base.join("repo/docs/.a"), base.join("repo/docs/.b"));
     fs::write(&path, "inside\n").unwrap();
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|s| {
-        s.spawn(|| while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            symlink(base.join("outside/plain.md"), &link).unwrap();
-            fs::rename(&link, &path).unwrap();
-            fs::write(&plain, "inside\n").unwrap();
-            fs::rename(&plain, &path).unwrap();
-        });
+    crate::testutil::meanwhile(|| {
+        symlink(base.join("outside/plain.md"), &link).unwrap();
+        fs::rename(&link, &path).unwrap();
+        fs::write(&plain, "inside\n").unwrap();
+        fs::rename(&plain, &path).unwrap();
+    }, || {
         let (mut read_it, mut refused) = (0, 0);
         for _ in 0..3000 {
             match read(&root, "docs/swap.md", 1, None) {
@@ -110,7 +108,6 @@ fn ac331_a_file_put_in_anothers_place_is_judged_by_what_was_opened() {
                 Err(e) => { assert!(e == OUTSIDE || e.contains("no such file"), "{e}"); refused += 1; }
             }
         }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(read_it > 0 && refused > 0, "{read_it} read, {refused} refused");
     });
 }

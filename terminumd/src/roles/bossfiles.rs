@@ -65,6 +65,21 @@ fn under_secret(path: &Path) -> bool {
     path.components().any(|c| matches!(c, Component::Normal(n) if [".git", ".ssh"].iter().any(|s| n.eq_ignore_ascii_case(s))))
 }
 
+/// Times a path is resolved again where a link on it was replaced meanwhile.
+const AGAIN: usize = 8;
+
+/// `path` with its links resolved. macOS answers EINVAL where a link becomes a file between the look at it and its
+/// reading, as when a save replaces it; Linux takes the file.
+fn resolved(path: &Path) -> std::io::Result<PathBuf> {
+    let mut left = AGAIN;
+    loop {
+        match fs::canonicalize(path) {
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) && left > 0 => left -= 1,
+            done => return done,
+        }
+    }
+}
+
 impl Root {
     fn new(dir: &Path, closed: Vec<PathBuf>) -> Result<Root, String> {
         let dir = fs::canonicalize(dir).map_err(|e| format!("The project's folder cannot be read: {e}"))?;
@@ -92,7 +107,7 @@ impl Root {
 
     /// The file or folder `given` names, from the project's folder: where it really is.
     fn real(&self, given: &str) -> Result<PathBuf, String> {
-        match fs::canonicalize(self.dir.join(given)) {
+        match resolved(&self.dir.join(given)) {
             Ok(real) => self.judged(given, &real, real.is_dir()).map(|()| real),
             // said alike whatever is there: nothing outside is told to be, or not to be
             Err(e) => {
@@ -111,7 +126,7 @@ impl Root {
         }
         open_judged(&self.dir.join(given), |real| self.judged(given, real, false).is_ok()).map_err(|e| match e {
             Refused::Gone => format!("{given}: there is no such file"),
-            Refused::Outside => self.judged(given, &fs::canonicalize(self.dir.join(given)).unwrap_or_default(), false).err().unwrap_or_else(|| OUTSIDE.into()),
+            Refused::Outside => self.judged(given, &resolved(&self.dir.join(given)).unwrap_or_default(), false).err().unwrap_or_else(|| OUTSIDE.into()),
             Refused::Unread(e) => format!("{given}: {e}"),
         })
     }
