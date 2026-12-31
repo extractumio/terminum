@@ -67,25 +67,20 @@ async function redraws(page, { tmux, work }, gap, name) {
     }
     await page.waitForTimeout(500);                          // sized for the view and drawn again
     const got = await page.evaluate((need) => new Promise((done) => {
-      const screen = document.getElementById("screen"), seen = { frames: 0, gap: 0, lost: 0, away: 0, redraws: new Set(), boxes: new Set(), tops: new Set() };
+      const screen = document.getElementById("screen"), seen = { frames: 0, lost: 0, away: 0, redraws: new Set(), boxes: new Set(), tops: new Set() };
       const t0 = performance.now();
-      let last = t0, over = false;
+      let over = false;
       const end = () => {
         over = true;
         clearTimeout(limit);
-        const t = performance.now();
-        done({ frames: seen.frames, redraws: seen.redraws.size, ms: Math.round(t - t0), gap: Math.round(Math.max(seen.gap, t - last)),
-          lost: seen.lost, away: seen.away, boxes: seen.boxes.size, tops: [...seen.tops],
+        done({ frames: seen.frames, redraws: seen.redraws.size, ms: Math.round(performance.now() - t0), lost: seen.lost, away: seen.away, boxes: seen.boxes.size, tops: [...seen.tops],
           shown: document.querySelector("#sessions .item.on")?.innerText.split("\n")[0], hasbox: document.getElementById("term").classList.contains("hasbox"),
           screen: [...screen.querySelectorAll(".ln")].slice(-6).map((l) => l.textContent.slice(0, 30)) });
       };
       const limit = setTimeout(end, need.limit);   // no frame's: a browser that paints none ends too
       const tick = () => {
         if (over) return;
-        const t = performance.now();
         seen.frames++;
-        seen.gap = Math.max(seen.gap, t - last);
-        last = t;
         for (const [, k] of screen.textContent.matchAll(/Beaming… \((\d+)s\)/g)) seen.redraws.add(k);
         const box = screen.querySelector(".blk.inbox");
         if (!box) seen.lost++;
@@ -94,15 +89,15 @@ async function redraws(page, { tmux, work }, gap, name) {
           seen.tops.add(Math.round(box.getBoundingClientRect().top));
           if (!box.querySelector(".cur")) seen.away++;
         }
-        if (t - t0 >= need.ms && seen.frames > need.frames && seen.redraws.size > need.redraws) end();
+        if (performance.now() - t0 >= need.ms && seen.frames > need.frames && seen.redraws.size > need.redraws) end();
         else requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     }), SAMPLE);
     if (got.lost) got.tmux = { pane, screen: tmux("capture-pane", "-p", "-t", pane).split("\n").filter(Boolean).slice(0, 4), cmd: tmux("display", "-p", "-t", pane, "#{pane_current_command} #{pane_dead}") };
     const enough = got.frames > SAMPLE.frames && got.redraws > SAMPLE.redraws;
-    const few = enough ? "" : `too few to judge in ${got.ms} ms: ${got.frames} frames of ${got.redraws} redraws (wanted more than ${SAMPLE.frames} of ${SAMPLE.redraws}), the longest wait for a frame ${got.gap} ms `;
-    check(name, enough && got.lost === 0 && got.away === 0 && got.boxes === 1 && got.tops.length === 1, few + JSON.stringify(got));
+    check(name, enough && got.lost === 0 && got.away === 0 && got.boxes === 1 && got.tops.length === 1,
+      (enough ? "" : `too few to judge, wanted more than ${SAMPLE.frames} frames of ${SAMPLE.redraws} redraws: `) + JSON.stringify(got));
   } finally {
     tmux("kill-window", "-t", pane);
     fs.rmSync(prog, { force: true });
