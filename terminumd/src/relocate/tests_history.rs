@@ -110,6 +110,8 @@ fn ac297_history_refusals_write_nothing() {
     };
     check(split(&f, "n1", Some("local"), &[]), "--history local: the server's own machine is `local`");
     check(split(&f, "n2", Some("devbox"), &[]), "--history devbox: the map names host devbox");
+    check(Args { to: f.root.join("n5"), history: Some("mac".into()), ..args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["ci"]) },
+        "--history mac: the map names host mac");
     check(split(&f, "n3", Some("ci"), &[]), "--history ci: the state names a host ci");
     check(Args { to: f.root.join("n4"), history: Some("old".into()), drop_projects: vec!["api".into()], same_machine: true, ..args(&f, &[], &[]) },
         "--history keeps the old machine's sessions as history on another server");
@@ -147,7 +149,9 @@ fn ac297_history_without_a_project_scope_and_beside_a_mapped_server() {
     let c = Connection::open(f.from.join("state/kanban.sqlite")).unwrap();
     c.execute("INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (3, 'human', 'page', 'tmux:local:default:%5', 'local', '/Users/alex/api', 'api', 'notes')", []).unwrap();
     drop(c);
-    run(&Args { to: f.root.join("x"), history: Some("old".into()), ..args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["ci"]) }).unwrap();
+    let report = run(&Args { to: f.root.join("x"), history: Some("old".into()), ..args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["ci"]) }).unwrap().text();
+    assert!(report.contains("sessions on servers no --server maps and no --drop names are history under host old") && report.contains("host mac lists the old machine's sessions: "), "each note says which sessions it means: {report}");
+    assert!(report.contains("resumes in its folder on host mac, so") && whole.contains("resumes in its folder on this machine, so"), "{report} {whole}");
     let db = f.root.join("x/state/kanban.sqlite");
     assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'notes'"), ["tmux:old:default:%5"]);
     assert_eq!(rows(&db, "SELECT DISTINCT pane FROM messages WHERE pane LIKE '%:%3'"), ["tmux:mac:default:%3"]);

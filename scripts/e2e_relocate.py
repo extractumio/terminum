@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """An installation's state moved to another server (terminum-lifecycle.md AC-297), against private
 terminumds and private tmux servers only, with scripts/fake_ssh.py playing the hosts. Server A makes
-the state: its own tmux (sessions "main" and "api"), host "devbox" (a private tmux standing for the
+the state: its own tmux (sessions "main", made by terminumd some time after it answers, and "api"), host "devbox" (a private tmux standing for the
 host's) with its session "work" attached; then, A stopped, a project holding a pane of each, a task
 linked to one, its run, a plan, an unread mark, a Files state and a message. `terminum relocate`
 moves it: A's own tmux becomes host "mac"'s, devbox's becomes this machine's own. Server B started on
@@ -53,6 +53,11 @@ def on_state(t):
 
 def panes(socket, session):
     return [p for p in tmux_on(socket, "list-panes", "-s", "-t", f"={session}", "-F", "#{pane_id}").split()]
+
+
+def names(socket):
+    """The sessions of `socket`'s tmux; none while no server runs there."""
+    return tmux_on(socket, "list-sessions", "-F", "#{session_name}").split()
 
 
 def relocate(home, to, *args):
@@ -129,9 +134,10 @@ def busy_copy(a, to, *args):
         stop.set()
         writer.join(60)
     check("AC-297 a rehearsal copy is made from a running source while it writes", p.returncode == 0 and "as a rehearsal copy" in out and len(made) > 1, [out, len(made)])
-    kept = rows(os.path.join(a.app, "kanban.sqlite"), "SELECT COUNT(*) FROM tasks WHERE title LIKE 'busy %'")
+    kept, after = rows(os.path.join(a.app, "kanban.sqlite"), "SELECT COUNT(*) FROM tasks WHERE title LIKE 'busy %'"), sorted(os.listdir(a.app))
+    own_new = {"links", "mac-id"}      # A's own, made when its host's link comes up: during the copy on a slow machine (TERM-1567)
     check("AC-297 the source keeps every write made during the copy, its store whole, its files as they were, and answers",
-          all(made) and kept == [len(made)] and source_whole(a) and sorted(os.listdir(a.app)) == before, [kept, len(made), before, sorted(os.listdir(a.app))])
+          all(made) and kept == [len(made)] and source_whole(a) and set(before) <= set(after) and set(after) - set(before) <= own_new, [kept, len(made), before, after])
 
 
 def inodes(db):
@@ -167,15 +173,29 @@ def restart_during_copy(a, to):
     shutil.rmtree(to, ignore_errors=True)               # a copy of the large store, no longer needed
 
 
+def tmux_through(t, wrapper, first):
+    """`t` runs tmux only through the script `wrapper`, which runs the shell line `first` before the real one."""
+    with open(wrapper, "w") as f:
+        f.write(f'#!/bin/sh\n{first}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
+    os.chmod(wrapper, 0o700)
+    t.env["TM_TMUX"] = wrapper
+
+
+def held_tmux(t):
+    """`t`'s first look for sessions waits until the second file returned exists (30 s at most); the first one says it
+    waits. terminumd answers before it has looked at its tmux: this keeps it there."""
+    held, go = (os.path.join(t.root, n) for n in ("held", "go"))
+    tmux_through(t, os.path.join(t.root, "held-tmux"), f'case "$*" in *list-sessions*) if mkdir {shlex.quote(held)} 2>/dev/null; then i=0; '
+                 f'while [ ! -e {shlex.quote(go)} ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; fi;; esac')
+    return held, go
+
+
 def logging_tmux(t):
     """`t` runs tmux only through a wrapper that logs each command line first; the log's path."""
     folder, log = os.path.join(t.root, "bin"), os.path.join(t.root, "tmux-commands")
     os.makedirs(folder)
-    wrapper = os.path.join(folder, "tmux")
-    with open(wrapper, "w") as f:
-        f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(log)}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
-    os.chmod(wrapper, 0o700)
-    t.env.update(TM_TMUX=wrapper, PATH=folder + os.pathsep + t.env.get("PATH", ""))
+    tmux_through(t, os.path.join(folder, "tmux"), f'printf "%s\\n" "$*" >> {shlex.quote(log)}')
+    t.env["PATH"] = folder + os.pathsep + t.env.get("PATH", "")
     return log
 
 
@@ -284,7 +304,7 @@ def split():
         check("AC-297 history: the new server's card says what ONE's run on the old machine spent, and the search finds its message",
               len(done) == 1 and done[0].get("spent", {}).get("input") == 4321 and [m.get("key") for m in found] == [k_hist], [done, found, json.dumps(board)[:600]])
         time.sleep(10)
-        own = tmux_on(n.tmux_socket, "list-sessions", "-F", "#{session_name}").split()
+        own = names(n.tmux_socket)
         check("AC-297 history: the new server restores none of the old machine's sessions and reaches no host over ssh",
               not {"oneold", "twos"} & set(own) and not os.path.exists(os.path.join(n.root, "ssh-pids-new")), [own, n.log()])
         for t, foreign in ((n, SOCK_S), (s, SOCK_SH)):
@@ -302,12 +322,19 @@ def main():
     b = Terminumd(free_port(), SOCK_B)
     c = Terminumd(free_port(), "")
     ends = [a, b, c]
+    held, go = held_tmux(a)
+    release = threading.Timer(1, lambda: open(go, "w").close())   # past the moment a session not waiting for "main" would be made
     try:
         end_tmux(SOCK_H)
         tmux_on(SOCK_H, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-c", a.root)
         a.through_fake_ssh(os.path.join(a.root, "hosthome"), SOCK_H, os.path.join(a.root, "ssh-pids"))
         os.makedirs(os.path.join(a.root, "hosthome"))
         a.start()
+        early = [wait_for(lambda: os.path.exists(held), bool, 20, last=True), names(SOCK_A)]
+        release.start()
+        # A makes "main" only where no tmux server runs: "api" made before it would be the server's first, and "main" never come
+        first = wait_for(lambda: names(SOCK_A), bool, 20, last=True)
+        check("AC-297 setup: A answers before it has looked at its tmux, then makes its own main", early == [True, []] and first == ["main"], [early, first])
         tmux_on(SOCK_A, "new-session", "-d", "-s", "api", "-c", a.root)
         st, body = unix_request(a.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
         check("AC-297 setup: A has host devbox", st == 200, body)
@@ -315,9 +342,11 @@ def main():
         ws.send({"t": "addtmux", "server": "devbox:default", "sessions": ["work"]})
         ws.until(lambda m: m["t"] in ("tmuxadded", "error"), 10)
         layout = os.path.join(a.app, "layout.json")
-        saved = wait_for(lambda: json.load(open(layout)) if os.path.exists(layout) else {},
-                         lambda v: "devbox:default" in v.get("servers", {}) and {"main", "api"} <= {s["name"] for s in v.get("sessions", [])}, 20, 0.5, last=True)
-        check("AC-297 setup: A's checkpoint holds its own sessions and devbox's", saved and "devbox:default" in saved.get("servers", {}), saved)
+
+        def whole(v):
+            return {"main", "api"} <= {s["name"] for s in v.get("sessions", [])} and "work" in [s["name"] for s in v.get("servers", {}).get("devbox:default", {}).get("sessions", [])]
+        saved = wait_for(lambda: json.load(open(layout)) if os.path.exists(layout) else {}, whole, 20, 0.5, last=True)
+        check("AC-297 setup: A's checkpoint holds its own sessions and devbox's", whole(saved), saved)
         k_api, k_work = f"tmux:local:{SOCK_A}:{panes(SOCK_A, 'api')[0]}", f"tmux:devbox:default:{panes(SOCK_H, 'work')[0]}"
         ident_a = tmux_on(SOCK_A, "show", "-sv", "@terminum-id").strip()
         a.stop()
@@ -339,6 +368,8 @@ def main():
         rc, out = relocate(a.home, new_home, *MAP)
         check("AC-297 relocate moves the stopped state and says its counts and the sign-in", rc == 0 and "project_members.pane_key: 2 rewritten" in out
               and "Sign in again" in out and "signins.json" in out, out)
+        said = re.search(r"host mac lists the old machine's sessions: (.*), as layout.json names them; one made or renamed", out)
+        check("AC-297 relocate names the old machine's sessions it lists and says which may be missing", said and {"main", "api"} <= set(json.loads(f"[{said[1]}]")), out)
         k_mac, k_here = k_api.replace(f"tmux:local:{SOCK_A}:", "tmux:mac:default:"), k_work.replace("tmux:devbox:default:", f"tmux:local:{SOCK_H}:")
         settings_path = os.path.join(new_home, "settings.json")
         moved = json.load(open(settings_path))
@@ -370,7 +401,7 @@ def main():
         files = json.load(open(os.path.join(b.app, "workspaces.json")))
         check("AC-297 its plan, unread mark and Files state are B's under the new key",
               k_mac in plans["current"] and k_mac in unread["unread"] and files["panes"].get(k_mac, {}).get("root") == a.root, [plans, unread, files["panes"].keys()])
-        own_sessions = tmux_on(SOCK_B, "list-sessions", "-F", "#{session_name}").split()
+        own_sessions = names(SOCK_B)
         check("AC-297 B's own tmux restores no session of A", "api" not in own_sessions, own_sessions)
         b.stop()
 
@@ -403,12 +434,14 @@ def main():
         time.sleep(20)
         reached = named(commands, (SOCK_A, SOCK_H))
         check("AC-297 the rehearsal copy runs on a tmux of its own and, over 20 s beside the running source, runs no tmux command on the source's or a host's server and no ssh",
-              tmux_on(c.tmux_socket, "list-sessions", "-F", "#{session_name}").strip() != "" and named(commands, (c.tmux_socket,)) and not reached
+              names(c.tmux_socket) and named(commands, (c.tmux_socket,)) and not reached
               and not os.path.exists(os.path.join(c.root, "ssh-pids")), [c.tmux_socket, reached, c.log()])
         cdb = os.path.join(c.app, "kanban.sqlite")
         check("AC-297 the rehearsal copy holds no open run and no project with Auto-Dispatcher on",
               set(rows(cdb, "SELECT state FROM runs")) <= {"left", "closed"} and rows(cdb, "SELECT COUNT(*) FROM projects WHERE auto_on = 1") == [0], rows(cdb, "SELECT state FROM runs"))
     finally:
+        release.cancel()
+        open(go, "w").close()                          # a run that ended before the release leaves no wrapper waiting
         for t in ends:
             t.cleanup()
         end_tmux(SOCK_H)

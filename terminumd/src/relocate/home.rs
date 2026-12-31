@@ -15,6 +15,16 @@ pub fn host_socket(settings: &Value, host: &str) -> String {
     settings["hosts"][host]["socket"].as_str().unwrap_or("default").to_string()
 }
 
+/// Names as the report writes them: quoted, control characters escaped.
+fn quoted<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    names.into_iter().map(|n| json!(n).to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether settings.json takes session `name` in an attach list: one it refuses would cost the whole list.
+fn listable(name: &&String) -> bool {
+    crate::tmux::args::check_session_name(name).is_ok()
+}
+
 /// Adds `names` to the list at `v` (an array of session names), each once.
 fn add(v: &mut Value, names: impl IntoIterator<Item = String>) {
     let mut list: Vec<Value> = v.as_array().cloned().unwrap_or_default();
@@ -29,10 +39,16 @@ fn add(v: &mut Value, names: impl IntoIterator<Item = String>) {
 /// settings.json in `home`: hosts renamed or dropped, a host's server that became one of this machine's attached by
 /// its sessions, a server of the old machine that became a host's shown there by its sessions (`shown`), the theme
 /// rules of hosts following them.
-pub fn settings(home: &Path, map: &Map, shown: &Shown, report: &mut Report) -> Result<(), String> {
+pub fn settings(home: &Path, map: &Map, shown: &Shown, rehearsal: bool, report: &mut Report) -> Result<(), String> {
+    // a source never configured has none: its hosts are added all the same, and a rehearsal copy without one would run
+    // on the default socket, the live installation's tmux
+    let path = home.join("settings.json");
+    if !path.exists() {
+        crate::config::write_private(&path, b"{}").map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     let (mut failed, mut notes) = (None, Vec::new());
     edit(home, "settings.json", report, |v, n| {
-        if let Err(e) = settings_value(v, map, shown, n, &mut notes) {
+        if let Err(e) = settings_value(v, map, shown, rehearsal, n, &mut notes) {
             failed = Some(e);
         }
     })?;
@@ -40,7 +56,7 @@ pub fn settings(home: &Path, map: &Map, shown: &Shown, report: &mut Report) -> R
     failed.map_or(Ok(()), Err)
 }
 
-fn settings_value(v: &mut Value, map: &Map, shown: &Shown, n: &mut Counts, notes: &mut Vec<String>) -> Result<(), String> {
+fn settings_value(v: &mut Value, map: &Map, shown: &Shown, rehearsal: bool, n: &mut Counts, notes: &mut Vec<String>) -> Result<(), String> {
     if !v.is_object() {
         return Err("settings.json is not an object".into());
     }
@@ -79,12 +95,18 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, n: &mut Counts, notes
     }
     for (id, names) in to_host {
         let Some((host, socket)) = split_id(&id) else { continue };
+        let (names, refused): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| listable(&n));
+        if !refused.is_empty() {
+            notes.push(format!("not listed on {id}, terminum takes no such session name: {}", quoted(&refused)));
+        }
         if host == LOCAL {
             add(attach.entry(socket.to_string()).or_insert(json!([])), names);
             continue;
         }
         let rec = hosts.entry(host.to_string()).or_insert_with(|| {
-            notes.push(format!("host {host} added to settings.json, off: check its ssh line, then `terminum hosts on {host}`"));
+            // a rehearsal copy reaches no host: nothing to turn on
+            let next = if rehearsal { String::new() } else { format!(": check its ssh line, then `terminum hosts on {host}`") };
+            notes.push(format!("host {host} added to settings.json, off{next}"));
             json!({"ssh": [host], "off": true})
         });
         // a host's `terminum` session is shown without being attached, and cannot be
@@ -99,6 +121,27 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, n: &mut Counts, notes
         }, n);
     }
     Ok(())
+}
+
+/// What the report says of the old machine's own sessions (`private`, its tmux's id), listed under their new host:
+/// layout.json alone names them, so what it may miss is said with the way to compare and, but for a rehearsal copy,
+/// to add one. None: they did not travel, or stay their machine's own.
+pub fn listed(map: &Map, private: &str, shown: &Shown, settings: &Value, rehearsal: bool) -> Option<String> {
+    let Fate::To(new) = map.server(private) else { return None };
+    let (host, socket) = (split_id(&new)?.0, split_id(private)?.1);
+    let names: Vec<String> = shown.iter().filter(|(id, _)| *id == new).flat_map(|(_, names)| names).filter(listable).cloned().collect();
+    let list = match (names.is_empty(), map.scoped()) {
+        (true, false) => "none, layout.json names no session of it".to_string(),
+        (true, true) => "none, layout.json names no session of it that stays".to_string(),
+        (false, scoped) => format!("{}, as layout.json names them{}", quoted(&names), if scoped { " (those of removed projects left out)" } else { "" }),
+    };
+    let missing = if settings["restore"] == false {
+        "\"restore\" is false in settings.json, so layout.json does not follow the sessions and others may be missing".to_string()
+    } else {
+        format!("one made or renamed in the last seconds before the {} may be missing", if rehearsal { "copy" } else { "stop" })
+    };
+    let add = if rehearsal { String::new() } else { format!(", add one on the new server with `terminum tmux attach <session> --host {host}` once that host's plain `tmux` reaches them") };
+    Some(format!("host {host} lists the old machine's sessions: {list}; {missing}: compare with `tmux -L {socket} list-sessions` on the old machine{add}"))
 }
 
 /// `sessions/<id(host, path)>/` of the source copied into the copy `to` under its new host's id (meta.json says
