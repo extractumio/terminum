@@ -211,3 +211,9 @@ pub fn fresh_store_path(name: &str) -> PathBuf {
     std::fs::copy(template, &path).unwrap();
     path
 }
+
+#[test]
+#[should_panic(expected = "the body's own words")]
+fn ac102_a_thread_beside_a_failed_body_ends_and_the_failure_is_shown() {
+    meanwhile(std::thread::yield_now, || panic!("the body's own words"));
+}

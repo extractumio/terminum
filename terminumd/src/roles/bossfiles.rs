@@ -2,6 +2,7 @@
 //! The Boss reads its project's text files (`terminum-boss.md` AC-331): a listing, a file's lines, a search with no index.
 //! A file is opened first and judged by where the opened one really lies; nothing here writes.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
@@ -68,9 +69,9 @@ fn under_secret(path: &Path) -> bool {
 /// Times a path is resolved again where a link on it was replaced meanwhile.
 const AGAIN: usize = 8;
 
-/// `path` with its links resolved. macOS answers EINVAL where a link becomes a file between the look at it and its
+/// `path` with its links followed. macOS answers EINVAL where a link becomes a file between the look at it and its
 /// reading, as when a save replaces it; Linux takes the file.
-fn resolved(path: &Path) -> std::io::Result<PathBuf> {
+fn followed(path: &Path) -> std::io::Result<PathBuf> {
     let mut left = AGAIN;
     loop {
         match fs::canonicalize(path) {
@@ -107,7 +108,7 @@ impl Root {
 
     /// The file or folder `given` names, from the project's folder: where it really is.
     fn real(&self, given: &str) -> Result<PathBuf, String> {
-        match resolved(&self.dir.join(given)) {
+        match followed(&self.dir.join(given)) {
             Ok(real) => self.judged(given, &real, real.is_dir()).map(|()| real),
             // said alike whatever is there: nothing outside is told to be, or not to be
             Err(e) => {
@@ -124,9 +125,11 @@ impl Root {
         if real.is_dir() {
             return Err(format!("{given} is a folder: list_files lists it."));
         }
-        open_judged(&self.dir.join(given), |real| self.judged(given, real, false).is_ok()).map_err(|e| match e {
+        // why it is refused is of the file opened too, never of its name looked up again
+        let why = Cell::new(None);
+        open_judged(&self.dir.join(given), |real| self.judged(given, real, false).map_err(|e| why.set(Some(e))).is_ok()).map_err(|e| match e {
             Refused::Gone => format!("{given}: there is no such file"),
-            Refused::Outside => self.judged(given, &resolved(&self.dir.join(given)).unwrap_or_default(), false).err().unwrap_or_else(|| OUTSIDE.into()),
+            Refused::Outside => why.take().unwrap_or_else(|| OUTSIDE.into()),
             Refused::Unread(e) => format!("{given}: {e}"),
         })
     }
