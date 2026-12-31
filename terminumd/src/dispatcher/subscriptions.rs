@@ -3,7 +3,8 @@
 //! its agent's account has used, as a session of that kind last read them. Claude Code says them only to a
 //! status line command (`terminum statusline`), Codex in its log's token counts (`terminum hook`); both send
 //! numbers alone, as a `Limits` event. Each kind's usage command also says them (usageask.rs). Kept per kind,
-//! in the store: a restart shows the last reading, faded once old.
+//! in the store: a restart shows the last reading, faded once old. Whether an account has limits at all also tells
+//! the Supervisor if a run's list price is ever paid (`Readings::limited`, terminum-supervisor.md AC-213).
 
 use std::collections::BTreeMap;
 
@@ -100,7 +101,8 @@ pub enum Last {
 struct Entry {
     reading: Option<Reading>,
     failed: Option<(i64, String)>,
-    no_limits: Option<i64>,
+    /// the last known of the account: windows read end it, a failure since only hides it (`Entry::no_limits`)
+    unlimited: Option<i64>,
     /// nothing asks its kind on its machine any more (`Readings::asked`); not said yet: asked
     unasked: bool,
 }
@@ -143,7 +145,12 @@ fn newer<'a>(all: &'a BTreeMap<(String, String), Entry>, (host, kind): &(String,
 impl Entry {
     /// Its reading as pages have it: none over an account that has no subscription limits.
     fn shown(&self) -> Option<&Reading> {
-        self.reading.as_ref().filter(|_| self.no_limits.is_none())
+        self.reading.as_ref().filter(|_| self.no_limits().is_none())
+    }
+
+    /// When its usage command last said the account has none, unless an ask failed since.
+    fn no_limits(&self) -> Option<i64> {
+        self.unlimited.filter(|_| self.failed.is_none())
     }
 }
 
@@ -169,7 +176,7 @@ impl Readings {
     pub fn heard(&self, host: &str, kind: &str, windows: Vec<Window>, at: i64, via: Via) -> bool {
         let mut all = self.0.lock();
         let e = all.entry((host.to_string(), kind.to_string())).or_default();
-        let ended_no_limits = e.no_limits.take().is_some();
+        let ended_no_limits = e.unlimited.take().is_some();
         let ended_failure = via == Via::Usage && e.failed.take().is_some();
         let cleared = ended_no_limits || ended_failure;
         if e.reading.as_ref().is_some_and(|(was_at, was, _)| *was == windows && at - was_at < FRESH) {
@@ -180,11 +187,9 @@ impl Readings {
     }
 
     /// `kind`'s usage command on `host` failed at `at`, for `why`: the last reading stands, and its window says why.
-    /// What it said of the account's limits before is not known now.
+    /// What it said of the account's limits before is not shown until it says it again.
     pub fn failed(&self, host: &str, kind: &str, why: String, at: i64) {
-        let mut all = self.0.lock();
-        let e = all.entry((host.to_string(), kind.to_string())).or_default();
-        (e.failed, e.no_limits) = (Some((at, why)), None);
+        self.0.lock().entry((host.to_string(), kind.to_string())).or_default().failed = Some((at, why));
     }
 
     /// `kind`'s usage command on `host` said at `at` that the account has no subscription limits: a state that
@@ -198,8 +203,8 @@ impl Readings {
             e.failed = None;
             return false;
         }
-        let began = e.no_limits.is_none() || e.failed.is_some();
-        (e.no_limits, e.failed) = (Some(at), None);
+        let began = e.no_limits().is_none();
+        (e.unlimited, e.failed) = (Some(at), None);
         began
     }
 
@@ -221,7 +226,7 @@ impl Readings {
     pub fn last(&self, host: &str, kind: &str) -> Last {
         match self.0.lock().get(&(host.to_string(), kind.to_string())) {
             Some(e) if e.failed.is_some() => Last::Failed,
-            Some(e) if e.no_limits.is_some() => Last::NoLimits,
+            Some(e) if e.no_limits().is_some() => Last::NoLimits,
             _ => Last::Read,
         }
     }
@@ -233,10 +238,24 @@ impl Readings {
         Some((*at, windows.clone()))
     }
 
-    /// The readings as the store keeps them, by kind `{at, windows, via}`, a host's under `hosts`: failures are not kept.
+    /// Whether each machine's account of a kind has subscription limits, as its sessions or its usage command last said,
+    /// however long ago; one of which nothing ever said is left out.
+    pub(crate) fn limited(&self) -> BTreeMap<(String, String), bool> {
+        self.0.lock().iter().filter(|(_, e)| e.unlimited.is_some() || e.reading.is_some())
+            .map(|(account, e)| (account.clone(), e.unlimited.is_none())).collect()
+    }
+
+    /// The readings as the store keeps them, by kind `{at, windows, via}`, a host's under `hosts`, with
+    /// `no_limits: {at}` where the account was last said to have none: failures are not kept.
     pub fn kept(&self) -> Value {
         let all = self.0.lock();
-        nested(all.iter().filter_map(|(k, e)| e.reading.as_ref().map(|(at, w, via)| (k.clone(), row(*at, w, *via)))))
+        nested(all.iter().filter(|(_, e)| e.reading.is_some() || e.unlimited.is_some()).map(|(k, e)| {
+            let mut v = e.reading.as_ref().map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
+            if let Some(at) = e.unlimited {
+                v["no_limits"] = json!({"at": at});
+            }
+            (k.clone(), v)
+        }))
     }
 
     /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed and
@@ -263,7 +282,7 @@ impl Readings {
             if let Some((at, why)) = &e.failed {
                 v["failed"] = json!({"at": at, "why": why});
             }
-            if let Some(at) = e.no_limits {
+            if let Some(at) = e.no_limits() {
                 v["no_limits"] = json!({"at": at});
             }
             (k.clone(), v)
@@ -279,9 +298,15 @@ impl Readings {
             .filter_map(|(h, kinds)| kinds.as_object().map(|k| (h.clone(), k)));
         for (host, kinds) in std::iter::once((String::new(), all)).chain(hosts) {
             for (kind, r) in kinds.iter().filter(|(k, _)| crate::tmux::hookstate::agent(k).is_some()) {
-                let (Some(at), Some(windows)) = (r["at"].as_i64().filter(|a| *a > 0), of_event(r)) else { continue };
+                let time = |v: &Value| v["at"].as_i64().filter(|a| *a > 0);
                 let via = if r["via"] == "usage" { Via::Usage } else { Via::Session };
-                entries.entry((host.clone(), kind.clone())).or_default().reading.get_or_insert((at, windows, via));
+                let (reading, unlimited) = (time(r).zip(of_event(r)).map(|(at, windows)| (at, windows, via)), time(&r["no_limits"]));
+                if reading.is_none() && unlimited.is_none() { continue }
+                let e = entries.entry((host.clone(), kind.clone())).or_default();
+                if e.reading.is_none() && e.unlimited.is_none() {
+                    e.unlimited = unlimited;
+                }
+                if e.reading.is_none() { e.reading = reading; }
             }
         }
     }

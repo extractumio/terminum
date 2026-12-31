@@ -1486,6 +1486,7 @@ Scenario: AC-168 edge — a restart
   Given Claude Code's last reading was at 09:00
   When terminumd restarts at 09:30
   Then the stripes show that reading, kept in the store, at once, and the usage command reads anew within a walk
+  And an account last said to have no subscription limits comes back so too, a failed ask since or not: what is known of an account outlives both (the Supervisor judges dollars by it, `terminum-supervisor.md` AC-213)
   And a test's private store (`TM_TEST_HOOKS` with its own `TM_APP_DIR`) runs only the usage commands its settings.json names, never the agents' own
 
 Scenario: AC-168 happy path — in its window

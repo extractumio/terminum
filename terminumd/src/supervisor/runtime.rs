@@ -219,6 +219,7 @@ struct Batch {
     settings_revision: i64,
     attachment: Option<String>,
     first_attachment: bool,
+    accounts: Option<super::spend::accounts::Seen>,
 }
 
 fn read_batch(
@@ -235,7 +236,7 @@ fn read_batch(
     let (settings_revision, expired) = settings::recall_due(tx, &project.id, previous, at)?;
     let sources_changed = cursor != project.cursor && tx.query_row("SELECT EXISTS(
         SELECT 1 FROM supervisor_changes WHERE project = ?1 AND seq > ?2
-            AND source IN ('supervisor_probe_status', 'project_integration'))",
+            AND source IN ('supervisor_probe_status', 'project_integration', 'subscriptions'))",
         (&project.id, project.cursor), |r| r.get::<_, bool>(0)).map_err(sql)?;
     let scan_due = first_run || project.settings_revision != Some(settings_revision) || expired || sources_changed;
     let changed = cursor != project.cursor || sampled || scan_due;
@@ -252,7 +253,7 @@ fn read_batch(
         _ => changed,
     }).collect::<Vec<_>>();
     let mut batch = Batch { at, cursor: project.cursor, evaluation: None, points, sampled, baseline,
-        settings_revision, attachment: None, first_attachment: false };
+        settings_revision, attachment: None, first_attachment: false, accounts: None };
     if rules.is_empty() || at <= previous {
         return Ok(batch);
     }
@@ -274,6 +275,7 @@ fn read_batch(
         batch.first_attachment = previous_attach.is_none();
     }
     batch.cursor = cursor;
+    batch.accounts = Some(super::spend::accounts::Seen::read(tx, &evaluation)?);
     batch.evaluation = Some(evaluation);
     Ok(batch)
 }
@@ -295,7 +297,8 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
         let age_due = chores || memo.and_then(|m| m.aged_due).is_some_and(|due| at >= due);
         (current && due).then(|| read_batch(tx, app, project, at, &pending.overflow, age_due)).transpose()
     })?;
-    let Some(batch) = batch else { return Ok(()) };
+    let live = &app.dispatcher.subscriptions;
+    let Some(batch) = batch.filter(|b| b.accounts.as_ref().is_none_or(|seen| seen.current(live))) else { return Ok(()) };
     let at = batch.at;
     let evaluated = batch.evaluation.is_some().then_some(at);
     let aged_due = batch.evaluation.as_ref().and_then(|e| beat::aged_due(&e.detectors)).unwrap_or(memo.and_then(|m| m.aged_due));
@@ -352,6 +355,7 @@ fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>,
     let counts = pending.encode()?;
     store.with(|tx| {
         let at = batch.at;
+        if let Some(seen) = &batch.accounts && !seen.stands(tx)? { return Ok((false, false, Vec::new())); }
         let heartbeat = clock().max(at);
         let enabled = tx.execute("UPDATE project_supervisor SET cursor = ?3, last_ok = ?4, reported_dead = 0,
             last_evaluation = coalesce(?5, last_evaluation), last_sample = coalesce(?6, last_sample),
@@ -370,6 +374,7 @@ fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>,
         let mut holds = Vec::new();
         if let Some(signals) = signals {
             signals.write(tx, batch.first_attachment)?;
+            if let Some(seen) = &batch.accounts { seen.withdraw(tx, &project.id, at)?; }
             let candidates = crate::tasks::ops::rows(tx, "SELECT fingerprint FROM supervisor_signals
                 WHERE project = ?1 AND detector = ?2 AND last_seen = ?3 AND metric = 'task_dollars'
                     AND subject_kind = 'task'",

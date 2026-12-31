@@ -166,7 +166,9 @@ pub(super) fn scan(
     let mut scans = BTreeMap::new();
     for (detector, checked) in detectors.iter().zip(&mut evaluation.detectors) {
         let rule = detector.rule;
+        // An account not read yet withholds its runs' price, never the detector: it judges them once it is read (AC-213).
         let can_run = detector.mode != Mode::Off && (checked.unavailable.is_empty()
+            || checked.unavailable.contains(&super::spend::accounts::UNREAD)
             || !checked.findings.is_empty() || !checked.complete_metrics.is_empty());
         let old = previous.and_then(|report| report.detectors.get(rule.id()));
         let live_at_attach = old.is_some_and(|scan| scan.holds.live_at_attach)

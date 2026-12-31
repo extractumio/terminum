@@ -235,6 +235,11 @@ fn ac330_the_folders_a_pool_agents_command_names() {
     assert_eq!(place::named_in("CLAUDE_CONFIG_DIR=~/two FOO=1 claude --model sonnet"), ["CLAUDE_CONFIG_DIR=~/two"]);
     assert_eq!(place::named_in("env CODEX_HOME=\"/x/y\" codex"), ["CODEX_HOME=/x/y"]);
     assert!(place::named_in("claude --settings a=b CLAUDE_CONFIG_DIR=").is_empty());
+    assert_eq!(place::named_in("env 'CLAUDE_CONFIG_DIR=/srv/my dir' claude"), ["CLAUDE_CONFIG_DIR=/srv/my dir"], "the shell's words");
+    for prompt in ["claude 'Explain CLAUDE_CONFIG_DIR=/srv/x here'", "claude 'CLAUDE_CONFIG_DIR=/srv/x'", "claude -p 'a;' CLAUDE_CONFIG_DIR=/srv/x"] {
+        assert!(place::named_in(prompt).is_empty(), "a program's own words name no folder: {prompt}");
+    }
+    assert_eq!(place::named_in("cd ~/x && env -u FOO CODEX_HOME=/a CODEX_HOME=/b codex"), ["CODEX_HOME=/b"], "the last one holds");
     let home = crate::config::home();
     let two = fs::canonicalize(&home).unwrap();
     assert!(place::homes("claude", &["CLAUDE_CONFIG_DIR=~/".into(), "CODEX_HOME=/".into()]).contains(&two));

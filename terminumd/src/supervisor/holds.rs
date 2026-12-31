@@ -185,6 +185,9 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         }
         super::task_policy::check(tx, t, at)?;
     }
+    if kind == Kind::StopRun && let Some(t) = &task && let Some(run) = marked_run(tx, t)? {
+        super::spend::accounts::stops(tx, &signal, &run)?;
+    }
     if shadow {
         let id = insert(tx, &signal, kind, target, (reason, actor, at), true, None)?;
         super::outcomes::record(tx, &signal, super::outcomes::Kind::Hold, &id.to_string(), target, "", at)?;
