@@ -50,10 +50,12 @@ async function tallerPane(page, { tmux, pane, script, doc, lines }) {
   const [rows, history] = ["#{pane_height}", "#{history_size}"].map((f) => () => Number(tmux("display", "-p", "-t", pane, f)));
   const full = rows(), some = lines.slice(0, full - 1);
   fs.writeFileSync(doc, some.join("\n") + "\n");
-  fs.writeFileSync(script, `clear; tmux clear-history; cat ${doc}; sleep 60\n`);
+  // -t: without it tmux empties its current window's history, not this pane's; macOS's `clear` leaves the history (no ESC[3J)
+  fs.writeFileSync(script, `clear; tmux clear-history -t "$TMUX_PANE"; cat ${doc}; sleep 60\n`);
   tmux("send-keys", "-t", pane, `sh ${script}`, "Enter");
   const last = some.findLast((l) => l.startsWith("## ")).slice(3);
-  if (!await until(async () => (await docState(page)).last === last && history() === 0)) throw new Error("AC-31 live: the document as high as the pane did not take the last one's place");
+  if (!await until(async () => (await docState(page)).last === last && history() === 0))
+    throw new Error(`AC-31 live: the document as high as the pane did not take the last one's place (the page's ends at ${(await docState(page)).last}, ${history()} rows in the history)`);
   await page.evaluate(watchDoc, some.slice(2));
   if (!await until(async () => (await docState(page)).diagram)) throw new Error("AC-31 live: the document in the pane made taller was not drawn");
   const seen = [];
