@@ -3,9 +3,15 @@
 // in two parts (Claude Code's cursor up to its spinner row, the row, the cursor back; measured on
 // Claude Code: the cursor hidden mid-redraw now and then) is never a frame: the input box stays
 // one block in one place and the cursor in it, frame after frame.
+//   node web/test/e2e_live.mjs [chromium|webkit] redraw: these checks alone
 import fs from "node:fs";
 import path from "node:path";
 import { check, until } from "./check.mjs";
+
+/** What a sample needs to say anything: more than `frames` frames of more than `redraws` redraws, over `ms` at least. A browser
+ *  short of processor paints few (WebKit without a screen: 18 to 73 in 3 s on one busy core, the page's own thread free), so
+ *  it is looked at for longer, `limit` at most; too few by then is red. */
+const SAMPLE = { ms: 3000, frames: 60, redraws: 20, limit: 30000 };
 
 // every 100 ms the spinner row rewritten in two writes `gap` ms apart, the cursor on that row between
 const program = (gap) => `const G = ["·", "✢", "✳", "✶", "✻", "✽"];
@@ -28,9 +34,9 @@ setInterval(() => {
 }, 100);`;
 
 export async function liveJitter(page, opts) {
-  await redraws(page, opts, 2, "AC-02 a coding agent's redraw that reaches tmux in two parts is never a frame: its input box one block in one place, the cursor in it, for 3 s");
+  await redraws(page, opts, 2, "AC-02 a coding agent's redraw that reaches tmux in two parts is never a frame: its input box one block in one place, the cursor in it, for 3 s or more");
   // past terminumd's quiet (SETTLE, stream.rs): every other frame caught between the parts, as a stall of the program does now and then
-  await redraws(page, opts, 20, "AC-02 and when its parts come further apart than terminumd waits, frames caught between them: the box and the cursor as they were, for 3 s");
+  await redraws(page, opts, 20, "AC-02 and when its parts come further apart than terminumd waits, frames caught between them: the box and the cursor as they were, for 3 s or more");
 }
 
 async function redraws(page, { tmux, work }, gap, name) {
@@ -60,11 +66,27 @@ async function redraws(page, { tmux, work }, gap, name) {
       return;
     }
     await page.waitForTimeout(500);                          // sized for the view and drawn again
-    const got = await page.evaluate(() => new Promise((done) => {
-      const screen = document.getElementById("screen"), seen = { frames: 0, lost: 0, away: 0, boxes: new Set(), tops: new Set() };
+    const got = await page.evaluate((need) => new Promise((done) => {
+      const screen = document.getElementById("screen"), seen = { frames: 0, gap: 0, lost: 0, away: 0, redraws: new Set(), boxes: new Set(), tops: new Set() };
       const t0 = performance.now();
+      let last = t0, over = false;
+      const end = () => {
+        over = true;
+        clearTimeout(limit);
+        const t = performance.now();
+        done({ frames: seen.frames, redraws: seen.redraws.size, ms: Math.round(t - t0), gap: Math.round(Math.max(seen.gap, t - last)),
+          lost: seen.lost, away: seen.away, boxes: seen.boxes.size, tops: [...seen.tops],
+          shown: document.querySelector("#sessions .item.on")?.innerText.split("\n")[0], hasbox: document.getElementById("term").classList.contains("hasbox"),
+          screen: [...screen.querySelectorAll(".ln")].slice(-6).map((l) => l.textContent.slice(0, 30)) });
+      };
+      const limit = setTimeout(end, need.limit);   // no frame's: a browser that paints none ends too
       const tick = () => {
+        if (over) return;
+        const t = performance.now();
         seen.frames++;
+        seen.gap = Math.max(seen.gap, t - last);
+        last = t;
+        for (const [, k] of screen.textContent.matchAll(/Beaming… \((\d+)s\)/g)) seen.redraws.add(k);
         const box = screen.querySelector(".blk.inbox");
         if (!box) seen.lost++;
         else {
@@ -72,15 +94,15 @@ async function redraws(page, { tmux, work }, gap, name) {
           seen.tops.add(Math.round(box.getBoundingClientRect().top));
           if (!box.querySelector(".cur")) seen.away++;
         }
-        if (performance.now() - t0 < 3000) requestAnimationFrame(tick);
-        else done({ frames: seen.frames, lost: seen.lost, away: seen.away, boxes: seen.boxes.size, tops: [...seen.tops],
-          shown: document.querySelector("#sessions .item.on")?.innerText.split("\n")[0], hasbox: document.getElementById("term").classList.contains("hasbox"),
-          screen: [...screen.querySelectorAll(".ln")].slice(-6).map((l) => l.textContent.slice(0, 30)) });
+        if (t - t0 >= need.ms && seen.frames > need.frames && seen.redraws.size > need.redraws) end();
+        else requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-    }));
+    }), SAMPLE);
     if (got.lost) got.tmux = { pane, screen: tmux("capture-pane", "-p", "-t", pane).split("\n").filter(Boolean).slice(0, 4), cmd: tmux("display", "-p", "-t", pane, "#{pane_current_command} #{pane_dead}") };
-    check(name, got.frames > 60 && got.lost === 0 && got.away === 0 && got.boxes === 1 && got.tops.length === 1, JSON.stringify(got));
+    const enough = got.frames > SAMPLE.frames && got.redraws > SAMPLE.redraws;
+    const few = enough ? "" : `too few to judge in ${got.ms} ms: ${got.frames} frames of ${got.redraws} redraws (wanted more than ${SAMPLE.frames} of ${SAMPLE.redraws}), the longest wait for a frame ${got.gap} ms `;
+    check(name, enough && got.lost === 0 && got.away === 0 && got.boxes === 1 && got.tops.length === 1, few + JSON.stringify(got));
   } finally {
     tmux("kill-window", "-t", pane);
     fs.rmSync(prog, { force: true });

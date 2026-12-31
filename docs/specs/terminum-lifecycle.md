@@ -1892,7 +1892,7 @@ verdict of the full run: a hang guard, a CPU-time guard, a lower bound, or alrea
 | `scripts/e2e_hooks.py` AC-39 without terminumd | 0.5 s | gate: a hang guard |
 | `scripts/e2e_remote.py` AC-81 the host in the list | 5 s | gate: a hang guard |
 | `ui/test/e2e_panel.mjs` AC-53 `/dev/zero` refused | 1 s | gate: a hang guard |
-| `web/test/e2e_livejitter.mjs` AC-02 frames, `web/test/e2e_hold.mjs` AC-14 the banner | 60 frames in 3 s; 10 s | gate: a sample size; a hang guard |
+| `web/test/e2e_livejitter.mjs` AC-02 frames, `web/test/e2e_hold.mjs` AC-14 the banner | over 60 frames of over 20 redraws, in 3 s to 30 s; 10 s | gate: a sample size, a browser short of processor looked at for longer; a hang guard |
 | `web/test/e2e_clip.mjs` AC-52 key repeat, `web/test/e2e_edit.mjs` held delete | 12–25 in 1 s; 3–9 words | gate: behavior of a timer |
 | cargo tests' `elapsed()` deadlines (`cli/sockhttp.rs`, `cli/sinks.rs`, `inputs/tests.rs`, `hosts/agentsinstall_tests.rs`, `links_tests.rs`, `page/reads_tests.rs`, `page/bookmarks_tests.rs` and the hang guards of 4 s to 120 s) | 50 ms to 120 s | gate: each asserts a deadline's or a guard's behavior, not a speed |
 | `web/test/seltext.test.mjs` AC-146, `web/test/outparse.test.mjs` | 1 s, 500 ms of CPU | gate: CPU time, no scheduling |
