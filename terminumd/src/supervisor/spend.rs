@@ -7,11 +7,17 @@ use crate::tasks::ops::rows;
 
 use super::flow::{LAUNCH, events, failed_runs, project_events, returned_runs};
 use super::impact::{Source, Unit};
-use super::{Comparison, Evidence, Measurements, Query, Reading, runaway};
+use accounts::{Account, Accounts, UNREAD};
+use super::{Comparison, Evidence, Measurements, Query, Reading, runaway, unavailable};
+
+pub(super) mod accounts;
+#[cfg(test)]
+mod accounts_tests;
 
 /// Read only the numeric reports and stable row IDs. No usage report's text enters the signal.
-#[derive(Default)]
 struct Spend {
+    account: Account,
+    /// At list prices, whoever pays: how much work it took.
     dollars: f64,
     complete: bool,
     /// The run's last usage report.
@@ -24,7 +30,46 @@ pub(super) struct UsageReport {
     pub run: String,
     pub id: i64,
     pub tokens: f64,
+    /// Its list price; `cost` is what of it is paid.
     pub dollars: Option<f64>,
+    pub account: Account,
+}
+
+impl UsageReport {
+    /// What its owner paid for it: nothing on a subscription, unknown when its account or its price is.
+    fn cost(&self) -> Option<f64> {
+        match self.account {
+            Account::Paid => self.dollars,
+            Account::Subscription => Some(0.0),
+            Account::Unread => None,
+        }
+    }
+
+    /// The most its owner can have paid for it: an unread account's price counts.
+    pub fn at_most(&self) -> Option<f64> {
+        if self.account == Account::Subscription { Some(0.0) } else { self.dollars }
+    }
+}
+
+/// A run's reports of one week, summed.
+pub(super) struct Use {
+    pub tokens: f64,
+    pub cost: Option<f64>,
+    pub at_most: Option<f64>,
+}
+
+impl Default for Use {
+    fn default() -> Self {
+        Self { tokens: 0.0, cost: Some(0.0), at_most: Some(0.0) }
+    }
+}
+
+impl Use {
+    pub fn add(&mut self, report: &UsageReport) {
+        self.tokens += report.tokens;
+        self.cost = self.cost.zip(report.cost()).map(|(sum, more)| sum + more);
+        self.at_most = self.at_most.zip(report.at_most()).map(|(sum, more)| sum + more);
+    }
 }
 
 pub(super) fn usage_reports(tx: &rusqlite::Transaction, project: &str, start: i64, end: i64) -> Result<Vec<UsageReport>, String> {
@@ -35,12 +80,16 @@ pub(super) fn reports_for_runs(tx: &rusqlite::Transaction, project: &str, start:
     runs: Option<&[&String]>) -> Result<Vec<UsageReport>, String> {
     let ids = runs.map(|ids| serde_json::json!(ids).to_string());
     let filter = if ids.is_some() { "u.run IN (SELECT value FROM json_each(?4))" } else { "?4 IS NULL" };
-    rows(tx, &format!("SELECT u.at, u.run, u.rowid, u.model, {} FROM usage u JOIN runs r ON r.id = u.run
+    let mut accounts = Accounts::read(tx)?;
+    rows(tx, &format!("SELECT u.at, u.run, u.rowid, u.model, coalesce(r.host, ''), r.kind, r.command, {} FROM usage u JOIN runs r ON r.id = u.run
         WHERE r.project = ?1 AND u.at BETWEEN ?2 AND ?3 AND {filter} ORDER BY u.at, u.rowid", usage::TOTALS),
         (project, start, end,ids), |r| {
-            let tokens = usage::totals_at(r, 4)?;
+            let tokens = usage::totals_at(r, 7)?;
             let model: Option<String> = r.get(3)?;
-            Ok(UsageReport { at: r.get(0)?, run: r.get(1)?, id: r.get(2)?,
+            let run: String = r.get(1)?;
+            let text = |col| Ok::<_, rusqlite::Error>(r.get_ref(col)?.as_str()?);
+            let account = accounts.of(&run, text(4)?, text(5)?, text(6)?);
+            Ok(UsageReport { at: r.get(0)?, run, id: r.get(2)?, account,
                 tokens: (tokens.input + tokens.output + tokens.cache_write + tokens.cache_read) as f64,
                 dollars: model.as_deref().and_then(|model| usage::dollars(&tokens, model)) })
         })
@@ -49,7 +98,8 @@ pub(super) fn reports_for_runs(tx: &rusqlite::Transaction, project: &str, start:
 fn usage_rows(q: &Query<'_, '_>) -> Result<BTreeMap<String, Spend>, String> {
     let mut out = BTreeMap::new();
     for row in usage_reports(q.tx, q.project, q.window.before, q.window.end)? {
-        let spend = out.entry(row.run).or_insert_with(|| Spend { complete: true, ..Spend::default() });
+        let spend = out.entry(row.run).or_insert_with(|| Spend {
+            account: row.account, dollars: 0.0, complete: true, last: 0, evidence: vec![] });
         spend.last = spend.last.max(row.at);
         if let Some(dollars) = row.dollars {
             spend.dollars += dollars;
@@ -115,13 +165,21 @@ pub(super) fn outliers(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let mut failure_spend: [Sample; 2] = Default::default();
     let runs = runs(q)?;
     let mut missing = usage.is_empty() || runs.is_empty();
+    let mut out = Measurements::default();
     for run in &runs {
-        let Some(spend) = usage.get(&run.id).filter(|s| s.complete) else {
+        let is_current = q.window.current(run.at);
+        let spend = usage.get(&run.id);
+        // Only paid dollars are judged; the earlier tasks' are the norm of such work, whoever paid them.
+        let paid = spend.is_none_or(|s| s.account == Account::Paid);
+        if is_current && !paid {
+            if spend.is_some_and(|s| s.account == Account::Unread) { unavailable(&mut out, UNREAD); }
+            continue;
+        }
+        let Some(spend) = spend.filter(|s| s.complete) else {
             missing = true;
             continue;
         };
-        let is_current = q.window.current(run.at);
-        if let Some(evidence) = failed.get(&run.id) {
+        if let Some(evidence) = failed.get(&run.id).filter(|_| paid) {
             let sample = &mut failure_spend[usize::from(is_current)];
             sample.add(run, spend);
             sample.evidence.extend(evidence.iter().cloned());
@@ -139,7 +197,6 @@ pub(super) fn outliers(q: &Query<'_, '_>) -> Result<Measurements, String> {
     for ((_, kind), sample) in old_tasks {
         old.entry(kind).or_default().push(sample);
     }
-    let mut out = Measurements::default();
     let mut week = runaway::Week::default();
     for ((task, kind), mut current) in current {
         let Some(old) = old.get(kind) else {
@@ -170,19 +227,18 @@ pub(super) fn outliers(q: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(out)
 }
 
-#[derive(serde::Serialize)]
 pub(super) struct Allocation {
     pub rows: Vec<AllocationRow>,
+    /// What the shares are of: spend, or tokens once a run of the window is not known to be paid by its price.
+    pub unit: Unit,
     pub missing: Option<&'static str>,
     pub unpriced_runs: usize,
-    #[serde(skip)]
     evidence: Vec<Evidence>,
 }
 
-#[derive(serde::Serialize)]
 pub(super) struct AllocationRow {
     pub task_type: &'static str,
-    pub dollars: f64,
+    pub amount: f64,
     pub share: Option<f64>,
     pub target: Option<f64>,
 }
@@ -202,10 +258,12 @@ pub(super) fn allocation_view(tx: &rusqlite::Transaction, project: &str, start: 
     let mut buckets = BTreeMap::<&str, f64>::new();
     let mut evidence = Vec::new();
     let mut unpriced = BTreeSet::new();
-    for usage in usage_reports(tx, project, start, end)? {
-        if let Some(dollars) = usage.dollars {
+    let reports = usage_reports(tx, project, start, end)?;
+    let unit = if reports.iter().all(|r| r.account == Account::Paid) { Unit::Spend } else { Unit::Tokens };
+    for usage in reports {
+        if let Some(amount) = if unit == Unit::Spend { usage.dollars } else { Some(usage.tokens) } {
             let kind = kinds.get(&usage.run).copied().unwrap_or("untyped");
-            *buckets.entry(kind).or_default() += dollars;
+            *buckets.entry(kind).or_default() += amount;
             evidence.push(Evidence::Usage(usage.id));
         } else {
             unpriced.insert(usage.run);
@@ -217,11 +275,11 @@ pub(super) fn allocation_view(tx: &rusqlite::Transaction, project: &str, start: 
         else { None };
     let actual = crate::tasks::attrs::TYPES.into_iter().map(|(kind, _)| kind).chain(["untyped"])
         .map(|kind| {
-            let dollars = buckets.get(kind).copied().unwrap_or(0.0);
-            AllocationRow { task_type: kind, dollars, share: (total > 0.0).then(|| dollars / total),
+            let amount = buckets.get(kind).copied().unwrap_or(0.0);
+            AllocationRow { task_type: kind, amount, share: (total > 0.0).then(|| amount / total),
                 target: targets.get(kind).copied() }
         }).collect();
-    Ok(Allocation { rows: actual, missing, unpriced_runs: unpriced.len(), evidence })
+    Ok(Allocation { rows: actual, unit, missing, unpriced_runs: unpriced.len(), evidence })
 }
 
 pub(super) fn allocation(q: &Query<'_, '_>) -> Result<Measurements, String> {
@@ -231,10 +289,10 @@ pub(super) fn allocation(q: &Query<'_, '_>) -> Result<Measurements, String> {
     for row in allocation.rows {
         let Some(share) = row.share else { continue; };
         if row.task_type == "untyped" {
-            out.readings.push(Reading::new("project", q.project, "untyped_share", share, allocation.evidence.clone(), Source::SpendAbove(0.0)));
+            out.readings.push(Reading::new("project", q.project, "untyped_share", share, allocation.evidence.clone(), Source::UseAbove(allocation.unit, 0.0)));
         } else if let Some(target) = row.target {
             out.readings.push(Reading::new("task_type", row.task_type, "allocation_share", share,
-                allocation.evidence.clone(), Source::SpendAbove(target)).comparison(Comparison::Deviation(target)));
+                allocation.evidence.clone(), Source::UseAbove(allocation.unit, target)).comparison(Comparison::Deviation(target)));
         }
     }
     Ok(out)
@@ -248,6 +306,8 @@ struct AgentSample {
     questions: BTreeSet<String>,
     spend: Sample,
     costs: Vec<f64>,
+    /// Who paid for its runs: its dollars are judged where all of them are paid.
+    accounts: BTreeSet<Account>,
     runs: usize,
     evidence: Vec<Evidence>,
 }
@@ -315,6 +375,7 @@ fn samples(q: &Query<'_, '_>, typed: bool, integration: bool) -> Result<BTreeMap
         }
         for kind in &categories {
             let sample = out.get_mut(&(kind.to_string(), run.agent.clone())).expect("category has a sample");
+            sample.accounts.extend(usage.get(&run.id).map(|s| s.account));
             sample.runs += 1;
             sample.evidence.push(Evidence::Runs(run.id.clone()));
             if categories.len() == 1 && run.total_tasks == run.tasks.len() as i64 && run.tasks.iter().all(|(_, kind)| kind.is_some())
@@ -352,6 +413,10 @@ fn bands(q: &Query<'_, '_>, typed: bool, integration: bool, metrics: &[Metric]) 
     let mut missing = samples.is_empty();
     for ((kind, agent), sample) in &samples {
         for (metric, rate, unit) in metrics {
+            if matches!(unit, Ok(Unit::Spend)) && sample.accounts.iter().any(|by| *by != Account::Paid) {
+                if sample.accounts.contains(&Account::Unread) { unavailable(&mut out, UNREAD); }
+                continue;
+            }
             let Some((value, observations)) = rate(sample) else {
                 missing = true;
                 continue;

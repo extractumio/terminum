@@ -270,3 +270,27 @@ fn ac168_the_store_brings_back_the_last_readings() {
     none.load(&json!("not an object"));
     assert_eq!(none.shown(), json!({}), "out of range, an unknown kind, no time: left out");
 }
+
+#[test]
+fn ac168_whether_an_account_has_limits_outlives_a_failure_and_a_restart() {
+    let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }]);
+    let restarted = |r: &Readings| { let again = Readings::default(); again.load(&r.kept()); again };
+    r.failed("", "claude", "not found".into(), 50);
+    assert_eq!((r.limited("", "claude"), r.any_limited(), r.kept()), (None, false, json!({})), "a failure says nothing of the account");
+    assert!(r.no_limits("", "claude", 100));
+    r.failed("", "claude", "timed out".into(), 200);
+    assert_eq!(r.limited("", "claude"), Some(false), "the last known stands over a failure");
+    let again = restarted(&r);
+    assert_eq!((again.limited("", "claude"), again.shown()), (Some(false), json!({"claude": {"no_limits": {"at": 100}}})));
+    assert!(r.heard("", "claude", w.clone(), 300, Via::Usage), "windows read end it, a failure between or not");
+    assert_eq!((r.limited("", "claude"), r.any_limited(), restarted(&r).limited("", "claude")), (Some(true), true, Some(true)));
+    r.failed("", "claude", "timed out".into(), 400);
+    assert_eq!(r.limited("", "claude"), Some(true));
+    assert!(r.no_limits("devbox", "claude", 500));
+    assert_eq!((r.limited("devbox", "claude"), r.limited("", "claude"), r.limited("", "codex")), (Some(false), Some(true), None), "each machine's and kind's own");
+    // A session's windows heard since the start are newer than what the store kept.
+    let late = Readings::default();
+    late.heard("devbox", "claude", w, 600, Via::Session);
+    late.load(&r.kept());
+    assert_eq!((late.limited("devbox", "claude"), late.last("devbox", "claude")), (Some(true), Last::Read));
+}

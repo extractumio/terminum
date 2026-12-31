@@ -825,8 +825,8 @@ integration. Release cadence and quick patches only need tags. Cadence is normal
 an average calendar month. A patch counts as quick when it follows the preceding
 release within 72 hours. The time to DONE remains available from task history.
 The owner-work indicator uses the recorded question kind and reports older unclassified
-answers. The `product.allocation` detector compares priced usage by task type, untyped
-spend included, with the target shares when configured.
+answers. The `product.allocation` detector compares usage by task type, untyped work included,
+with the target shares when configured: by price, or by tokens once a run is not known to be paid by the token.
 
 In **Indicators**, use **Add outside indicator** to name an approved custom probe,
 its metric and its guard metric. Set the favorable direction for each metric. The
@@ -917,7 +917,10 @@ ID and ends it when it returns a checked finding or reaches the project's **Roun
 30 minutes unless you set another, from 5 to 240, in the Supervisor tab. It is a round's one
 limit: no token count stops it. Critical alerts go out independently. An expensive run alerts
 you once, and again each time its spend has grown by half since; what it spends between is on
-its incident's timeline. Task and comment excerpts appear in capped data fields
+its incident's timeline. Only a run whose account pays by the token can: on a subscription, whose windows
+terminum reads by the agent's usage command, a run's price raises no alert and stops nothing. An agent whose
+command sets its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME` has an account terminum does not read, so its price
+is not judged either. Task and comment excerpts appear in capped data fields
 in the retained case. So does the project's matching memory: keep `project-memory/INDEX.md`
 in the project's folder, really there rather than linked from elsewhere, a table whose rows
 each name a Markdown file of that folder in backticks (which rows match: terminum-supervisor.md §9, "Caller, rounds and case files").

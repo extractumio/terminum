@@ -103,7 +103,7 @@ struct PreparedFinding<'a> {
     scores: String,
 }
 
-const ACTIVE: &str = "state IN ('new', 'shadow', 'raised', 'recurred')";
+pub(super) const ACTIVE: &str = "state IN ('new', 'shadow', 'raised', 'recurred')";
 
 /// AC-211: a repeat is the condition back after it resolved, or, for a counted reading, an evidence row the signal
 /// did not hold (`fresh`). A counted reading's rows are its events; other readings' rows are inputs to a level or a
@@ -277,7 +277,7 @@ impl Prepared<'_> {
                 incidents::clear_resolved(tx, &evaluation.project, checked.rule, evaluation.at)?;
             }
         }
-        Ok(())
+        super::spend::accounts::withdraw(tx, evaluation)
     }
 }
 

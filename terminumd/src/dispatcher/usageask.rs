@@ -108,13 +108,26 @@ impl Drop for Busy {
     }
 }
 
+/// The store's readings into `readings`.
+fn load(tx: &Transaction, readings: &Readings) -> Result<(), String> {
+    let kept: Option<String> = tx.query_row("SELECT value FROM meta WHERE key = ?1", [KEY], |r| r.get(0)).optional().map_err(sql)?;
+    if let Some(Ok(v)) = kept.map(|t| serde_json::from_str::<Value>(&t)) {
+        readings.load(&v);
+    }
+    Ok(())
+}
+
+/// The readings the store keeps, for who judges from the store alone (the Supervisor's queries and its replay).
+pub(crate) fn kept(tx: &Transaction) -> Result<Readings, String> {
+    let readings = Readings::default();
+    load(tx, &readings)?;
+    Ok(readings)
+}
+
 /// The store's readings into `readings`, once, before any is saved (`loaded`).
 fn load_once(tx: &Transaction, loaded: &AtomicBool, readings: &Readings) -> Result<(), String> {
     if !loaded.load(Ordering::SeqCst) {
-        let kept: Option<String> = tx.query_row("SELECT value FROM meta WHERE key = ?1", [KEY], |r| r.get(0)).optional().map_err(sql)?;
-        if let Some(Ok(v)) = kept.map(|t| serde_json::from_str::<Value>(&t)) {
-            readings.load(&v);
-        }
+        load(tx, readings)?;
         loaded.store(true, Ordering::SeqCst);
     }
     Ok(())
@@ -179,7 +192,7 @@ pub async fn beat(app: &Shared) {
                     // no subscription: said once when it begins, not at each ask
                     if app.dispatcher.subscriptions.no_limits(&host, &kind, at) {
                         tracing::info!(event = "dispatcher.usage.no_limits", kind = %kind, host = %host, "its account has no subscription limits");
-                        tell(&app);   // a state is not kept: nothing to save
+                        told(&app);
                     }
                 }
                 Ok(windows) => {
