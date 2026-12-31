@@ -213,12 +213,25 @@ def main():
             t.start()
             return wait_for(record, lambda h: h["agent"] == "outdated", seconds=30)
 
+        def panel_action(action, target=group["deployment"]["target"]):
+            body = json.dumps({"key": "devbox", "target": target}).encode()
+            return api(t, secret, "/fb/api/remote/" + action, method="POST", body=body,
+                       headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{PORT}"})[0]
+
+        on_host(f"cp $HOME/.terminum/bin/terminumd-agent-{own} $HOME/matching")
         outdated = with_old_agent()
         check("AC-84 installed agent left alone by default", outdated and
               on_host("readlink $HOME/.terminum/bin/terminumd-agent").strip() == f"terminumd-agent-{OLD}")
-        ws = t.page(secret)
-        ws.send({"t": "hostaction", "name": "devbox", "action": "update", "target": group["deployment"]["target"]})
-        check("AC-84 manual update works with auto-update off", "notes.md" in files_up(t, secret) and record()["agent"] == "up")
+        check("AC-84 Files refuses a changed destination and a stale install",
+              panel_action("update", "old-target") == panel_action("restore") == 502 and record()["agent"] == "outdated")
+        on_host(f"ln -s $HOME/matching $HOME/.terminum/bin/terminumd-agent-{own}")
+        check("AC-84 a matching helper appeared since this connection started and is used without replacing it",
+              panel_action("update") == 502 and "notes.md" in files_up(t, secret) and
+              on_host(f"readlink $HOME/.terminum/bin/terminumd-agent-{own}").strip() == f"{HOME}/matching")
+        with_old_agent()
+        check("AC-84 Files updates this helper with auto-update off",
+              panel_action("update") == 204 and "notes.md" in files_up(t, secret) and record()["agent"] == "up")
+        check("AC-84 a repeated click after the update does not reinstall", panel_action("update") == 502)
         with_old_agent()
         t0 = time.time()
         ws = t.page(secret)
@@ -243,8 +256,8 @@ def main():
         t.start()
         absent = wait_for(record, lambda h: h["agent"] == "missing", seconds=30)
         check("AC-84 auto-update never restores a missing agent", absent and missing(), absent)
-        st, body = unix_request(t.sock, "POST", "/hosts/reinstall", {"name": "devbox"})
-        check("AC-84 a missing agent can be explicitly restored", st == 200 and "notes.md" in files_up(t, secret), body)
+        check("AC-84 Files cannot update a missing agent", panel_action("update") == 502 and missing())
+        check("AC-84 Files can explicitly restore a missing agent", panel_action("restore") == 204 and "notes.md" in files_up(t, secret))
         st, body = unix_request(t.sock, "POST", "/hosts/files-remove", {"name": "devbox"})
         left = on_host("ls $HOME/.terminum/bin 2>/dev/null | grep terminumd-agent || echo none").strip()
         check("AC-83 the helper is removed from the host", st == 200 and left == "none", left)

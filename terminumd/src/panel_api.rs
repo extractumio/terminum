@@ -166,11 +166,13 @@ pub struct HostBody {
     target: Option<String>,
 }
 
-/// The panel's answer to a host's files offer: enable, not now, remove (AC-83).
+/// The panel's answer to a host's files offer: enable, not now, remove or repair (AC-83, AC-84).
 pub async fn remote_action(State(app): State<Shared>, UrlPath(action): UrlPath<String>, Json(b): Json<HostBody>) -> ApiResult {
     let action = match action.as_str() {
         "enable" => "enable",
         "dismiss" => "decline",
+        "update" => "update",
+        "restore" => "restore",
         "remove" => "files-remove",
         _ => return Err(err(StatusCode::NOT_FOUND, "not_found", "unknown action")),
     };

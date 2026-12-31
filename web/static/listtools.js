@@ -151,7 +151,7 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
       const status = g.deployment.status;
       const add = (label, action, detail) => agentItems.push(act(label, action, `${label} on ${g.host}? ${detail}`));
       if (["ask", "absent", "failed"].includes(status)) add("Install agent", "enable", setup);
-      if (status === "missing") add("Install agent", "reinstall", "Restores the missing agent in ~/.terminum/bin.");
+      if (status === "missing") add("Install agent", "restore", "Restores the missing agent in ~/.terminum/bin.");
       if (status === "outdated") add("Update agent", "update", "Replaces the installed agent with this build.");
       if (["up", "down", "outdated", "connecting"].includes(status)) {
         add("Force reinstall", "reinstall", "Replaces the agent even if the build matches. Your integration settings stay the same.");

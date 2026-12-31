@@ -36,6 +36,8 @@ real="$HOME/older/terminumd-agent"
   case "$l" in "terminumd-agent ready "*) set -- $l; shift 3; echo "terminumd-agent ready {OLD} $*" ;; *) echo "$l" ;; esac
 done
 """
+# The older link still works but this helper predates the Files protocol marker.
+LINK_ONLY = RENAMED.replace('case "$l" in ', 'case "$l" in "terminumd-agent files: "*) ;; ')
 # a helper of another protocol: it is ready and says nothing of the link
 MUTE = f"#!/bin/sh\necho terminumd-agent ready {OLD} h u linux-x86_64\nexec cat >/dev/null\n"
 
@@ -73,7 +75,7 @@ class Host:
             name = "terminumd-agent-" + subprocess.run([real, "--agent-id"], capture_output=True, text=True).stdout.strip()
             shutil.copy2(real, os.path.join(self.bin, name))
         else:
-            self.program(os.path.join(self.bin, name), text or RENAMED)
+            self.program(os.path.join(self.bin, name), text or LINK_ONLY)
         os.symlink(name, os.path.join(self.bin, "terminumd-agent"))
         return self.helpers()
 
@@ -154,6 +156,25 @@ def main():
         check("setup: three sessions there", bool(wait_host(ws, lambda g: len(g["items"]) == 3, 10)))
         h.rises("this build's helper")
 
+        # Same Files protocol, different build. Merely connecting must not replace it.
+        t.stop()
+        compatible = h.put(RENAMED)
+        ws = again()
+        h.reaches("AC-84 a compatible build keeps the link and offers an update", "outdated", "up")
+        panel = api(t, key, "/fb/api/state?host=devbox")[1]["remote"]
+        check("AC-84 Files stays available without copying the helper",
+              until(files, bool, 5) and panel.get("available") and h.helpers() == compatible, panel.get("state"))
+        t.stop()
+        h.put(RENAMED.replace('case "$l" in ', 'case "$l" in "terminumd-agent link: "*) ;; '))
+        ws = again()
+        h.reaches("AC-84 a Files-only connection works independently of the link", "outdated", "waits for Update agent",
+                  lambda: until(files, bool, 5))
+        t.stop()
+        h.put(MUTE.replace("echo terminumd-agent ready", "echo terminumd-agent files: 1; echo terminumd-agent ready"))
+        ws = again()
+        h.reaches("AC-84 a Files marker without a working forward never enables Files", "outdated", "waits for Update agent")
+        panel = api(t, key, "/fb/api/state?host=devbox")[1]["remote"]
+        check("AC-84 Files explains a broken forward", not panel.get("available") and "cannot reach" in panel.get("why", ""))
         # an upgrade of terminumd: the host's helper is of another build
         t.stop()
         older = h.put(None)
@@ -198,6 +219,8 @@ def main():
         said = deployment(ws, "Could not update the helper on devbox: ")
         h.reaches("AC-84 an update that fails leaves the older helper's link up, and the host's group says why", "outdated", "up",
                   lambda: said.get("why", "").endswith(". Off until then: Files."))
+        panel = api(t, key, "/fb/api/state?host=devbox")[1]["remote"]
+        check("AC-84 Files explains a failed update", panel.get("why", "").startswith("Could not update the helper on devbox: "))
         h.rises("an update that failed")
         os.chmod(h.bin, 0o700)
         ws.send({"t": "autoupdateagents", "on": False})
@@ -239,6 +262,19 @@ def main():
         ws.send(press)
         h.reaches("AC-84 Update agent brings its link back; no event came before", "up", "up", lambda: h.order() == before)
         h.rises("after Update agent")
+
+        # A second client installs this build while its predecessor is still running.
+        own = host_rec(t)["helper"]
+        t.stop()
+        h.put(RENAMED)
+        ws = again()
+        h.reaches("AC-84 a different build is running", "outdated", "up")
+        current = os.path.join(h.bin, f"terminumd-agent-{own}")
+        kept = os.path.join(h.home, "older", "terminumd-agent")
+        os.link(kept, current)
+        ws.send({"t": "autoupdateagents", "on": True})
+        h.reaches("AC-84 auto-update discovers the matching installation and reconnects without a copy", "up", "up",
+                  lambda: os.path.samefile(current, kept) and until(files, bool, 5), 15)
     finally:
         if os.path.isdir(h.bin):
             os.chmod(h.bin, 0o700)

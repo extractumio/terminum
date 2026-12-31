@@ -26,6 +26,7 @@ const HOME_DIR: &str = ".terminum";
 const LEGACY: &str = "terminusd-agent";
 /// What the remote command says when the host has a legacy or missing helper (AC-84).
 const OLD: &str = "terminumd-agent legacy";
+pub(super) const CHANGED: &str = "The agent state changed. Check the host again.";
 const MISSING: &str = "terminumd-agent missing";
 /// A failed automatic update is tried again after this long (AC-84).
 const UPDATE_RETRY: Duration = Duration::from_secs(600);
@@ -68,6 +69,7 @@ pub(super) fn set(app: &Shared, host: &str, state: &str, note: &str) {
     let mut g = app.tunnels.0.lock();
     let a = g.entry(host.to_string()).or_default();
     a.state = state.to_string();
+    if state == "up" { a.update_failed = None; }
     a.note = note.to_string();
     drop(g);
     crate::lists::host_changed(app, host);
@@ -154,15 +156,20 @@ pub(super) async fn probe(recipe: &[String]) -> Result<(Result<&'static str, Str
 
 /// Copies `binary` to ~/.terminum/bin/terminumd-agent-<id> through a temporary name, points
 /// bin/terminumd-agent at it, keeps one older version, checks it answers with `id`.
-async fn install(recipe: &[String], binary: &PathBuf, id: &str, existing_only: bool) -> Result<(), String> {
+async fn install(recipe: &[String], binary: &PathBuf, id: &str, mode: super::deployment::CopyMode) -> Result<(), String> {
     if !(id == "dev" || (id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))) {
         return Err(format!("not an agent id: {id}"));
     }
     let unique = crate::auth::crypto::random_hex::<12>();
-    let guard = if existing_only {
-        format!(r#"[ -x "$d/bin/terminumd-agent" ] || [ -x "$d/bin/{LEGACY}" ] || {{ echo 'Agent missing. Install it from the host menu.' >&2; exit 1; }}; "#)
-    } else {
-        String::new()
+    use super::deployment::CopyMode;
+    // Another installation can land while this ssh still runs an older executable.
+    let stale = format!(r#"[ ! -x "$d/bin/terminumd-agent-{id}" ] || {{ echo '{CHANGED}' >&2; exit 1; }}; "#);
+    let guard = match mode {
+        CopyMode::Automatic | CopyMode::Update =>
+            format!(r#"{stale}[ -x "$d/bin/terminumd-agent" ] || [ -x "$d/bin/{LEGACY}" ] || {{ echo '{CHANGED}' >&2; exit 1; }}; "#),
+        CopyMode::Restore =>
+            format!(r#"{stale}[ ! -x "$d/bin/terminumd-agent" ] && [ ! -x "$d/bin/{LEGACY}" ] || {{ echo '{CHANGED}' >&2; exit 1; }}; "#),
+        CopyMode::Install => String::new(),
     };
     let script = [
         format!("set -e; d=\"$HOME/{HOME_DIR}\"; {guard}mkdir -p \"$d/bin\" \"$d/logs\"; chmod 700 \"$d\""),
@@ -170,7 +177,7 @@ async fn install(recipe: &[String], binary: &PathBuf, id: &str, existing_only: b
         format!("tmp=\"$d/bin/.terminumd-agent.{unique}.tmp\"; link=\"$d/bin/.terminumd-agent.{unique}.new\""),
         "trap 'rm -f \"$tmp\" \"$link\"' EXIT; cat > \"$tmp\"; chmod 755 \"$tmp\"".into(),
         format!("got=$(\"$tmp\" --agent-id); [ \"$got\" = \"{id}\" ] || {{ echo \"helper answers $got, expected {id}\" >&2; exit 1; }}"),
-        format!("mv -f \"$tmp\" \"$d/bin/terminumd-agent-{id}\"; ln -s \"terminumd-agent-{id}\" \"$link\""),
+        format!("{guard}mv -f \"$tmp\" \"$d/bin/terminumd-agent-{id}\"; ln -s \"terminumd-agent-{id}\" \"$link\""),
         "mv -f \"$link\" \"$d/bin/terminumd-agent\"".into(),
         format!("ls -1t \"$d/bin\" | grep '^terminumd-agent-' | grep -v '^terminumd-agent-{id}$' | tail -n +2 \
          | while read -r f; do rm -f \"$d/bin/$f\"; done"),
@@ -197,6 +204,7 @@ fn answer(out: &str) -> &str {
 pub(super) struct Running {
     pub(super) child: Child,
     pub(super) agent_id: String,
+    pub(super) files_error: String,
     /// the agent lives as long as its stdin is open, and hears from us on it
     pub(super) stdin: tokio::process::ChildStdin,
     /// what the helper said about the agents' link
@@ -222,11 +230,13 @@ async fn answers(mut stream: tokio::net::UnixStream) -> Result<(), String> {
     }
 }
 
-/// Whether the helper that said ready is this build's, the only one Files is checked against
-/// and given; none or another build is not (keep.rs, AC-84): an older helper may not answer
-/// through the forward, and must stop neither its update nor the agents' link.
+/// Build identity decides updates and hook refreshes, independently of Files compatibility.
 pub(super) fn current(agent_id: &str) -> bool {
     agent_id == crate::agent::AGENT_ID
+}
+
+fn compatible(id: &str, protocol: bool) -> bool {
+    current(id) || (protocol && !matches!(id, "" | "legacy") && !super::link::too_old(id))
 }
 
 /// Starts the agent through ssh and waits for its "ready" line (20 s); with `files`, also that
@@ -256,11 +266,13 @@ pub(super) async fn connect(app: &Shared, host: &str, recipe: &[String], link: O
     stdin.write_all(format!("{token}\n").as_bytes()).await.map_err(|e| e.to_string())?;
     let mut out = BufReader::new(child.stdout.take().expect("piped"));
     let mut said = None;
+    let mut protocol = false;
     let ready = tokio::time::timeout(READY_LIMIT, async {
         for _ in 0..50 {
             match super::bounded::line(&mut out, super::bounded::LINE_MAX).await {
                 Ok(Some(l)) if l == OLD => return Some("legacy".into()),
                 Ok(Some(l)) if l == MISSING => return Some(String::new()),
+                Ok(Some(l)) if l == crate::agent::FILES_PROTOCOL => protocol = true,
                 Ok(Some(l)) if super::link::said(&l).is_some() => said = super::link::said(&l),
                 Ok(Some(l)) => {
                     let w: Vec<&str> = l.split_whitespace().collect();
@@ -283,33 +295,39 @@ pub(super) async fn connect(app: &Shared, host: &str, recipe: &[String], link: O
         let err = String::from_utf8_lossy(&err);
         return Err(err.trim().lines().last().map_or_else(|| "the helper did not start".to_string(), str::to_string));
     };
-    if !current(&agent_id) {
-        let said = said.filter(|_| !super::link::too_old(&agent_id));
-        return Ok(Running { child, agent_id, stdin, said, registered: None, _sock: sock });
+    let said = said.filter(|_| !super::link::too_old(&agent_id));
+    let mut run = Running { child, agent_id, stdin, said, files_error: String::new(), registered: None, _sock: sock };
+    let same = current(&run.agent_id);
+    if !(same || files && compatible(&run.agent_id, protocol)) {
+        return Ok(run);
     }
+    if let Err(why) = forwarded(&local, host, files).await {
+        // An older helper with a broken Files forward may still carry the link and accept an update.
+        if !same {
+            run.files_error = why;
+            return Ok(run);
+        }
+        let _ = run.child.kill().await;
+        return Err(why);
+    }
+    if files && crate::hosts::files_state(app, host).as_deref() == Some("enabled") {
+        run.registered = crate::remote::register(app, host, Some((local, token)));
+    }
+    Ok(run)
+}
+
+async fn forwarded(local: &std::path::Path, host: &str, files: bool) -> Result<(), String> {
     // the socket appears once ssh listens; only a request answered shows the host forwards it
-    let mut forwarded = None;
     for _ in 0..100 {
-        if let Ok(stream) = tokio::net::UnixStream::connect(&local).await {
-            forwarded = Some(stream);
-            break;
+        if let Ok(stream) = tokio::net::UnixStream::connect(local).await {
+            if files && let Err(e) = answers(stream).await {
+                return Err(format!("{}; Files cannot reach the helper ({e})", super::link::refused_why(host)));
+            }
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let Some(stream) = forwarded else {
-        let _ = child.kill().await;
-        return Err("ssh did not forward the helper's socket within 5 s".into());
-    };
-    if files && let Err(e) = answers(stream).await {
-        let _ = child.kill().await;
-        return Err(format!("{}; Files cannot reach the helper ({e})", super::link::refused_why(host)));
-    }
-    let registered = if files && crate::hosts::files_state(app, host).as_deref() == Some("enabled") {
-        crate::remote::register(app, host, Some((local, token)))
-    } else {
-        None
-    };
-    Ok(Running { child, agent_id, stdin, said, registered, _sock: sock })
+    Err("ssh did not forward the helper's socket within 5 s".into())
 }
 
 /// An automatic update ended: the page says so for a while, or why it failed (AC-84).
@@ -335,8 +353,8 @@ pub(super) fn refused_retry(app: &Shared, host: &str) -> Option<Duration> {
 }
 
 /// This build's helper for `platform` copied to the host.
-pub(super) async fn copy(recipe: &[String], platform: &str, existing_only: bool) -> Result<(), String> {
-    install(recipe, &binary_for(platform)?, crate::agent::AGENT_ID, existing_only).await
+pub(super) async fn copy(recipe: &[String], platform: &str, mode: super::deployment::CopyMode) -> Result<(), String> {
+    install(recipe, &binary_for(platform)?, crate::agent::AGENT_ID, mode).await
 }
 
 /// A trial connection through the forward of `host`'s new helper, which must be this build's.
@@ -403,6 +421,10 @@ pub fn retry(app: &Shared, host: &str, now: bool) {
 /// Hook setup waits for the current helper to connect (agents::link_up).
 pub fn attached(app: &Shared, host: &str) {
     retry(app, host, false);
+}
+
+pub(super) fn files_error(app: &Shared, host: &str) -> Option<String> {
+    app.tunnels.0.lock().get(host).filter(|a| a.state == "outdated" && !a.note.is_empty()).map(|a| a.note.clone())
 }
 
 /// Why the enabling by itself failed, until it is tried again.

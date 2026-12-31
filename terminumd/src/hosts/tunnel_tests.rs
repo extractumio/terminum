@@ -9,9 +9,13 @@ fn platforms_with_a_helper() {
 }
 
 #[test]
-fn only_this_builds_helper_is_checked_through_the_forward() {
-    // AC-84: an older helper is replaced, never held to the forward's check (it failed
-    // there and was retried with a backoff instead of updated)
+fn ac84_build_identity_and_files_compatibility_are_separate() {
+    assert!(compatible(crate::agent::AGENT_ID, false));
+    assert!(compatible("0123456789ab", true));
+    assert!(!compatible("0123456789ab", false));
+    for id in ["", "legacy", "2999000cdbc1"] {
+        assert!(!compatible(id, true), "{id}");
+    }
     assert!(current(crate::agent::AGENT_ID));
     assert!(!current("0123456789ab"), "another build");
     assert!(!current(""), "no helper on the host");

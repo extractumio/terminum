@@ -9,7 +9,7 @@ import {
   proofRefusal, PROXIED, scope, setScope, shownOf, SORTS, toast,
   type FsChange, type Pane, type Prefs, type TermState,
 } from "./api";
-import { renderOffer } from "./host-offer";
+import { filesAvailable, renderOffer } from "./host-offer";
 import { contextMenu } from "./context-menu";
 import { acceptFromPage, emptiedOutside, escapedOutside, openOutside, PIN, PIN_CWD, PIN_HOST, pinKey, revealOutside } from "./embed";
 import { Browse } from "./browse";
@@ -209,15 +209,17 @@ function onState(s: TermState) {
 
 /** A host's pane: its files offer (AC 83), read when the panel connects and whenever terminumd
  *  says it changed (`host`); a host that came up (enabled, reconnected) is listed again. */
+let hostRead = 0;
 async function refreshHost() {
   if (!PIN_HOST || VIEW) return;
+  const read = ++hostRead;
   const s = await api<TermState>("GET", "/api/state", { query: { host: PIN_HOST }, host: null }).catch(() => null);
-  const was = term.remote?.state;
-  if (s?.remote) {
+  const was = term.remote;
+  if (s?.remote && read === hostRead) {
     term = { ...term, remote: s.remote };
     renderOffer($("offer"), s.remote);
     renderHeader(term);
-    if (was && was !== "up" && s.remote.state === "up") refreshScope(scope, scope, tree, viewer);
+    if (was && !filesAvailable(was) && filesAvailable(s.remote)) refreshScope(scope, scope, tree, viewer);
   }
 }
 

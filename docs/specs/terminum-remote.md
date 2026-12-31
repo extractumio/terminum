@@ -231,11 +231,17 @@ Scenario: AC-84 edge — updates require an installation
   Given automatic updates are off by default
   When a connected host reports a different build
   Then the terminal works and the host menu offers Update agent and Force reinstall without copying anything
-  And until then devbox's Files are off, and that helper runs for its agents' link alone (AC-99): while it says the link is up in the words of this terminumd's protocol ("terminumd-agent link: up", before it is ready), the link is kept, so its rows' states, plans, tools and order by prompts (terminum.md AC-92) go on
-  And a helper that does not is not kept running: a refused forward is asked again after its back-off (AC-99), and one that says neither "up" nor "refused", or is of v0.31.0 or older (it ends after 90 s without Files and lacks the tasks' tools), has its agents' state "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
-  And the host's group says "Agent update available in the host menu." and what is off: "Off until then: Files; coding agents' states, plans and order.", Files only while the user has it on, the agents' part only while they wait for the update (a missing agent: "Agent missing. Install it from the host menu."), and Files on a devbox pane "Open the host menu to update the agent on devbox."
+  And Files on devbox offers Update agent for devbox with confirmation, also when the project hides the host menu
+  And a helper of a different build can serve Files when it announces this Files protocol and answers through the forward, with Files already enabled for that destination
+  And this compatibility grants no installation, update, hook setup or access to Files on a host where Files are off
+  And without that protocol Files wait for Update agent, with no second connection error in the tree
+  And the agents' link is independent (AC-99): while it says the link is up in the words of this terminumd's protocol ("terminumd-agent link: up", before it is ready), the link is kept, so its rows' states, plans, tools and order by prompts (terminum.md AC-92) go on
+  And a helper with neither a working Files forward nor a live link ends: a refused forward is asked again after its back-off (AC-99), and one that says neither "up" nor "refused", or is of v0.31.0 or older (it ends after 90 s without Files and lacks the tasks' tools), has its agents' state "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
+  And the host's group says "Agent update available in the host menu." and what is off: "Off until then: Files; coding agents' states, plans and order.", Files only while enabled and unavailable, the agents' part only while they wait for the update (a missing agent: "Agent missing. Install it from the host menu.")
+  And Files offers Install agent for a missing helper, separately from Update agent for an installed one, never changing which integrations are on
+  And cancelling, a changed destination or a changed installation state copies nothing
   When the user presses Update agent and the installed helper is of this build by then
-  Then nothing is copied: "The agent state changed. Open the host menu again."
+  Then nothing is copied: "The agent state changed. Check the host again."
   When the user turns on Auto-update remote agents in Settings
   Then every attached host with a different installed build updates, including hosts already connected; an older helper's agents' link stays up until the copy is there, and shows as down at once when its ssh ends meanwhile
   And a missing helper can only be installed manually, even on a previously enabled host
@@ -253,7 +259,7 @@ Scenario: AC-84 edge — a helper named terminusd-agent
 
 Scenario: AC-84 failure — the update fails
   When the copy fails (ssh refused, disk full)
-  Then Files and the host's group say "Could not update the helper on devbox: <reason>", the host menu offers Update agent, the host's files stay down, an older helper keeps the agents' link as without automatic updates, and terminumd tries again after 10 minutes or at its next start
+  Then Files and the host's group say "Could not update the helper on devbox: <reason>", the host menu offers Update agent, a compatible Files forward and the older helper's agents' link stay available as without automatic updates, and terminumd tries again after 10 minutes or at its next start
 ```
 
 ### AC-85 — Paste and upload to a host [SHOULD / P1]
@@ -578,7 +584,7 @@ stateDiagram-v2
 |---|---|---|
 | AC-82 | A save that fails on a host says terminumd's words, "devbox is not connected" or "devbox not reachable — try again", with no "Not saved": the page passes them on raw. | `ui/src/viewer-save.ts:58`, `terminumd/src/remote.rs:80` |
 | AC-84 | The Files header's "(helper updated to <build>)" for 60 s is absent: the page shows only the toast. | `ui/src/host-offer.ts:19` |
-| AC-84 | "updating the helper on devbox…" and "Could not update the helper on devbox: <reason>" (AC-82's no-helper case too) never reach Files or `terminum hosts`: only the host's group says why an update failed. | `terminumd/src/hosts/tunnel.rs:411`, `terminumd/src/hosts/mod.rs:425` |
+| AC-84 | "updating the helper on devbox…" and "Could not update the helper on devbox: <reason>" (AC-82's no-helper case too) are absent from `terminum hosts`. | `terminumd/src/hosts/tunnel.rs:411`, `terminumd/src/hosts/mod.rs:425` |
 | AC-84 | The 10-minute retry after a failed copy has no test. | `terminumd/src/hosts/tunnel.rs:31` |
 | AC-99 | Never run: a macOS host over real sshd, Dropbear, a ForceCommand account, two Macs on one host over real sshd, real Claude Code and Codex on a host. | no run on record |
 | AC-81 | Key echo over a LAN host and remote file open have targets (§9 Performance) and no measurement: `bench_echo.py` has no host mode. | `scripts/bench_echo.py:30` |
@@ -676,7 +682,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-81 — `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `scripts/e2e_hostattach.py`, `web/test/e2e_tmux.mjs`, `cargo test tmux::orphans`, `cargo test tmux::once_tests` (a replaced host is a new connection), `cargo test an_ssh_link_that_never_reached_tmux_says_so`
 - [x] AC-82 — `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `cargo test remote::`
 - [x] AC-83 — `webTmux`, `scripts/e2e_remote.py`, `scripts/e2e_remote_turns.py` (agents on or off beside Files' enable or removal, both orders), `scripts/e2e_remote_sshd.py`, `cargo test hosts::tunnel`, `cargo test hosts::consent`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test remote::tests` (an ended connection lets go of its own only)
-- [x] AC-84 — `webTmux`, `scripts/e2e_remote_sshd.py`, `scripts/e2e_remote.py`, `scripts/e2e_remote_older.py`, `cargo test ac84`
+- [x] AC-84 — `webTmux`, `ui/test/e2e_panel_more.mjs`, `scripts/e2e_remote_sshd.py`, `scripts/e2e_remote.py`, `scripts/e2e_remote_older.py`, `cargo test ac84`
 - [x] AC-85 — `scripts/e2e_remote.py`
 - [x] AC-86 — `cargo test ac86`, `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `scripts/tests/test_release.py`, `scripts/tests/test_package.py`, `scripts/tests/test_mac_build.py` (the runner's guard and the signer run for real behind stand-ins of ssh, cargo, codesign and security)
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`

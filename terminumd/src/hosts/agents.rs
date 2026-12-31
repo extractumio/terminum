@@ -109,7 +109,7 @@ impl Ops for Live<'_> {
             if !current() {
                 return Err(CHANGED.into());
             }
-            super::tunnel::copy(&recipe, platform, false).await
+            super::tunnel::copy(&recipe, platform, super::deployment::CopyMode::Install).await
         }, current).await
     }
     async fn remove(&self) -> Result<Got, String> {
