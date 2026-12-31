@@ -4,15 +4,20 @@
 // by its header anywhere among them (every page's). What can move carries data-drag (nav.js). A mouse drags once it moves 6 px (a
 // press that does not still clicks); a finger rests 350 ms to lift it, then drags it, or lifts
 // without moving for the row's menu; moving sooner scrolls. The element itself is the landing
-// slot (dashed, listdrag.css); a copy of it follows the pointer. Esc puts it back.
+// slot (dashed, listdrag.css); a copy of it follows the pointer. Esc puts it back. While a press or a
+// drag is on the list it is not drawn (presshold.js).
+
+import { pressHold, unpressed } from "./presshold.js";
 
 const MOVE = 6, STILL = 10, LIFT = 350, EDGE = 32;
 const FREE = ".clone, .acts, input, textarea, select, [contenteditable], .rename";   // presses that are theirs
 
-/** `done(kind, container, ids)` gets the new order; `ended()` after any drag; `held(li, x, y)`:
- *  a finger lifted a row and let go without moving (its menu). */
+/** `done(kind, container, ids)` gets the new order; `ended()` draws the list, after any drag and after a press
+ *  that kept a redraw waiting; `held(li, x, y)`: a finger lifted a row and let go without moving (its menu).
+ *  {busy()}: whether the list stays as it is for now, `ended()` then to come. */
 export function bindReorder(list, done, ended = () => {}, held = () => {}) {
   let press = null, drag = null, swallow = false, raf = 0;
+  const hold = pressHold(list, ended);
   const swallowFor = (ms) => { swallow = true; setTimeout(() => { swallow = false; }, ms); };   // the click this press ends in
   const others = (el) => [...el.parentElement.children].filter((c) => c !== el && !c.classList.contains("dragghost"));
   const target = (e) => {
@@ -31,7 +36,8 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     if (press.touch) press.timer = setTimeout(() => { press.lifted = true; press.el.classList.add("lifted"); }, LIFT);
   });
   function start(e) {
-    const { el, kind } = press, r = el.getBoundingClientRect();
+    const { el, kind, id } = press, r = el.getBoundingClientRect();   // where the pointer has it
+    hold.settle();
     const start = [...el.parentElement.children].indexOf(el), ghost = el.cloneNode(true);
     for (const n of [ghost, ...ghost.querySelectorAll("[id]")]) n.removeAttribute("id");
     ghost.classList.remove("lifted");
@@ -46,7 +52,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     try { list.setPointerCapture(e.pointerId); } catch { /* the pointer is gone */ }
     let sc = list;                                 // what scrolls under the dragged row near an edge
     for (let n = list; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight) { sc = n; break; }
-    drag = { el, kind, ghost, dx: press.x - r.left, dy: press.y - r.top, y: e.clientY, start, sc, box: sc.getBoundingClientRect() };
+    drag = { el, kind, id, ghost, dx: press.x - r.left, dy: press.y - r.top, y: e.clientY, start, sc, box: sc.getBoundingClientRect() };
     press = null;
     place(e);
     raf = requestAnimationFrame(scroll);
@@ -68,9 +74,11 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     if (d) drag.sc.scrollTop += d;
     raf = requestAnimationFrame(scroll);
   }
+  const its = (e) => e.pointerId === (drag ?? press)?.id;   // the pointer that presses or drags, never another finger
+  addEventListener("pointermove", (e) => { if (its(e) && unpressed(e)) { if (drag) end(false); else clear(); } }, true);
   list.addEventListener("pointermove", (e) => {
+    if (!its(e)) return;
     if (drag) { place(e); return; }
-    if (!press || e.pointerId !== press.id) return;
     if (!press.el.isConnected) return clear();     // a new layout redrew the list under the press
     const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
     if (!press.touch) { if (far > MOVE) start(e); }
@@ -89,6 +97,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     cancelAnimationFrame(raf);
     const { el, kind, ghost, start } = drag;
     drag = null;
+    hold.free();
     swallowFor(0);                                 // the click this press ends in is the drag's
     ghost.remove();
     el.classList.remove("dragging");
@@ -102,6 +111,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     ended();
   }
   list.addEventListener("pointerup", (e) => {
+    if (!its(e)) return;
     if (drag) { place(e); return end(true); }       // the release position, even with no final move (AC-169)
     if (press?.lifted && press.kind === "row") {   // lifted and let go: the row's menu
       const { el } = press;
@@ -110,7 +120,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
       held(el, e.clientX, e.clientY);
     } else clear();
   });
-  list.addEventListener("pointercancel", () => { if (drag) end(false); else clear(); });   // the system took the touch
+  list.addEventListener("pointercancel", (e) => { if (its(e)) { if (drag) end(false); else clear(); } });   // the system took the touch
   list.addEventListener("click", (e) => { if (swallow) { swallow = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !drag) return;
@@ -118,7 +128,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     e.stopPropagation();
     end(false);
   }, true);
-  return { dragging: () => drag !== null };
+  return { busy: () => hold.held() || drag !== null };
 }
 
 /** The session list's projects and tmux groups as one list, in terminumd's `order` ("p:<id>", "g:<group>"):

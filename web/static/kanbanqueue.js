@@ -85,12 +85,7 @@ export function queueList(box, { projectName, say, refresh }) {
     return li;
   }
 
-  const drag = bindReorder(list, (_kind, _parent, moved) => order(moved));
-  // a row under a press is not drawn anew: a board's read between the press and its first move would take the row
-  // from under the pointer, and the drag or the key's click with it; what came meanwhile is drawn once it lets go
-  let pressed = false;
-  list.addEventListener("pointerdown", () => { pressed = true; });
-  for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => { pressed = false; setTimeout(draw); }); // the click comes before a redraw
+  const drag = bindReorder(list, (_kind, _parent, moved) => order(moved), () => draw());
 
   function show(a, queue, opening = false) {
     const previous = state;
@@ -107,7 +102,7 @@ export function queueList(box, { projectName, say, refresh }) {
   function draw() {
     if (!state) return;
     const queue = state.queue, now = JSON.stringify([state.id, queue]);
-    if (now === drawn || pressed || drag.dragging()) return;
+    if (now === drawn || drag.busy()) return;      // a press or a drag is on it: drawn when that is over
     drawn = now;
     list.replaceChildren(...queue.map(row));
     none.textContent = queue.length ? (queue.length > 1 ? "The first starts when a slot frees. Drag a task, or use its arrows, to change the order." : "It starts when a slot frees.")
