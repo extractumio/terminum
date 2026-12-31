@@ -6,15 +6,15 @@ import { spendFirstNavigations } from "./firstnav.mjs";
 const BASE = "http://127.0.0.1:1", ICON = `${BASE}/favicon.svg`;
 const lost = () => Object.assign(new Error("stalled"), { name: "TimeoutError" });
 
-/** A new page of `engine` whose navigations end by `ends` in turn (an error: fails so), then well; `opened`: what it was asked to open. */
+/** A new page of `engine` whose navigations end by `ends` in turn (an error: fails so), then well; `opened`: what it was asked to open; `given`: with which options. */
 function made(engine, ...ends) {
-  const opened = [];
+  const opened = [], given = [];
   const page = {
     url: () => "about:blank",
-    goto: async (url) => { opened.push(url); const e = ends.shift(); if (e) throw e; return "the response"; },
+    goto: async (url, options) => { opened.push(url); given.push(options); const e = ends.shift(); if (e) throw e; return "the response"; },
   };
   const browser = spendFirstNavigations({ browserType: () => ({ name: () => engine }), newContext: async () => ({ newPage: async () => page }) }, BASE);
-  return { opened, newPage: async () => (await browser.newContext()).newPage() };
+  return { opened, given, newPage: async () => (await browser.newContext()).newPage() };
 }
 
 test("AC-201: a new WebKit page opens terminumd's icon before a suite has it; the suite's navigations are its own", async () => {
@@ -32,7 +32,8 @@ test("AC-201: a first navigation that does not end is said and made again, three
   assert.deepEqual(said.calls.map((c) => c.arguments[0]), ["A new WebKit page's first navigation did not end in 10 s, at about:blank (1 of 3)"]);
   const never = made("webkit", lost(), lost(), lost());
   await assert.rejects(never.newPage(), /stalled/);
-  assert.equal(never.opened.length, 3);
+  assert.deepEqual(never.opened, [ICON, ICON, ICON]);
+  assert.deepEqual(never.given, Array(3).fill({ timeout: 10000 }), "the time the line says");
   assert.equal(said.callCount(), 4);
 });
 

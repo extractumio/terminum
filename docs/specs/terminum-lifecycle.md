@@ -1277,9 +1277,8 @@ Scenario: AC-201 happy path — independent board suites
 
 Scenario: AC-201 failure — a board suite stops during setup
   Given a drill has raised an incident on the lane's private server
-  When opening its timeline times out twice
-  Then each timeout says whether the document answered and with which HTTP status
-  And the drill fails and clears its incident before the next suite can click
+  When opening its timeline times out
+  Then the drill fails with the address that did not open and clears its incident before the next suite can click
   But if the lane itself exits without a summary the runner reports its exit code or signal, ends its private servers and fails the whole step
 
 Scenario: AC-201 edge — WebKit on Linux loses a new page's first navigation

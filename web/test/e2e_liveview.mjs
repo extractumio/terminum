@@ -97,15 +97,18 @@ export async function liveView(page, { work }) {
     // an SVG (a picture full screen, a terminal's image button: signin.js blobUrl) is shown from a data:
     // address, an origin of its own; opened as a page (Open Image in New Tab) it runs nothing in the page's (AC-09)
     const svg = await page.evaluate((p) => import("/signin.js").then((m) => m.blobUrl(`/fb/api/raw?path=${encodeURIComponent(p)}`)), path.join(work, "mark.svg"));
+    let opened = "";   // the root of the document the tab shows
     if (svg?.url) {
       const tab = await page.context().newPage();
-      await tab.goto(svg.url).catch(() => {});
-      await tab.waitForTimeout(300);
-      await tab.close();
+      try {
+        await tab.goto(svg.url);
+        opened = await tab.evaluate(() => document.documentElement.localName);
+        await tab.waitForTimeout(300);
+      } finally { await tab.close(); }
     }
     const pwned = await page.evaluate(() => localStorage.getItem("pwned"));
     check("AC-09 an SVG picture stands at a data: address, and opened as a page runs nothing in the page's origin",
-      !!svg?.url?.startsWith("data:image/svg+xml") && !pwned, JSON.stringify({ svg: svg?.url?.slice(0, 30) ?? svg, pwned }));
+      !!svg?.url?.startsWith("data:image/svg+xml") && opened === "svg" && !pwned, JSON.stringify({ svg: svg?.url?.slice(0, 30) ?? svg, opened, pwned }));
 
     await open(path.join(work, "sub/deep/note.txt"));
     await view.click('#tools [data-act="reveal"]');

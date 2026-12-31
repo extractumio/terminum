@@ -3,9 +3,9 @@
 //
 // terminumd sends Cross-Origin-Opener-Policy (terminum.md AC-09), so WebKit moves a new page's first navigation to
 // another web process once the document's answer has come. On Linux it now and then cancels that navigation by itself
-// (WebKit bug 325840): the page stays at about:blank and Playwright waits until its timeout. A later navigation from
-// one page of terminumd to another moves to no other process. So the first one goes to terminumd's icon, and only it
-// is repeated: a suite's own navigations and their failures are as Playwright makes them.
+// (WebKit bug 325840): the page stays at about:blank and Playwright waits until its timeout. From one page of
+// terminumd to another, under the same policy, no later navigation measured moved again. So the first one goes to
+// terminumd's icon, and only it is repeated: a suite's own navigations and their failures are as Playwright makes them.
 // Not by a route that holds the document's request: WebKit crashes now and then when the route goes.
 
 const TRIES = 3, TIMEOUT = 10000;
