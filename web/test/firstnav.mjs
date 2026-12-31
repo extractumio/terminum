@@ -5,24 +5,19 @@
 // another web process once the document's answer has come. On Linux, under load more often, a late message of the first
 // process then cancels it: the page stays at about:blank, and Playwright waits until its timeout (WebKit bug 325840).
 // Held until Playwright has heard of it, the document's request leaves after that message, so its answer cannot come
-// before. Nothing is opened twice: a document terminumd does not answer still fails the check.
+// before. The hold repeats nothing: a document terminumd does not answer still times out.
 
-const BLANK = "about:blank";
 const letGo = (route) => route.fallback();   // to the suite's own routes, else to terminumd
 
 function holdFirst(page) {
   const goto = page.goto.bind(page);
   page.goto = async (url, options = {}) => {
-    if (page.url() !== BLANK) return goto(url, options);   // it has its process: WebKit moves it no more
+    if (page.url() !== "about:blank") return goto(url, options);   // it has its process: WebKit moves it no more
     const { waitUntil = "load", ...rest } = options, { href } = new URL(url), theDocument = (asked) => asked.href === href;
     await page.route(theDocument, letGo);
-    let response;
-    try {
-      response = await goto(url, { ...rest, waitUntil: "commit" });
-    } finally {
-      // after the commit alone: WebKit crashes when interception ends while the navigation moves
-      await page.unroute(theDocument, letGo).catch(() => {});   // a page closed meanwhile: the navigation's own error is said
-    }
+    // let go after the commit alone: WebKit crashes when interception ends while the navigation moves. A page closed
+    // meanwhile takes no unroute: the navigation's own error is said
+    const response = await goto(url, { ...rest, waitUntil: "commit" }).finally(() => page.unroute(theDocument, letGo).catch(() => {}));
     if (waitUntil !== "commit") await page.waitForLoadState(waitUntil, rest);
     return response;
   };

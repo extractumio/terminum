@@ -1286,7 +1286,7 @@ Scenario: AC-201 edge — WebKit moves a new page's first navigation to another 
   Given a live suite in WebKit makes a page, which terminumd's Cross-Origin-Opener-Policy (AC-09) gives another web process at its first navigation
   When the suite opens an address in it
   Then the document's request leaves only once the browser's driver has heard of it, so WebKit does not cancel the navigation on its way
-  And nothing is opened twice: a document terminumd does not answer still fails the suite
+  And the hold repeats nothing: a document terminumd does not answer still times out
 
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
