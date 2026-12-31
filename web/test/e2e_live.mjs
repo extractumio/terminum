@@ -185,7 +185,7 @@ async function wide(browser, name) {
   if (RAISE_ALONE) { await boards([liveRaise]); return ctx; }
   if (FOLDED_ALONE) { await liveFolded(page, live); return ctx; }
   if (BACKGROUND_ALONE) { await boards([liveBackground]); return ctx; }
-  if (REDRAW_ALONE) { await liveJitter(page, live); return ctx; }
+  if (REDRAW_ALONE) { await boards([liveJitter]); return ctx; }
   if (SIGNIN_ALONE) { await boards([liveBoardBusy, liveBoardSignin, liveBoardTasks]); return ctx; }
   if (REQUESTS_ALONE) { await liveRequests(page, live); return ctx; }
   if (process.env.TM_TEST_REAL_AGENTS) {
