@@ -54,6 +54,19 @@ process.stdout.write(JSON.stringify({ from, keys: arrowsTo(from, { row: 0, col: 
     return json.loads(result.stdout)
 
 
+def printed(screen):
+    """Whether bash printed the edited word: a row of its own, not the typed command, which shows it first."""
+    return any(row.strip() == "aX😀b" for row in screen.splitlines())
+
+
+def insert_before_emoji(capture, send, left):
+    """Types a command, goes back by the keys `left`, inserts X, enters: the screen once bash printed, else the last one."""
+    send("printf '%s\\n' a😀b")
+    wait_for(capture, lambda s: "a😀b" in s)
+    send(left + "X\r")
+    return wait_for(capture, printed, last=True)
+
+
 def main():
     t = Terminumd(free_port(), own("tm-review-typing"))
     remote_socket = own("tm-review-rt")
@@ -108,12 +121,9 @@ def main():
         movement = unicode_keys()
         check("AC-40 actual cursor module counts a😀b as three editing characters",
               movement["from"] == {"row": 0, "col": 3} and movement["keys"] == "\x1b[D" * 2)
-        ws.send({"t": "in", "data": "printf '%s\\n' a😀b"})
-        wait_for(capture, lambda s: "a😀b" in s)
-        ws.send({"t": "in", "data": movement["keys"] + "X\r"})
-        shown = wait_for(capture, lambda s: "aX😀b" in s)
+        shown = insert_before_emoji(capture, lambda data: ws.send({"t": "in", "data": data}), movement["keys"])
         check("AC-40 two generated Left keys insert before an emoji in real bash/readline",
-              any(line.strip() == "aX😀b" for line in shown.splitlines()))
+              printed(shown), "" if printed(shown) else repr(shown.strip()))
     except (AssertionError, subprocess.SubprocessError) as e:
         check("Private live typing scenario", False, e)
     finally:
