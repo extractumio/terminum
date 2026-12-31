@@ -8,18 +8,34 @@ use std::path::{Path, PathBuf};
 use crate::files::{open_judged, Opened, Refused};
 
 /// The variable that moves an agent's own folder, and where the folder is without it.
-fn home_of(agent: &str) -> (&'static str, &'static str) {
+pub fn home_of(agent: &str) -> (&'static str, &'static str) {
     if agent == "codex" { ("CODEX_HOME", ".codex") } else { ("CLAUDE_CONFIG_DIR", ".claude") }
 }
 
-/// The words of an agent's command line that set a variable, as names and values.
-pub fn assigned(command: &str) -> impl Iterator<Item = (&str, &str)> {
-    command.split_whitespace().filter_map(|w| w.split_once('=')).map(|(name, value)| (name, value.trim_matches(['"', '\''])))
+/// The words of an agent's command line that set a variable, as names and values. Words are the shell's: what quotes
+/// hold is one word, so a prompt that only speaks of a variable sets none.
+pub fn assigned(command: &str) -> Vec<(String, String)> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            None if c == '\\' => word.get_or_insert_default().extend(chars.next()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words.iter().filter_map(|w| w.split_once('=')).map(|(name, value)| (name.into(), value.into())).collect()
 }
 
 /// The folders of their own the pool agents' command lines give to their agents (`CLAUDE_CONFIG_DIR=~/two claude`).
 pub fn named_in(command: &str) -> Vec<String> {
-    assigned(command).filter(|(name, value)| ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(name) && !value.is_empty())
+    assigned(command).iter().filter(|(name, value)| ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(&name.as_str()) && !value.is_empty())
         .map(|(name, value)| format!("{name}={value}")).collect()
 }
 

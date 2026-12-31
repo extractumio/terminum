@@ -195,6 +195,7 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         (&signal.fingerprint, kind.name(), target, HUMAN, at - super::DAY), |r| r.get(0)).map_err(sql)?;
     if blocked { return Err("The owner released this hold. The Supervisor waits 24 hours.".into()); }
     holdable(tx, project, kind, task.as_ref(), at)?;
+    if kind == Kind::StopRun && let Some(t) = &task { super::spend::accounts::stops(tx, &signal, &stoppable(tx, t, at)?)?; }
     if super::breakers::divert(tx, &signal, super::breakers::Wanted::Hold(kind), target, reason, at)? { return Ok(None); }
     let baseline = super::outcome_evidence::hold_target(tx, project, kind.name(), target)?;
     let mut run = None;

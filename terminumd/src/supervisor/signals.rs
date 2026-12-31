@@ -140,10 +140,11 @@ pub(super) struct Prepared<'a> {
 
 pub(super) fn record(store: &Store, evaluation: &Evaluation) -> Result<(), String> {
     let prepared = prepare(evaluation)?;
-    if prepared.batches.is_empty() {
-        return Ok(());
-    }
-    store.with(|tx| prepared.write(tx, false))
+    store.with(|tx| {
+        let seen = super::spend::accounts::Seen::read(tx, evaluation)?;
+        prepared.write(tx, false)?;
+        seen.withdraw(tx, &evaluation.project, evaluation.at)
+    })
 }
 
 pub(super) fn prepare(evaluation: &Evaluation) -> Result<Prepared<'_>, String> {
@@ -277,7 +278,7 @@ impl Prepared<'_> {
                 incidents::clear_resolved(tx, &evaluation.project, checked.rule, evaluation.at)?;
             }
         }
-        super::spend::accounts::withdraw(tx, evaluation)
+        Ok(())
     }
 }
 

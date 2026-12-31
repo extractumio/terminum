@@ -374,7 +374,7 @@ Scenario: AC-213 failure — a subscription's dollars are no ground
   And Claude Code's account on its machine was last read with subscription windows (`terminum-dispatcher.md` AC-168, AC-292), however long ago
   When code scores API's signals
   Then no flow.cost_outlier signal names API-9 and no rule raises one, no incident opens, no report, comment or line message is written, and nothing is stopped
-  And no reading of failed-run dollars or of dollars per run counts its runs, and a problem with other ground is sized by their tokens, never by spend
+  And no reading of failed-run dollars or of an agent's dollars per run counts its runs, and a problem with other ground is sized by their tokens, never by spend
   When its account is last read as one with no subscription limits (an API key, Bedrock or Vertex)
   Then the next evaluation judges the same run by every rule of spend
 
@@ -388,6 +388,12 @@ Scenario Outline: AC-213 edge — whose account a run's is
     | devbox | `claude` | paid by the token |
     | this Mac | `CLAUDE_CODE_USE_BEDROCK=1 claude`, or with CLAUDE_CODE_USE_VERTEX or ANTHROPIC_API_KEY set | paid by the token |
     | either | `CLAUDE_CONFIG_DIR=~/two claude`, as Codex's with CODEX_HOME | not read: a folder of its own is an account of its own |
+    | this Mac | `claude --append-system-prompt 'Explain CLAUDE_CODE_USE_BEDROCK=1 here'`: words in quotes set nothing | a subscription |
+
+Scenario: AC-213 edge — an account read while a pass measures
+  Given a pass measured API's runs as paid by the token
+  When their account is read with subscription windows before the pass writes its results
+  Then it writes nothing, and the next beat measures anew
 
 Scenario: AC-213 edge — runs of both kinds in one project
   Given API-9's run is on a subscription at $400, and API-12's marked run on devbox, paid by the token, is at $30
@@ -399,6 +405,7 @@ Scenario: AC-213 failure — an account never read
   Given nothing ever said whether the account of API-9's run has limits: its kind's usage command never answered there and no session of it reported windows
   When the cost and scorecard detectors run
   Then its dollars raise no signal and stop nothing, and each detector names the account never read as unavailable input
+  And a detector attached meanwhile is live as if the account had been read, so it judges that run's dollars once it is read as paid by the token
   And a signal or incident already open on them stays as it is
   And the run's price counts in the week's total, so another run's share of it is never overstated
 
@@ -719,11 +726,12 @@ Scenario: AC-224 edge — an alerted run whose incident closed
 
 Scenario: AC-224 edge — an incident over dollars whose account turns out to be a subscription
   Given incident 5 is open on API-9's dollars, and its signal is in the yardstick of register problem 7
-  When the account of the runs behind that signal is read with subscription windows and flow.cost_outlier is evaluated
+  When the account of every run behind that signal, its comparison's earlier runs aside, is read with subscription windows and flow.cost_outlier is evaluated
   Then the signal resolves and incident 5 closes with its all-clear, unless another signal or a hold is on it
   And problem 7 loses that yardstick; with none left it closes as accepted, saying the work was done on a subscription, and no fix is credited with it
   When the run spends on
   Then nothing alerts again
+  And a problem the owner accepted keeps its yardstick and the ruling
 ```
 
 ### AC-225 — Incident visibility [MUST / P0]
@@ -1381,6 +1389,7 @@ Scenario: AC-245 failure — a run on a subscription
   When the collector commits that evaluation
   Then code stops nothing over its dollars; its time budget and Dispatcher's watch over silence act on it as on any run (`terminum-dispatcher.md` AC-126, AC-127)
   And a run code stopped before its account was read stays stopped until RUN, its incident with it
+  And an Operator's stop_task on a signal of dollars is refused for a run whose account is not known to pay by the token, though its task's earlier runs' did
 
 Scenario: AC-245 failure — a level 3 that names no runaway run
   Given a cost signal at level 3 from a round's escalation, or a raise naming a run that is not the task's marked run, or a task a human or manager acted on in the last 24 hours (AC-239)
@@ -2055,6 +2064,7 @@ These cases have remaining behavior or verification gaps. Section 11 names the c
 
 | AC | Open gap |
 |---|---|
+| AC-213 | Two accounts of one kind on one machine have one reading, the last of any session or usage command (`terminum-dispatcher.md` AC-168): a session on a subscription in a folder of its own makes a default account that pays by the token look like a subscription until its usage command is believed again, a week later. A wrapper script or a gateway is taken for its machine's account. |
 | AC-212 | Named queries and firing and non-firing tests are missing for `drift.misrouted` (still reported unavailable), `drift.rule_break`, `drift.scope`, `arch.spec_drift`, `process.handoff_overdue`, `process.rules_growth` and `process.rule_recurs`. |
 | AC-238 | A fix task's text uses the default task sections even where the project keeps its own template (terminum-kanban.md AC-145). |
 | AC-244 | The owner's manager session started with the Supervisor skill needs the project-scoped signal reader. Talk already has its own scoped path. |
@@ -2103,7 +2113,7 @@ The collector runs off the async workers through a read-only store connection. E
 | `flow.cost_outlier`, `flow.schedule_health` | Dispatcher run spend above the type's p95 or failed-run spend above baseline, of runs paid by the token alone (Whose dollars count, below), and skipped or failed firings or a routine failing twice. Store. |
 | `flow.queue_growth`, `flow.limit_near` | Increasing waits over configured samples and predicted subscription limit at current use. Snapshots. |
 | `flow.flaky`, `flow.main_red` | A retried check or nightly red, and a red target: the project's open Bug task for it once terminumd's re-run of its steps 30 minutes on failed there too (`terminum-integration.md` AC-198), its subject the target. Gate probe; store, present state only. |
-| `drift.ask_rate`, `drift.agent_scorecard` | Questions per task and agent failure, question and cost bands by task type; cost only of an agent whose every run in the window is paid by the token. Store. |
+| `drift.ask_rate`, `drift.agent_scorecard` | Questions per task and agent failure, question and cost bands by task type; cost only of an agent's runs paid by the token. Store. |
 | `drift.verify_red`, `drift.diff_outlier`, `drift.misrouted` | Own Verify fails, unusually large diffs by type, and model tier out of proportion to the work or repeated failures. Integration. |
 | `drift.loop`, `drift.subagents`, `drift.stale_plan` | Tool failure or the same tool call repeated, compaction or extra subagents above baseline, and an ETA that only grows. Hook counters for the first two; snapshots for the last. |
 | `drift.rule_break`, `drift.scope` | Project lint failure, and work outside the task's scope. Probe for lint; a medium judgment round for scope only on a card opened by the owner or a diff outlier. |
@@ -2141,15 +2151,15 @@ Every reading names its quantity or the reason it has none; the reason sits in t
 | `improve.involvement`, `improve.operations`, `owner.load` | Owner hours, operations, switches and off-hours above the earlier rate. |
 | `owner.priority_churn` | Priority reversals as strategic acts and confirmed owner-started, owner-stopped runs as run events. The run baseline requires attributable launches in the preceding window. |
 
-**Whose dollars count.** Dollars are list prices; only an account that pays by the token spends them. Each run's account is found from its row: its machine, its agent's kind and its agent's command. A command that sets ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX pays by the token. One that sets CLAUDE_CONFIG_DIR or CODEX_HOME has an account of its own, which no reading names. Any other run has its machine's account of that kind, as last read, however long ago (`terminum-dispatcher.md` AC-168, AC-292): windows make it a subscription, "no subscription limits" one that pays by the token.
+**Whose dollars count.** Dollars are list prices; only an account that pays by the token spends them. Each run's account is found from its row: its machine, its agent's kind and its agent's command. A command that sets ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX pays by the token. One that sets its kind's CLAUDE_CONFIG_DIR or CODEX_HOME has an account of its own, which no reading names. Any other run has its machine's account of that kind, as last read, however long ago (`terminum-dispatcher.md` AC-168, AC-292): windows make it a subscription, "no subscription limits" one that pays by the token.
 
 | Account | Its runs' dollars |
 |---|---|
 | Pays by the token | Judged by every rule of spend. |
 | Subscription | Nothing: no signal, share, raise, stop or fix task counts them; tokens and time size the work. |
-| Never read | Not judged, and the detector names the missing input, as it does a model without a price: a stop needs evidence that the money is spent. The price still counts in the week's total, the most the week can have cost. terminum asks each kind's account as it starts and every 10 minutes while a run works, so this lasts minutes unless the usage command fails or the command names a folder of its own. |
+| Never read | Not judged, and the detector names the missing input, as it does a model without a price: a stop needs evidence that the money is spent. The price still counts in the week's total, the most the week can have cost. terminum asks each kind's account as it starts and every 10 minutes while a run works, so this lasts minutes, unless the usage command is off or fails, a host cannot be reached or the command names a folder of its own: such a run's price protects nothing until its account is read. |
 
-A type's threshold and the peers' band stay at list prices of all their runs, whoever paid: there a price only says how much such work takes. A past evaluation or replay judges by the account as last read. Once an account is read as a subscription, the next evaluation withdraws the signals of spend it no longer raises whose own runs are all of known accounts, one of them a subscription (AC-224).
+A type's threshold and the peers' band stay at list prices of all their runs, whoever paid: there a price only says how much such work takes. A past evaluation or replay judges by the account as last read. The Supervisor tab's agent scorecard shows the cost of an agent's runs paid by the token, or, with none, its runs' list price as advisory. Once an account is read as a subscription, the next evaluation withdraws the signals of spend it no longer raises whose own runs, those launched in the window they were last seen in, are all on a subscription (AC-224). A pass whose accounts changed before its commit writes nothing.
 
 The rest size no impact and state why: questions per task (`drift.ask_rate`, `drift.agent_scorecard`), because answers come in several kinds and some stay unanswered; the median answer latency, because a question's wait is not WAIT FOR HUMAN time; a streak of recommended choices (`owner.rubber_stamp`), a habit of answering whose effect a standing rule measures (AC-240); concurrent sessions, a peak; red integration rounds and the red target, batches and a present state; Verify verdicts and diff sizes, whose rework `flow.returned` sizes; `arch.*` code-structure risks, whose later failures and returns are sized by the flow rules; gate retries and nightly results; release time and cadence, whole-project measures; guards, which compare indicators that are sized by their own rules; queue, limit and plan snapshots and hook counters, which have no weekly total; and `self.*`, the Supervisor's own health. Such a signal keeps impact 0; its detector's blast radius and reversibility still set its level, and a checked round may raise that level with evidence. Independent collector and critical-line failures and authored critical reports keep their critical response.
 

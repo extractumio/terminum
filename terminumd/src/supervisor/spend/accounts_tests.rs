@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 
 use crate::tasks::ops::{self, sql};
 use super::accounts::{Account, Accounts, UNREAD};
-use crate::supervisor::{DAY, Evaluation, Finding, Rule, engine_tests::{Fixture, NOW, PROJECT}, evaluate, holds,
-    impact::Unit, register, runaway_tests::{DOLLAR, alerted, incident, lead, pass, project, turn}, signals::{self, State}};
+use crate::supervisor::{DAY, Evaluation, Finding, Rule, attach, engine_tests::{Fixture, NOW, PROJECT}, evaluate, evaluation, flow,
+    holds, impact::Unit, measures, register, runaway_tests::{DOLLAR, alerted, incident, lead, pass, project, turn}, settings,
+    signals::{self, State}};
 
 fn windows() -> Value {
     json!({"at": 1, "windows": [{"minutes": 10080, "used": 52, "resets_at": null}], "via": "usage"})
@@ -123,6 +124,9 @@ fn ac213_a_command_names_its_own_account() {
         ("", "claude", "CLAUDE_CODE_USE_VERTEX='true' claude", Account::Paid),
         ("", "claude", "CLAUDE_CONFIG_DIR=~/two ANTHROPIC_API_KEY=$KEY claude", Account::Paid),
         ("", "claude", "CLAUDE_CODE_USE_BEDROCK=0 ANTHROPIC_API_KEY= claude", Account::Subscription),
+        ("", "claude", "claude --append-system-prompt 'Explain CLAUDE_CODE_USE_BEDROCK=1 here'", Account::Subscription),
+        ("", "claude", "env 'CLAUDE_CONFIG_DIR=/srv/a folder' claude", Account::Unread),
+        ("", "claude", "CODEX_HOME=/srv/x claude", Account::Subscription),
     ] {
         assert_eq!(of(host, kind, command), account, "{command} on {host:?}");
     }
@@ -175,6 +179,108 @@ fn ac213_a_withdrawn_signal_leaves_its_problem_and_credits_no_fix() {
     assert!(f.store.with(|tx| register::needing_fixes(tx, PROJECT, at + 60)).unwrap().is_empty());
     pass(&f, at + 40 * DAY);
     assert_eq!(read(at + 40 * DAY).state, "accepted");
+}
+
+#[test]
+fn ac213_a_landed_fix_is_not_credited_with_a_withdrawn_signal_and_an_acceptance_stands() {
+    let at = ops::now();
+    // The same fix, landed on an account that pays by the token and on one read as a subscription since.
+    for (accounts, credited) in [(no_limits(), 1), (windows(), 0)] {
+        let f = project(&format!("subscription-fix-{credited}"), 40, at);
+        pass(&f, at);
+        let problem = f.store.with(|tx| {
+            let key = signals::list(tx, PROJECT)?.remove(0).fingerprint;
+            register::open(tx, PROJECT, serde_json::from_value(json!({"title": "Dollars", "lens": "flow", "hypothesis": "h",
+                "disproof": "d", "confidence": 0.9, "effort": 1, "fix_options": [{"layer": "test", "action": "a"}],
+                "signals": [key]})).unwrap(), at)
+        }).unwrap();
+        f.task("fix", Some("Bug"), "P2", "DONE", at);
+        f.write("UPDATE tasks SET slug = 'FIX-901' WHERE id = 'fix'", []);
+        f.write("INSERT INTO supervisor_problem_tasks VALUES (?1, 'fix')", [problem]);
+        f.event("fix", at - 35 * DAY, "dispatcher", "comment", "Published.", Some(json!({"left": "landed"})));
+        f.accounts(json!({"codex": accounts}));
+        pass(&f, at + 60);
+        // Five weeks without the signal, for whatever yardstick is left.
+        f.write("UPDATE supervisor_problem_signals SET clear_at = ?1, clear_seen = ?2", (at - 35 * DAY, at + 60));
+        f.store.with(|tx| measures::observe_resolutions(tx, PROJECT, at + 60)).unwrap();
+        assert_eq!(count(&f, "SELECT count(*) FROM supervisor_fix_observations"), credited, "{accounts}");
+    }
+
+    let f = project("subscription-accepted", 40, at);
+    pass(&f, at);
+    f.store.with(|tx| {
+        let key = signals::list(tx, PROJECT)?.remove(0).fingerprint;
+        let id = register::open(tx, PROJECT, serde_json::from_value(json!({"title": "Dollars", "lens": "flow", "hypothesis": "h",
+            "disproof": "d", "confidence": 0.9, "effort": 1, "fix_options": [{"layer": "test", "action": "a"}],
+            "signals": [key]})).unwrap(), at)?;
+        register::rule(tx, PROJECT, id, "The owner takes this price.", at)
+    }).unwrap();
+    f.accounts(json!({"codex": windows()}));
+    pass(&f, at + 60);
+    assert_eq!(count(&f, "SELECT count(*) FROM supervisor_problem_signals WHERE ruling_evidence IS NOT NULL"), 1, "the owner's ruling stands");
+    assert_eq!(f.store.with(|tx| Ok(signals::list(tx, PROJECT)?[0].state)).unwrap(), State::Resolved);
+}
+
+#[test]
+fn ac213_a_paid_signal_stays_though_its_task_s_earlier_run_was_on_a_subscription() {
+    let at = ops::now();
+    let f = project("subscription-baseline", 40, at);
+    f.write("UPDATE runs SET host = 'devbox' WHERE id = 'original'", []);
+    f.run("lead", "earlier", "agent", at - 40 * DAY);
+    f.cost("earlier", at - 40 * DAY + 60, DOLLAR);
+    f.write("UPDATE run_tasks SET rowid = -1 WHERE run = 'earlier'", []);   // the task's last run is still `original`
+    f.accounts(json!({"codex": windows(), "hosts": {"devbox": {"codex": no_limits()}}}));
+    pass(&f, at);
+    let evidence = f.store.with(|tx| Ok(signals::list(tx, PROJECT)?.remove(0).evidence)).unwrap();
+    assert!(format!("{evidence:?}").contains("earlier"), "the earlier run is in its baseline: {evidence:?}");
+    // Its price is unknown now, so the pass neither raises nor resolves it.
+    f.write("UPDATE usage SET model = 'unknown' WHERE run = 'original'", []);
+    pass(&f, at + 60);
+    assert_ne!(f.store.with(|tx| Ok(signals::list(tx, PROJECT)?[0].state)).unwrap(), State::Resolved);
+    assert_eq!(incident(&f).closed_at, None);
+}
+
+#[test]
+fn ac245_no_one_stops_a_subscription_run_over_an_earlier_run_s_dollars() {
+    let at = ops::now();
+    let f = project("subscription-operator", 40, at);
+    pass(&f, at);
+    let (signal, slug) = f.store.with(|tx| Ok((signals::list(tx, PROJECT)?.remove(0).fingerprint,
+        tx.query_row("SELECT slug FROM tasks WHERE id = 'lead'", [], |r| r.get::<_, String>(0)).map_err(sql)?))).unwrap();
+    // The task's next run is on a machine whose account is a subscription.
+    f.write("UPDATE runs SET state = 'closed', pane_key = NULL WHERE id = 'original'", []);
+    f.run("lead", "next", "agent", at + 5);
+    f.write("UPDATE runs SET state = 'working', pane_key = 'fixture-pane-3', host = 'devbox' WHERE id = 'next'", []);
+    let stop = |account: Value| {
+        f.accounts(json!({"codex": no_limits(), "hosts": {"devbox": {"codex": account}}}));
+        f.store.with(|tx| holds::apply(tx, PROJECT, holds::Request { signal: signal.clone(), kind: holds::Kind::StopRun,
+            task: Some(slug.clone()), reason: "Too dear.".into() }, "supervisor", at + 10).map(|hold| hold.is_some()))
+    };
+    assert!(stop(windows()).unwrap_err().contains("not known to pay"));
+    assert!(stop(json!({})).unwrap_err().contains("not known to pay"));
+    assert_eq!(stop(no_limits()), Ok(true), "one that pays by the token is stopped as ever");
+}
+
+#[test]
+fn ac213_a_project_attached_before_its_account_is_read_judges_dollars_once_it_is() {
+    let at = ops::now();
+    let f = project("subscription-attach", 40, at);
+    let attached = |accounts: Value| {
+        f.accounts(accounts);
+        f.store.with(|tx| {
+            let detectors = [Fixture::detector(Rule::CostOutlier.id())];
+            let settings = settings::read(tx, PROJECT)?.settings;
+            let inputs = evaluation::EvaluationInputs { current_state: true, ..Default::default() };
+            let mut evaluation = evaluation::evaluate_snapshot(tx, PROJECT, at, &detectors, inputs)?;
+            let report = attach::scan(tx, &mut evaluation, &settings, &detectors, None, flow::history_bounds(tx, PROJECT, at)?)?;
+            Ok(serde_json::to_value(report).unwrap()["detectors"][Rule::CostOutlier.id()].clone())
+        }).unwrap()
+    };
+    let read = attached(json!({"codex": no_limits()}));
+    let unread = attached(json!({}));
+    assert_eq!((&read["can_run"], &read["holds"]["live_at_attach"]), (&json!(true), &json!(true)));
+    assert_eq!((&unread["can_run"], &unread["holds"]), (&read["can_run"], &read["holds"]));
+    assert_eq!(unread["unavailable"], json!([UNREAD]), "what it lacks is said all the same");
 }
 
 #[test]
@@ -238,6 +344,12 @@ fn ac213_allocation_is_shared_out_in_tokens_and_agents_are_not_compared_by_price
     assert_eq!(priced(json!({"codex": no_limits()})), (1, false), "the dear agent, against its peer");
     assert_eq!(priced(json!({"codex": windows()})), (0, false));
     assert_eq!(priced(json!({})), (0, true));
+    // One run on a subscription leaves the agent's thirty paid ones to be judged.
+    f.task("dear-more", Some("Feature"), "P2", "IN PROGRESS", NOW - 200);
+    f.run("dear-more", "dear-more-run", "dear", NOW - 120);
+    f.cost("dear-more-run", NOW - 118, DOLLAR);
+    f.write("UPDATE runs SET host = 'devbox' WHERE id = 'dear-more-run'", []);
+    assert_eq!(priced(json!({"codex": no_limits(), "hosts": {"devbox": {"codex": windows()}}})), (1, false));
     // The dear agent alone pays by the token: its peer's price is still the norm of such work.
     f.write("UPDATE runs SET host = 'devbox' WHERE agent_id = 'dear'", []);
     assert_eq!(priced(json!({"codex": windows(), "hosts": {"devbox": {"codex": no_limits()}}})), (1, false));

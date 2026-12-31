@@ -5,7 +5,7 @@ private terminumd and tmux. A Bug task's marked run of the fake agent (scripts/f
 twenty earlier Bug tasks: Auto-Dispatcher started it, its account pays by the token as its usage command says, and the detector raises it to level 3; while replay has not qualified holds the stop is a
 shadow, the run works on and the incident's comment tells its session; its next long turn joins that incident without another alert (AC-224); once holds are eligible code stops the run without a round; the owner's RUN of the
 unchanged work starts again and code does not stop it again. Once the usage command reads a subscription's windows, the
-incident closes and the run's $400 are no signal.
+incident closes and the run's $400 are no signal, nor are those of a fresh run Auto-Dispatcher starts, which code could stop.
 
     python3 scripts/e2e_supervisor_runaway.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -105,12 +105,16 @@ def main():
                "VALUES (?, ?, 'dispatcher', 'dispatcher.start', 'launch', '', 0, '', ?, '')", (old * 1000, old * 1000, run))
             spend(run, old + 60, 1 + n / 10)
 
-        # Auto-Dispatcher starts it: a human's RUN would hold the Supervisor off the task for 24 hours (AC-239).
-        task = call("/api/tasks", "POST", {"title": "Runaway fixture WORKS", "project": project, "type": "Bug"})["id"]
-        auto = f"/api/task-projects/{project}/auto"
-        call(auto, "PUT", {"on": True, "mode": "order", "default": agent, "severities": ["P2"], "wait_minutes": 0})
-        first = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][1] == "working" and rows[0][2], 60, 0.3, last=True)
-        call(auto, "PUT", {"on": False})
+        def started():
+            """A new Bug and its run. Auto-Dispatcher starts it: a human's RUN would hold the Supervisor off the task for 24 hours (AC-239)."""
+            task = call("/api/tasks", "POST", {"title": "Runaway fixture WORKS", "project": project, "type": "Bug"})["id"]
+            auto = f"/api/task-projects/{project}/auto"
+            call(auto, "PUT", {"on": True, "mode": "order", "default": agent, "severities": ["P2"], "wait_minutes": 0})
+            run = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][1] == "working" and rows[0][2], 60, 0.3, last=True)
+            call(auto, "PUT", {"on": False})
+            return task, run
+
+        task, first = started()
         check("setup: Auto-Dispatcher's marked run of the fake agent works on the task", bool(first and first[0][1] == "working"), first)
         original = first[0][0]
         spend(original, int(time.time()), 40)
@@ -202,6 +206,16 @@ def main():
         check("AC-213 AC-224 AC-245 its account read as a subscription closes the incident, and $400 more raise and stop nothing",
               read and before == [(incident, None)] and len(after) == 1 and after[0][1] and states == [("resolved",)]
               and len(stops(task)) == 2 and run_of(task)[0][:2] == (resumed[0][0], "working"), (before, after, states, run_of(task)))
+
+        # No owner's RUN and no earlier hold keeps code off this one: only its account does.
+        other, run = started()
+        spend(run[0][0], int(time.time()), 400)
+        look()
+        gate = db("SELECT json_extract(attachment, ?), json_extract(attachment, ?) FROM project_supervisor WHERE project = ?",
+                  (scan + ".can_run", scan + ".holds.live_at_attach", project))
+        check("AC-213 AC-245 a fresh run on a subscription, $400 in and stoppable by code, is no signal and works on",
+              gate == [(1, 1)] and signal(other) is None and not stops(other) and run_of(other)[0][:2] == (run[0][0], "working")
+              and len(db("SELECT 1 FROM supervisor_incidents")) == 1, (gate, signal(other), stops(other), run_of(other)))
     finally:
         server.cleanup()
 

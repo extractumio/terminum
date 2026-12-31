@@ -306,8 +306,10 @@ struct AgentSample {
     questions: BTreeSet<String>,
     spend: Sample,
     costs: Vec<f64>,
-    /// Who paid for its runs: its dollars are judged where all of them are paid.
-    account: Account,
+    /// Of its runs paid by the token, the only ones whose dollars are judged: how many, and the prices of those priced.
+    paid_runs: usize,
+    paid: Vec<f64>,
+    unread: bool,
     runs: usize,
     evidence: Vec<Evidence>,
 }
@@ -375,13 +377,16 @@ fn samples(q: &Query<'_, '_>, typed: bool, integration: bool) -> Result<BTreeMap
         }
         for kind in &categories {
             let sample = out.get_mut(&(kind.to_string(), run.agent.clone())).expect("category has a sample");
-            sample.account = usage.get(&run.id).map_or(sample.account, |s| s.account.max(sample.account));
+            let account = usage.get(&run.id).map_or(Account::Paid, |s| s.account);
+            sample.paid_runs += usize::from(account == Account::Paid);
+            sample.unread |= account == Account::Unread;
             sample.runs += 1;
             sample.evidence.push(Evidence::Runs(run.id.clone()));
             if categories.len() == 1 && run.total_tasks == run.tasks.len() as i64 && run.tasks.iter().all(|(_, kind)| kind.is_some())
                 && let Some(spend) = usage.get(&run.id).filter(|s| s.complete) {
                 sample.spend.add(&run, spend);
                 sample.costs.push(spend.dollars);
+                if account == Account::Paid { sample.paid.push(spend.dollars); }
             }
         }
     }
@@ -402,6 +407,12 @@ fn cost_rate(s: &AgentSample) -> Option<(f64, f64)> {
     (priced >= MIN_RATE_SAMPLE && priced == s.runs).then(|| (s.spend.value / priced as f64, priced as f64))
 }
 
+/// An agent's own `cost_rate`, held against its peers': of its paid runs alone.
+fn paid_rate(s: &AgentSample) -> Option<(f64, f64)> {
+    let priced = s.paid.len();
+    (priced >= MIN_RATE_SAMPLE && priced == s.paid_runs).then(|| (s.paid.iter().sum::<f64>() / priced as f64, priced as f64))
+}
+
 const QUESTIONS: &str = "Questions reach the owner as answers of several kinds and some stay unanswered, so no weekly total holds them; owner.answer_latency and improve.operations size the owner's answering.";
 
 /// A metric, its rate and its quantity, or why its excess has no weekly total.
@@ -413,11 +424,10 @@ fn bands(q: &Query<'_, '_>, typed: bool, integration: bool, metrics: &[Metric]) 
     let mut missing = samples.is_empty();
     for ((kind, agent), sample) in &samples {
         for (metric, rate, unit) in metrics {
-            if matches!(unit, Ok(Unit::Spend)) && sample.account != Account::Paid {
-                if sample.account == Account::Unread { unavailable(&mut out, UNREAD); }
-                continue;
-            }
-            let Some((value, observations)) = rate(sample) else {
+            let dollars = matches!(unit, Ok(Unit::Spend));
+            if dollars && sample.unread { unavailable(&mut out, UNREAD); }
+            if dollars && sample.paid_runs == 0 { continue; }
+            let Some((value, observations)) = (if dollars { paid_rate } else { *rate })(sample) else {
                 missing = true;
                 continue;
             };
@@ -469,7 +479,9 @@ pub(super) fn agent_rates(tx: &rusqlite::Transaction, project: &str, window: sup
                 "failure":rate::share(s.failed.len(), s.runs, None),
                 "return":rate::share(s.returned.len(), s.runs, (!integration).then_some("Project integration is off.")),
                 "questions":rate::questions(s.questions.len(), s.tasks.len()),
-                "cost":rate::cost(&s.costs, s.runs)}));
+                "cost":if s.runs > 0 && s.paid_runs == 0 {
+                    rate::cost(&s.costs, s.runs, Some("List prices: no run here is known to be paid by the token."))
+                } else { rate::cost(&s.paid, s.paid_runs, None) }}));
         }
     }
     Ok(rates)

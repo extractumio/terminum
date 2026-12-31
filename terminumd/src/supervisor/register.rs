@@ -206,16 +206,16 @@ pub(super) fn rule(tx: &Transaction, project: &str, id: i64, reason: &str, at: i
     event(tx, id, at, "accepted", &reason)
 }
 
-/// AC-213: signal `key` is judged no more, so it leaves the yardstick of its problem still open or accepted: no fix is
-/// credited with its silence. An open problem left with no yardstick closes with `accounts::withdraw`'s reason.
+/// AC-213: signal `key` is judged no more, so it leaves the yardstick of its open problem: no fix is credited with its
+/// silence. A problem left with no yardstick closes; one the owner accepted keeps its own and the ruling.
 pub(super) fn withdraw(tx: &Transaction, project: &str, key: &str, at: i64) -> Result<(), String> {
     let left = rows(tx, "DELETE FROM supervisor_problem_signals WHERE fingerprint = ?2 AND problem IN (
-        SELECT id FROM supervisor_problems WHERE project = ?1 AND state <> 'resolved') RETURNING problem",
+        SELECT id FROM supervisor_problems WHERE project = ?1 AND state NOT IN ('resolved', 'accepted')) RETURNING problem",
         (project, key), |r| r.get(0))?;
     for id in left {
         let p = get(tx, project, id, at)?;
         let why = "The work was done on a subscription, so its price is not judged.";
-        if p.active() && p.yardstick.is_empty() { rule(tx, project, id, why, at)?; } else { event(tx, id, at, &p.state, why)?; }
+        if p.yardstick.is_empty() { rule(tx, project, id, why, at)?; } else { event(tx, id, at, &p.state, why)?; }
     }
     Ok(())
 }

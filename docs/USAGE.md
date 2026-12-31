@@ -918,9 +918,10 @@ ID and ends it when it returns a checked finding or reaches the project's **Roun
 limit: no token count stops it. Critical alerts go out independently. An expensive run alerts
 you once, and again each time its spend has grown by half since; what it spends between is on
 its incident's timeline. Only a run whose account pays by the token can: on a subscription, whose windows
-terminum reads by the agent's usage command, a run's price raises no alert and stops nothing. An agent whose
-command sets its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME` has an account terminum does not read, so its price
-is not judged either. Task and comment excerpts appear in capped data fields
+terminum reads by the agent's usage command, a run's price raises no alert and stops nothing. A run whose
+account terminum could not read is not judged by its price either, so there an expensive run alerts nobody:
+the usage command is off or fails, the host cannot be reached, or the agent's command sets its own
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME`. The detector says so in the Supervisor tab. Task and comment excerpts appear in capped data fields
 in the retained case. So does the project's matching memory: keep `project-memory/INDEX.md`
 in the project's folder, really there rather than linked from elsewhere, a table whose rows
 each name a Markdown file of that folder in backticks (which rows match: terminum-supervisor.md §9, "Caller, rounds and case files").

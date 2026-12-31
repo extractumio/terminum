@@ -49,11 +49,12 @@ pub(super) fn questions(count: usize, sample: usize) -> Rate {
     rate(sample, count / exposure, [Some(low), Some(limit(count + 1., Z))], None)
 }
 
-pub(super) fn cost(costs: &[f64], runs: usize) -> Rate {
+/// `unjudged`: why no signal comes of it, however many the runs.
+pub(super) fn cost(costs: &[f64], runs: usize, unjudged: Option<&'static str>) -> Rate {
     let sample = costs.len();
     let n = sample.max(1) as f64;
     let average = costs.iter().sum::<f64>() / n;
-    let costs_missing = (sample < runs).then_some("Some runs have no attributable price.");
+    let costs_missing = (sample < runs).then_some("Some runs have no attributable price.").or(unjudged);
     let interval = if sample > 1 {
         // Two-sided Student t critical values for small samples; above 30 use the
         // conservative value for 29 degrees of freedom.

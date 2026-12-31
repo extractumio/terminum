@@ -238,17 +238,11 @@ impl Readings {
         Some((*at, windows.clone()))
     }
 
-    /// Whether the account of `kind` on `host` ("" for this Mac) has subscription limits, as its sessions or its usage
-    /// command last said, however long ago; None when nothing ever said.
-    pub(crate) fn limited(&self, host: &str, kind: &str) -> Option<bool> {
-        let all = self.0.lock();
-        let e = all.get(&(host.to_string(), kind.to_string()))?;
-        if e.unlimited.is_some() { Some(false) } else { e.reading.as_ref().map(|_| true) }
-    }
-
-    /// Whether any account known here has subscription limits.
-    pub(crate) fn any_limited(&self) -> bool {
-        self.0.lock().values().any(|e| e.unlimited.is_none() && e.reading.is_some())
+    /// Whether each machine's account of a kind has subscription limits, as its sessions or its usage command last said,
+    /// however long ago; one of which nothing ever said is left out.
+    pub(crate) fn limited(&self) -> BTreeMap<(String, String), bool> {
+        self.0.lock().iter().filter(|(_, e)| e.unlimited.is_some() || e.reading.is_some())
+            .map(|(account, e)| (account.clone(), e.unlimited.is_none())).collect()
     }
 
     /// The readings as the store keeps them, by kind `{at, windows, via}`, a host's under `hosts`, with

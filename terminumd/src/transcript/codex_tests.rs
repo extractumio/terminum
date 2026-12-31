@@ -235,6 +235,8 @@ fn ac330_the_folders_a_pool_agents_command_names() {
     assert_eq!(place::named_in("CLAUDE_CONFIG_DIR=~/two FOO=1 claude --model sonnet"), ["CLAUDE_CONFIG_DIR=~/two"]);
     assert_eq!(place::named_in("env CODEX_HOME=\"/x/y\" codex"), ["CODEX_HOME=/x/y"]);
     assert!(place::named_in("claude --settings a=b CLAUDE_CONFIG_DIR=").is_empty());
+    assert_eq!(place::named_in("env 'CLAUDE_CONFIG_DIR=/srv/my dir' claude"), ["CLAUDE_CONFIG_DIR=/srv/my dir"], "the shell's words");
+    assert!(place::named_in("claude 'Explain CLAUDE_CONFIG_DIR=/srv/x here'").is_empty());
     let home = crate::config::home();
     let two = fs::canonicalize(&home).unwrap();
     assert!(place::homes("claude", &["CLAUDE_CONFIG_DIR=~/".into(), "CODEX_HOME=/".into()]).contains(&two));

@@ -46,11 +46,30 @@ async fn ac216_project_off_is_inert_and_a_new_generation_rejects_old_work() {
     assert!(!commit(store, &project, batch, &pending, || NOW).unwrap().0);
     set_enabled(store, PROJECT, true, NOW).unwrap();
     let stale = Batch { at: NOW, cursor: 100, evaluation: None, points: vec![], sampled: false, baseline: false,
-        settings_revision: 0, attachment: None, first_attachment: false };
+        settings_revision: 0, attachment: None, first_attachment: false, accounts: None };
     assert!(!commit(store, &project, stale, &pending, || NOW).unwrap().0);
     assert_eq!(value(store, "SELECT cursor FROM project_supervisor"), 0);
     assert_eq!(value(store, "SELECT count(*) FROM supervisor_points"), 0);
     assert_eq!(value(store, "SELECT count(*) FROM supervisor_evaluations"), 0);
+}
+
+#[tokio::test]
+async fn ac213_a_pass_measured_before_an_account_was_read_writes_nothing() {
+    let (_, app) = crate::testutil::app_with_tasks("supervisor-account-read");
+    let store = &app.tasks;
+    set_enabled(store, PROJECT, true, NOW).unwrap();
+    let project = ready(store);
+    let batch = || store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default(), true)).unwrap();
+    let pending = app.supervisor.sensors.take(PROJECT, project.generation);
+    let read = |used| write(store, "INSERT OR REPLACE INTO meta (key, value) VALUES ('subscriptions', ?1)",
+        [json!({"claude": {"at": 1, "windows": [{"minutes": 10080, "used": used, "resets_at": null}], "via": "usage"}}).to_string()]);
+    let measured = batch();
+    read(5);
+    assert!(!commit(store, &project, measured, &pending, || NOW).unwrap().0);
+    assert_eq!(value(store, "SELECT count(*) FROM supervisor_evaluations"), 0, "the next beat measures anew");
+    let measured = batch();
+    read(6);
+    assert!(commit(store, &project, measured, &pending, || NOW).unwrap().0, "more used is the same account");
 }
 
 #[tokio::test]
