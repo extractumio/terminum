@@ -122,7 +122,7 @@ export async function liveQueue(page, live) {
     const item = (id) => document.querySelector(`#agentqueue .item[data-id="${id}"]`);
     const list = document.querySelector("#agentqueue .agqueuelist");
     const rect = (id) => item(id).closest("li").getBoundingClientRect();
-    const fire = (type, target, x, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 73, pointerType: "mouse", isPrimary: true, button: 0, clientX: x, clientY: y }));
+    const fire = (type, target, x, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 73, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
     const from = rect(b), to = rect(a), x = from.left + from.width / 3;
     fire("pointerdown", item(b), x, from.top + from.height / 2);
     fire("pointermove", list, x, to.top + to.height * 3 / 4);
