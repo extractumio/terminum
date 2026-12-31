@@ -1282,11 +1282,11 @@ Scenario: AC-201 failure — a board suite stops during setup
   And the drill fails and clears its incident before the next suite can click
   But if the lane itself exits without a summary the runner reports its exit code or signal, ends its private servers and fails the whole step
 
-Scenario: AC-201 edge — WebKit moves a new page's first navigation to another web process
-  Given a live suite in WebKit makes a page, which terminumd's Cross-Origin-Opener-Policy (AC-09) gives another web process at its first navigation
-  When the suite opens an address in it
-  Then the document's request leaves only once the browser's driver has heard of it, so WebKit does not cancel the navigation on its way
-  And the hold repeats nothing: a document terminumd does not answer still times out
+Scenario: AC-201 edge — WebKit on Linux loses a new page's first navigation
+  Given terminumd's Cross-Origin-Opener-Policy (AC-09) makes WebKit move a new page's first navigation to another web process, and it cancels some of them by itself
+  When a live suite in WebKit makes a page
+  Then the page opens terminumd's icon before the suite has it; one that does not end in 10 s is said and made again, three times at most
+  And no navigation of a suite is repeated: a document terminumd does not answer fails it
 
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit

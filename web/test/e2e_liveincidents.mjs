@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-224–226, AC-165: a real watchdog signal and owner keys on a private terminumd.
 import path from "node:path";
-import { boardKit, intoStore, openBoardPage } from "./boardkit.mjs";
-import { holdFirstNavigations } from "./firstnav.mjs";
+import { boardKit, intoStore } from "./boardkit.mjs";
+import { spendFirstNavigations } from "./firstnav.mjs";
 import { check, playwright, until } from "./check.mjs";
 import { NO_SIGNALS } from "../../ui/test/process-stop.mjs";
 
@@ -24,14 +24,14 @@ export async function liveIncidents(page, opts) {
   const wideName = page.context().browser().browserType().name();
   const phoneName = wideName === "chromium" ? "webkit" : "chromium";
   const pw = await playwright();
-  const other = holdFirstNavigations(await pw[phoneName].launch(NO_SIGNALS));
+  const other = spendFirstNavigations(await pw[phoneName].launch(NO_SIGNALS), base);
   const filesContext = await page.context().browser().newContext();
   try {
     const context = await other.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true,
       isMobile: phoneName === "chromium", reducedMotion: "reduce" });
     const phone = await context.newPage();
     await signIn(phone);
-    await openBoardPage(phone, `${base}/kanban/?project=${project}`);
+    await phone.goto(`${base}/kanban/?project=${project}`, { waitUntil: "domcontentloaded" });
     await phone.locator("#newtask").click();
     await phone.locator("#newtitle").fill("Draft beside the drill");
     const signInPage = await filesContext.newPage();
@@ -57,7 +57,7 @@ export async function liveIncidents(page, opts) {
         },
       });
     }, `${FEED}/watch`);
-    await openBoardPage(files, `${base}/fb/`);
+    await files.goto(`${base}/fb/`, { waitUntil: "domcontentloaded" });
     await files.waitForFunction(() => window.incidentWatches.some((w) => w.open && !w.closed));
     await files.waitForLoadState("networkidle", { timeout: 5000 });
     check("AC-225 the wake-up socket leaves standalone Files free to settle", true);
@@ -133,7 +133,7 @@ export async function liveIncidents(page, opts) {
     // Release the standalone WebKit page before opening another content process.
     await files.close();
     const screen = await page.context().newPage();
-    await openBoardPage(screen, `${base}${await pinned.getByRole("link", { name: "Timeline" }).getAttribute("href")}`);
+    await screen.goto(`${base}${await pinned.getByRole("link", { name: "Timeline" }).getAttribute("href")}`, { waitUntil: "domcontentloaded" });
     const entry = screen.locator(`#incident-${id}`);
     await entry.locator(".incident-events li").filter({ hasText: /Incident level.*without a monitoring update/ }).waitFor();
     check("AC-225 the Supervisor screen opens the same incident's timeline above the scoreboard",

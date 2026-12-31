@@ -1,54 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import test from "node:test";
 import assert from "node:assert/strict";
-import { holdFirstNavigations } from "./firstnav.mjs";
+import { spendFirstNavigations } from "./firstnav.mjs";
 
-const BOARD = "http://127.0.0.1:1/kanban/?project=example";
+const BASE = "http://127.0.0.1:1", ICON = `${BASE}/favicon.svg`;
+const lost = () => Object.assign(new Error("stalled"), { name: "TimeoutError" });
 
-/** A browser that writes down what is asked of its one page, in order; `goto` plays WebKit's side. */
-function played(engine, goto = async () => {}) {
-  const said = [];
-  let at = "about:blank";
+/** A new page of `engine` whose navigations end by `ends` in turn (an error: fails so), then well; `opened`: what it was asked to open. */
+function made(engine, ...ends) {
+  const opened = [];
   const page = {
-    url: () => at,
-    route: async (which) => { said.push(`hold ${which(new URL(BOARD))} ${which(new URL("http://127.0.0.1:1/style.css"))}`); },
-    unroute: async () => { said.push("let go"); },
-    goto: async (url, options) => { said.push(`goto ${options.waitUntil}`); await goto(); at = url; return "the response"; },
-    waitForLoadState: async (state, options) => { said.push(`wait ${state} ${JSON.stringify(options)}`); },
+    url: () => "about:blank",
+    goto: async (url) => { opened.push(url); const e = ends.shift(); if (e) throw e; return "the response"; },
   };
-  const context = { newPage: async () => page };
-  return { said, browser: { browserType: () => ({ name: () => engine }), newContext: async () => context } };
+  const browser = spendFirstNavigations({ browserType: () => ({ name: () => engine }), newContext: async () => ({ newPage: async () => page }) }, BASE);
+  return { opened, newPage: async () => (await browser.newContext()).newPage() };
 }
-const opened = async (browser) => (await browser.newContext()).newPage();
 
-test("AC-201: WebKit's first navigation of a page is held for its document alone, let go at the commit, then waited for", async () => {
-  const { said, browser } = played("webkit");
-  const page = await opened(holdFirstNavigations(browser));
-  assert.equal(await page.goto(BOARD, { timeout: 5 }), "the response");
-  assert.deepEqual(said, ["hold true false", "goto commit", "let go", 'wait load {"timeout":5}']);
-  said.length = 0;
-  await page.goto(BOARD, { waitUntil: "domcontentloaded" });
-  assert.deepEqual(said, ["goto domcontentloaded"], "a page that has its process is opened as it is");
+test("AC-201: a new WebKit page opens terminumd's icon before a suite has it; the suite's navigations are its own", async () => {
+  const { opened, newPage } = made("webkit"), page = await newPage();
+  assert.deepEqual(opened, [ICON]);
+  assert.equal(await page.goto(`${BASE}/kanban/`), "the response");
+  assert.deepEqual(opened, [ICON, `${BASE}/kanban/`]);
 });
 
-test("AC-201: a first navigation that waits for its commit only waits for no more", async () => {
-  const { said, browser } = played("webkit");
-  await (await opened(holdFirstNavigations(browser))).goto(BOARD, { waitUntil: "commit" });
-  assert.deepEqual(said, ["hold true false", "goto commit", "let go"]);
+test("AC-201: a first navigation that does not end is said and made again, three times at most", async (t) => {
+  const said = t.mock.method(console, "error", () => {}).mock;
+  const once = made("webkit", lost());
+  await once.newPage();
+  assert.deepEqual(once.opened, [ICON, ICON]);
+  assert.deepEqual(said.calls.map((c) => c.arguments[0]), ["A new WebKit page's first navigation did not end in 10 s, at about:blank (1 of 3)"]);
+  const never = made("webkit", lost(), lost(), lost());
+  await assert.rejects(never.newPage(), /stalled/);
+  assert.equal(never.opened.length, 3);
+  assert.equal(said.callCount(), 4);
 });
 
-test("AC-201: a document never answered fails the check, let go and not opened again unseen", async () => {
-  const stalled = Object.assign(new Error("stalled"), { name: "TimeoutError" });
-  const { said, browser } = played("webkit", async () => { throw stalled; });
-  const page = await opened(holdFirstNavigations(browser));
-  await assert.rejects(page.goto(BOARD), stalled);
-  assert.deepEqual(said, ["hold true false", "goto commit", "let go"]);
-  await assert.rejects(page.goto(BOARD), stalled);
-  assert.equal(said.length, 6, "asked again by the suite, it is still the page's first and held");
+test("AC-201: a first navigation that fails otherwise, and a suite's own that does not end, are not repeated", async () => {
+  const refused = made("webkit", new Error("Provisional navigation canceled."));
+  await assert.rejects(refused.newPage(), /canceled/);
+  assert.equal(refused.opened.length, 1);
+  const { opened, newPage } = made("webkit", null, lost()), page = await newPage();
+  await assert.rejects(page.goto(`${BASE}/kanban/`), /stalled/);
+  assert.deepEqual(opened, [ICON, `${BASE}/kanban/`]);
 });
 
 test("AC-201: Chromium's pages are left as they are", async () => {
-  const { said, browser } = played("chromium");
-  await (await opened(holdFirstNavigations(browser))).goto(BOARD, { waitUntil: "load" });
-  assert.deepEqual(said, ["goto load"]);
+  const { opened, newPage } = made("chromium");
+  await newPage();
+  assert.deepEqual(opened, []);
 });
