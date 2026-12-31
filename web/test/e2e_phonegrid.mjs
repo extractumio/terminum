@@ -7,20 +7,83 @@
 // above the view brings its row to the view's top, the input's lines under it kept in sight.
 // Alone: node web/test/e2e_all.mjs webPhoneGrid.
 
-import { check } from "./check.mjs";
-import { drawn, group, item, line, openPage, pause, PHONE, settledSize, sizesOf } from "./fake.mjs";
+import { check, until } from "./check.mjs";
+import { drawn, group, item, line, openPage, pause, PHONE, TABLET, settledSize, sizesOf } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1";
+const cursorLine = (text) => ({ r: [[text, null, null, 0], [" ", null, null, 256]], e: true });
 const RULE = "─".repeat(44);
 const KEYBOARD = { width: 390, height: 500 };     // what a phone's keyboard leaves of the page
 
+// AC-18. A full scrollback puts the input and both status lines at the bottom of the view.
+async function inputClear(browser, device, inset) {
+  const screen = [...Array.from({ length: 60 }, (_, i) => line("output " + i)), line(RULE),
+    cursorLine("❯ Check the change to the terminal input"),
+    line(RULE), line("  ~/api  ·  52% context"), line("  ⏵⏵ permissions on")];
+  const f = await openPage(browser, { device, screen, cols: 46, settings: { page: {}, css: 1 }, css: `:root { --safe-bottom: ${inset}px; }`,
+    layout: [group("main", [item(SID, "api", { agent: "claude", shell: false })])] });
+  const { page } = f;
+  const ready = () => page.waitForFunction(() => {
+    const t = document.querySelector("#term");
+    return document.querySelector("#screen .inbox .cur") && getComputedStyle(t).getPropertyValue("--safe-bottom")
+      && t.scrollHeight - t.clientHeight - t.scrollTop < 1;
+  }, null, { timeout: 5000 });
+  const geometry = () => page.evaluate(() => {
+    const rect = (s) => document.querySelector(s).getBoundingClientRect();
+    const visible = (s) => [...document.querySelectorAll(s)].map(e => e.getBoundingClientRect()).filter(r => r.height);
+    const term = rect("#term"), hot = rect("#hotkeys"), bottom = hot.height ? hot.top : innerHeight;
+    const safe = innerHeight - parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-bottom"));
+    const inside = (r) => r.top >= term.top && r.bottom <= term.bottom + 1;
+    const buttons = visible("#fabs button, #bottom"), status = visible("#screen .foot .status");
+    return { pressed: document.querySelector("#footfab").ariaPressed, count: buttons.length, status: status.length,
+      whole: status.every(inside), cursor: inside(rect("#screen .cur")), box: inside(rect("#screen .inbox")),
+      clear: buttons.every(r => r.top >= term.bottom && r.height >= 44 && r.width >= 44 && r.bottom <= Math.min(bottom, safe)
+        && (!hot.height || bottom - r.bottom <= 6)) && (!hot.height || rect("#hotkeys .keys").bottom <= safe),
+      hot: hot.height > 0, gap: bottom - term.bottom };
+  });
+  const measure = async (label, pressed, count, scrolled = false) => {
+    let g;
+    const ok = await until(async () => {
+      g = await geometry();
+      const strip = g.gap - (g.hot ? 0 : inset);
+      return g.pressed === String(pressed) && g.status === (pressed ? 2 : 0) && g.count === count && g.clear
+        && strip >= 44 && strip <= 54 && (scrolled || (g.whole && g.cursor && g.box));
+    }, 3000);
+    check(`AC-18 ${device.viewport.width} px ${label} — controls clear of the terminal`, ok, JSON.stringify(g));
+  };
+  await ready();
+  await measure("status hidden", false, 3);
+  await page.click("#footfab");
+  await measure("status shown", true, 3);
+  await page.reload();
+  await ready();
+  await measure("remembered status", true, 3);
+  if (device === TABLET) {
+    await page.focus("#kbd");
+    await page.keyboard.press("ArrowUp");
+    await measure("hardware keyboard", true, 1);
+  } else {
+    await page.click("#keysfab");
+    await page.waitForSelector("#hotkeys");
+    await measure("hot keys", true, 3);
+    await page.evaluate(() => document.documentElement.style.setProperty("--safe-bottom", "8px"));
+    await measure("inset changed with hot keys open", true, 3);
+    await page.evaluate(() => { document.querySelector("#term").scrollTop -= 48; });
+    await page.waitForSelector("#bottom");
+    await measure("scrolled", true, 4, true);
+  }
+  await f.close();
+}
+
 export async function webPhoneGrid(browser) {
+  await inputClear(browser, PHONE, 34);
+  await inputClear(browser, TABLET, 20);
   const f = await openPage(browser, { device: PHONE, layout: [group("main", [item(SID, "api", { agent: "claude", shell: false, sub: ["2.1", "~/api"] })])] });
   const { page, sent } = f;
   await drawn(page);
   const sizes = () => sizesOf(sent);
   const settled = () => settledSize(page, sent);
-  const cursor = { r: [["❯ fix the ", null, null, 0], [" ", null, null, 256]], e: true };
+  const cursor = cursorLine("❯ fix the ");
   const box = (alt) => {
     const rows = [line("⏺ Done."), line(""), line(RULE), cursor, line(RULE), line("  ? for shortcuts")];
     f.say({ t: "screen", sid: SID, full: true, n: rows.length, cols: 46, rows: rows.length, alt, ch: rows.map((r, i) => [i, r]) });
@@ -75,7 +138,7 @@ export async function webPhoneGrid(browser) {
   const words = (i) => `line ${i} of a long prompt typed on the phone`;
   const input = (at) => {
     const rows = [line(RULE), ...Array.from({ length: 30 }, (_, i) => (i === at
-      ? { r: [[`${i ? "  " : "❯ "}${words(i)}`, null, null, 0], [" ", null, null, 256]], e: true } : line(`${i ? "  " : "❯ "}${words(i)}`))), line(RULE), line("  ? for shortcuts")];
+      ? cursorLine(`${i ? "  " : "❯ "}${words(i)}`) : line(`${i ? "  " : "❯ "}${words(i)}`))), line(RULE), line("  ? for shortcuts")];
     f.say({ t: "screen", sid: SID, full: true, n: rows.length, cols: 46, rows: rows.length, ch: rows.map((r, i) => [i, r]) });
   };
   input(29);
