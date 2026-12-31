@@ -26,21 +26,24 @@ fn ac162_a_press_from_a_wait_called_off_meanwhile_is_refused() {
 fn ac170_order_press_rechecks_the_selected_project_at_run_admission() {
     use crate::tasks::auto;
     Store::open(crate::testutil::fresh_dir("api-order").join("kanban.sqlite")).with(|tx| {
-        let mut press: Press = serde_json::from_value(json!({"order_project": "default"})).unwrap();
-        assert!(press.order_project.is_none(), "a page or kept press cannot supply an order project");
-        press.order_project = Some("default".into());
+        let press: Press = serde_json::from_value(json!({"pick": {"Order": "default"}})).unwrap();
+        assert!(press.pick.is_none(), "a page or kept press cannot supply a pick");
+        let pick = crate::dispatcher::auto::Pick::Order("default".into());
+        let task = ops::create(tx, HUMAN, NewTask { title: "candidate".into(), ..Default::default() }, 1)?;
 
         tx.execute("UPDATE projects SET dir = '/srv' WHERE id = 'default'", []).map_err(ops::sql)?;
         let before = auto::setting(tx, "default")?.with(&json!({"on": true, "mode": "order"}))?;
         auto::set(tx, "default", &before, 1)?;
-        assert!(press.order_allows(tx, "default")?);
-        assert!(!press.order_allows(tx, "other")?, "a pick cannot run after moving projects");
+        assert!(pick.admits(tx, &task)?);
+        let mut moved = task.clone();
+        moved.project = "other".into();
+        assert!(!pick.admits(tx, &moved)?, "a pick cannot run after moving projects");
 
         let off = before.with(&json!({"on": false}))?;
         auto::set(tx, "default", &off, 2)?;
-        assert!(!press.order_allows(tx, "default")?);
-        assert!(Press::default().order_allows(tx, "default")?, "a human's start is independent of the switch");
-        assert!(Press::resumed(How::Auto, crate::tasks::store::DISPATCHER).order_allows(tx, "default")?, "a recorded run can resume");
+        assert!(!pick.admits(tx, &task)?);
+        assert!(Press::default().pick.is_none(), "a human's start is independent of the switch");
+        assert!(Press::resumed(How::Auto, crate::tasks::store::DISPATCHER).pick.is_none(), "a recorded run can resume");
         Ok(())
     }).unwrap();
 }

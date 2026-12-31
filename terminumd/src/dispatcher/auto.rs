@@ -278,7 +278,7 @@ fn turned_off(app: &Shared, name: &str, why: &str) {
 /// is given back and a later walk tries again. A press that fails (no folder, a command that does not start) would
 /// fail at every walk: it turns itself off instead, and answers why.
 async fn start_in_order(app: &Shared, project: &str, c: &Candidate) -> Option<String> {
-    let pressed = super::api::press_auto(app, &c.id, &c.agent, Some(project), false).await;
+    let pressed = super::api::press_auto(app, &c.id, &c.agent, Some(Pick::Order(project.into())), false).await;
     let ran = matches!(&pressed, Ok(v) if v.get("run").is_some());
     let (task, agent, p, why) = (c.key.clone(), c.agent.clone(), project.to_string(), pressed.err().map(|e| format!("it could not start {}: {e}", c.id)));
     let done = store(app, move |tx| {
@@ -311,7 +311,7 @@ struct Chosen {
     left: i64,
 }
 
-fn chosen(tx: &rusqlite::Transaction, pane: &str, id: &str, now: i64) -> Result<Chosen, String> {
+fn live_round(tx: &rusqlite::Transaction, pane: &str, id: &str) -> Result<(Round, Task, Setting), String> {
     // only the pane of a round's own live run, its round still open
     let (round, own) = auto::round_in_pane(tx, pane)?.filter(|(_, own)| own.status == "IN PROGRESS").ok_or(ONLY_ROUND)?;
     if !round.candidates.iter().any(|c| c == id) {
@@ -324,6 +324,33 @@ fn chosen(tx: &rusqlite::Transaction, pane: &str, id: &str, now: i64) -> Result<
     if s.by_order() {
         return Err(format!("Auto-Dispatch was set to priority and saved order for this project meanwhile: start no more, and finish {}.", own.id));
     }
+    Ok((round, own, s))
+}
+
+/// Only a fresh pick carries a guard into RUN. Resuming an existing run needs no new pick.
+#[derive(Clone)]
+pub(super) enum Pick {
+    Order(String),
+    Round { pane: String, key: String },
+}
+
+impl Pick {
+    pub(super) fn admits(&self, tx: &rusqlite::Transaction, task: &Task) -> Result<bool, String> {
+        match self {
+            Self::Order(project) => Ok(*project == task.project && auto::order_on(tx, project)?),
+            Self::Round { pane, key } => {
+                let (round, _, _) = live_round(tx, pane, &task.id)?;
+                if round.task != *key || round.project != task.project {
+                    return Err(ONLY_ROUND.into());
+                }
+                Ok(true)
+            }
+        }
+    }
+}
+
+fn chosen(tx: &rusqlite::Transaction, pane: &str, id: &str, now: i64) -> Result<Chosen, String> {
+    let (round, own, s) = live_round(tx, pane, id)?;
     if auto::started_in_day(tx, &round.project, now)? >= s.day_most {
         return Err(format!("This project's {} tasks a day are started: start no more, and finish {}.", s.day_most, own.id));
     }
@@ -348,11 +375,19 @@ fn chosen(tx: &rusqlite::Transaction, pane: &str, id: &str, now: i64) -> Result<
 pub async fn dispatch(app: &Shared, pane: &str, args: &Value) -> Result<String, String> {
     let id = args["id"].as_str().filter(|s| !s.is_empty()).ok_or("id is required")?.to_string();
     let why: String = crate::plans::rules::clean(args["why"].as_str().unwrap_or_default()).chars().take(WHY_MOST).collect();
-    let (key, wanted) = (pane.to_string(), id.clone());
-    let c = store(app, move |tx| chosen(tx, &key, &wanted, ops::now())).await?;
-    let led = crate::boss::led::caller(app, pane).await?;
-    let pressed = super::api::press_auto(app, &id, &c.agent.id, None, led).await;
-    let (task, round, name, by, ran) = (c.task.key.clone(), c.round, c.agent.name.clone(), c.by, matches!(&pressed, Ok(v) if v.get("run").is_some()));
+    let key = pane.to_string();
+    let c = store(app, move |tx| chosen(tx, &key, &id, ops::now())).await?;
+    start_chosen(app, pane, c, why).await
+}
+
+async fn start_chosen(app: &Shared, pane: &str, c: Chosen, why: String) -> Result<String, String> {
+    let id = c.task.id;
+    let pick = Pick::Round { pane: pane.into(), key: c.round.0.clone() };
+    let pressed = match crate::boss::led::caller(app, pane).await {
+        Ok(led) => super::api::press_auto(app, &id, &c.agent.id, Some(pick), led).await,
+        Err(e) => Err(e),
+    };
+    let (task, round, name, by, ran) = (c.task.key, c.round, c.agent.name.clone(), c.by, matches!(&pressed, Ok(v) if v.get("run").is_some()));
     store(app, move |tx| {
         if !ran {
             return auto::not_started(tx, &task, Some(&round.0));

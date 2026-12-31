@@ -7,6 +7,9 @@ use crate::tasks::ops::sql;
 use crate::tasks::store::{Store, HUMAN};
 use rusqlite::Transaction;
 
+#[path = "auto_admission_tests.rs"]
+mod admission;
+
 const NOW: i64 = 1_000_000;
 
 /// Its setting on: P picks, `default` runs a task naming none, every severity taken, no wait.

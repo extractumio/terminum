@@ -74,9 +74,9 @@ pub(super) struct Press {
     supervisor: Option<crate::roles::Actor>,
     #[serde(skip)]
     pub(super) hold_release: Option<hold::Release>,
-    /// the project that picked this task by order, checked again when the press takes a slot
+    /// Auto-Dispatch checks this pick again when RUN takes a slot (AC-170).
     #[serde(skip)]
-    order_project: Option<String>,
+    pick: Option<super::auto::Pick>,
     #[serde(skip)]
     prerequisite: Option<super::prerequisite::Pick>,
     /// the project's manager pressed, by its tool (terminum-agents.md AC-179): the user it writes as. Kept with a
@@ -140,12 +140,6 @@ impl Press {
             return Err(WAIT_GONE.to_string());
         }
         Ok(())
-    }
-
-    /// A pick by order only takes a slot while its project still owns the task and allows order starts (AC-170).
-    fn order_allows(&self, tx: &rusqlite::Transaction, project: &str) -> Result<bool, String> {
-        let Some(selected) = &self.order_project else { return Ok(true) };
-        Ok(selected == project && crate::tasks::auto::order_on(tx, selected)?)
     }
 
     /// Who pressed: the manager's user, else the human.
@@ -222,10 +216,10 @@ pub(super) async fn press_again(app: &Shared, id: &str, body: Value, waited: boo
 
 /// Auto-Dispatcher's press (AC-170). With no room it answers `full` and nothing waits.
 /// `led`: a round that took a Boss's words chose it (terminum-boss.md AC-327).
-pub(super) async fn press_auto(app: &Shared, id: &str, agent: &str, order_project: Option<&str>, led: bool) -> Result<Value, String> {
+pub(super) async fn press_auto(app: &Shared, id: &str, agent: &str, pick: Option<super::auto::Pick>, led: bool) -> Result<Value, String> {
     // always a session of its own: a conversation a human's RUN left is never gone on in by its words
     pressed(app, id, Press { agent: Some(agent.to_string()), auto: true, fresh: true, how: How::Auto,
-        order_project: order_project.map(str::to_string), led, ..Default::default() }).await
+        pick, led, ..Default::default() }).await
 }
 
 pub(super) async fn press_prerequisite(app: &Shared, pick: super::prerequisite::Pick) -> Result<Value, String> {
@@ -384,14 +378,12 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
     let next = store(app, move |tx| {
         let now: Vec<Task> = all.iter().map(|t| ops::get(tx, &t.id)).collect::<Result<_, _>>()?;
         kept.allows(tx, &now)?;
+        if let Some(pick) = &kept.pick && !pick.admits(tx, &now[0])? { return Ok(None); }
         if let Some(pick) = &kept.prerequisite && !pick.admits(tx, &now, ops::now())? { return Ok(None); }
         supervisor::check_family(tx, &kept, &now)?;
         if let Some(not_done) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(not_done))); }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &now)).transpose()?;
         supervisor::check(tx, &kept, &now)?;
-        if !kept.order_allows(tx, &now[0].project)? {
-            return Ok(None);
-        }
         kept.still_waits(tx, &now[0].key)?;
         for t in &now {
             way(t, runs::last_of(tx, &t.key)?, true, &|k| at.tmux.pane_state(k))?;
