@@ -13,8 +13,9 @@ import { check, until } from "./check.mjs";
  *  for longer, `limit` at most: a sample not whole by then is red, however many frames it counted. */
 const SAMPLE = { ms: 3000, frames: 61, redraws: 21, limit: 30000 };
 
-// every 100 ms the spinner row rewritten in two writes `gap` ms apart, the cursor on that row between; the row's end comes
-// with the second, so a frame caught between them shows a spinner without it
+// every 107 ms (no whole number of a screen's frames: a browser that paints seldom but evenly does not stay in step with it) the
+// spinner row rewritten in two writes `gap` ms apart, the cursor on that row between; the row's end comes with the second, so a
+// frame caught between them shows a spinner without it
 const program = (gap) => `const G = ["·", "✢", "✳", "✶", "✻", "✽"];
 let k = 0;
 const spin = () => G[k % G.length] + " Beaming… (" + k + "s", rest = " · esc to interrupt)";
@@ -32,7 +33,7 @@ setInterval(() => {
   k++;
   process.stdout.write("\\x1b[3A\\r\\x1b[2K" + spin());
   back = setTimeout(() => process.stdout.write(rest + "\\x1b[3B\\r\\x1b[2C"), ${gap});
-}, 100);`;
+}, 107);`;
 
 export async function liveJitter(page, opts) {
   await redraws(page, opts, 2, 0, "AC-02 a coding agent's redraw that reaches tmux in two parts is never a frame: its input box one block in one place, the cursor in it, for 3 s or more");
