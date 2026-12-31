@@ -60,6 +60,11 @@ pub fn relocate(dir: &Path, map: &Map, private: &str, report: &mut Report) -> Re
     })?;
     let mut shown = Vec::new();
     edit(dir, "layout.json", report, |v, n| shown = layout(v, map, private, n))?;
+    // no layout.json, or none of its sessions there: the old machine's host is added all the same, and said (home.rs `listed`)
+    if let Fate::To(new) = map.server(private)
+        && !shown.iter().any(|(id, _)| *id == new) {
+        shown.push((new, Vec::new()));
+    }
     Ok(shown)
 }
 

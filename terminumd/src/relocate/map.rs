@@ -93,6 +93,9 @@ impl Map {
         for pair in servers {
             let (old, new) = pair.split_once('=').ok_or_else(|| format!("--server {pair:?}: OLD=NEW, as local:terminum=devbox:terminum"))?;
             let (old, new) = (id_of(old)?, id_of(new)?);
+            if name(&new) != LOCAL {
+                crate::hosts::recipe::name_ok(name(&new)).map_err(|e| format!("--server {pair}: {e}"))?;
+            }
             if m.servers.contains_key(&old) || m.dropped_hosts.contains(name(&old)) {
                 return Err(format!("{old} is named twice"));
             }
