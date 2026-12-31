@@ -6,29 +6,51 @@ import { ask, type MenuEntry } from "./dialogs";
 
 type Remote = NonNullable<TermState["remote"]>;
 
-const act = (action: "enable" | "dismiss" | "remove", r: Remote) =>
+const act = (action: "enable" | "dismiss" | "remove" | "update" | "restore", r: Remote) =>
   apiOrToast("POST", `/api/remote/${action}`, { body: { key: r.key, target: r.target }, host: null });
 
 const setup = "Install the agent in ~/.terminum/bin for Files? This also sets up hooks and MCP for Claude Code and Codex where available.";
 
 let told = "";  // the last helper update announced: the state repeats it for a minute
 
-/** Shown while the host's files are being set up ("enabling"), or were not ("ask": the setup failed, or the host is not connected). */
+/** An older server signals availability only by its state. */
+export const filesAvailable = (r?: Remote) => r?.available ?? r?.state === "up";
+
+/** A host's setup or repair offer, independent of whether the tree is usable. */
 export function renderOffer(el: HTMLElement, r?: Remote) {
   if (r?.updated && told !== `${r.key}\n${r.updated}`) {
     told = `${r.key}\n${r.updated}`;
     toast(`Helper on ${r.name} updated to ${r.updated}`);
   }
-  const show = r && ["ask", "enabling", "missing", "outdated", "updating"].includes(r.state);
+  const repair = r && ["missing", "outdated", "updating"].includes(r.state);
+  const show = r && (repair || r.state === "ask" || r.state === "enabling");
   el.classList.toggle("on", !!show);
-  if (!show) { el.innerHTML = ""; delete el.dataset.at; return; }
-  const at = `${r.target}\n${r.key}\n${r.state}\n${r.why ?? ""}`;
+  el.classList.toggle("blocked", !!repair && !filesAvailable(r));
+  if (!show) { el.innerHTML = ""; el.onclick = null; delete el.dataset.at; return; }
+  const at = `${r.target}\n${r.key}\n${r.state}\n${r.available}\n${r.why ?? ""}`;
   if (el.dataset.at === at) return; // states repeat every heartbeat: keep the buttons
   el.dataset.at = at;
-  if (["missing", "outdated", "updating"].includes(r.state)) {
-    el.textContent = r.state === "updating" ? "Updating the agent…" :
-      `Open the host menu to ${r.state === "missing" ? "install" : "update"} the agent on ${r.name}.`;
+  if (repair) {
     el.onclick = null;
+    if (r.state === "updating") {
+      el.textContent = `Updating the agent on ${r.name}…`;
+      return;
+    }
+    const missing = r.state === "missing", action = missing ? "restore" : "update";
+    const label = missing ? "Install agent" : "Update agent";
+    const what = filesAvailable(r) || r.why ? "Agent update available" : missing ? "Files needs an agent" : "Files needs an agent update";
+    el.innerHTML = `<b>${what} on ${esc(r.name)}</b>` +
+      (r.why ? `<div class="why">${esc(r.why)}</div>` : "") +
+      `<div class="actions"><button class="btn sm primary" data-a="${action}">${label}</button></div>`;
+    const button = el.querySelector("button")!;
+    button.onclick = async () => {
+      const answer = await ask(`${label} on ${r.name}?`,
+        `${missing ? "Install" : "Replace"} the agent in ~/.terminum/bin with this build. Your integration settings stay the same.`,
+        [{ id: action, label }, { id: "cancel", label: "Cancel", primary: true }]);
+      if (answer !== action || !el.contains(button)) return;
+      button.disabled = true;
+      try { await act(action, r); } finally { button.disabled = false; }
+    };
     return;
   }
   const busy = r.state === "enabling";

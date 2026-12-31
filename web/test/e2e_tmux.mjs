@@ -196,7 +196,7 @@ export async function webTmux(browser, name) {
     await pause(page);
     check("AC-83 a new host warns and can be declined", prompt.includes("~/.terminum/bin") && prompt.includes("hooks")
       && last("hostaction").action === "decline" && last("hostaction").target === "recipe");
-    for (const [status, action] of [["absent", "enable"], ["outdated", "update"], ["up", "reinstall"]]) {
+    for (const [status, action] of [["absent", "enable"], ["missing", "restore"], ["outdated", "update"], ["up", "reinstall"]]) {
       await deployment(status);
       await headClick(page, G, ".hostbtn");
       const actions = await page.locator("#hostmenu button").evaluateAll((bs) => bs.map((b) => b.dataset.action));

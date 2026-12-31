@@ -353,7 +353,9 @@ pub async fn action(app: &Shared, name: &str, action: &str, target: Option<&str>
             Ok(())
         }
         "enable" => consent::enable(app, name, false, target).await,
-        "update" | "reinstall" => deployment::manual(app, name, action == "reinstall", target).await,
+        "update" => deployment::manual(app, name, deployment::CopyMode::Update, target).await,
+        "restore" => deployment::manual(app, name, deployment::CopyMode::Restore, target).await,
+        "reinstall" => deployment::manual(app, name, deployment::CopyMode::Install, target).await,
         "files-remove" => consent::remove(app, name, target).await,
         // No thanks just after an enable recorded "enabled": the connection it started closes
         "decline" => consent::decline(app, name, target).map(|was| if was { link::changed(app, name) }),
@@ -422,7 +424,11 @@ pub fn offer(app: &Shared, name: &str) -> Value {
         _ => "ask".into(),
     };
     let mut v = json!({"key": name, "name": name, "state": state, "target": deployment::target(app, name)});
+    v["available"] = json!(crate::remote::files_on(app, name));
     if let Some(why) = tunnel::failed(app, name).filter(|_| state == "ask") {
+        v["why"] = json!(why);
+    }
+    if state == "outdated" && let Some(why) = deployment::update_error(app, name).or_else(|| tunnel::files_error(app, name)) {
         v["why"] = json!(why);
     }
     if let Some(b) = tunnel::updated(app, name) {

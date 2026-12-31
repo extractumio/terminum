@@ -238,7 +238,7 @@ impl Steps for Live<'_> {
         if super::deployment::attached(self.app, self.host)? != self.recipe {
             return Err(super::agents::CHANGED.into());
         }
-        super::tunnel::copy(&self.recipe, platform, false).await
+        super::tunnel::copy(&self.recipe, platform, super::deployment::CopyMode::Install).await
     }
     async fn trial(&self) -> Result<(), String> {
         super::tunnel::trial(self.app, self.host, &self.recipe).await

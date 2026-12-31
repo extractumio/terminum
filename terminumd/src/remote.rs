@@ -264,7 +264,7 @@ pub fn unregister(app: &Shared, host: &str, generation: Option<u64>) {
 
 /// Whether `host`'s files are on: its agent there takes files.
 pub fn files_on(app: &Shared, host: &str) -> bool {
-    app.remotes.get(host).is_some()
+    app.remotes.agents.lock().contains_key(host)
 }
 
 /// One request of terminumd's own to a host's agent: its status and its answer, at most `most` bytes, within `wait`.

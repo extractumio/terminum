@@ -106,6 +106,7 @@ export interface TermState {
   /** a remote pane's host as offered to the user (AC 83): key = its name */
   remote?: {
     key: string; name: string; target?: string; state: "missing" | "outdated" | "ask" | "dismissed" | "enabling" | "connecting" | "updating" | "up" | "down";
+    available?: boolean;  // Files can work while an agent update is offered (AC-84)
     updated?: string;  // the build its helper was just updated to (AC-84)
     why?: string;      // why setup failed (AC 83)
   };

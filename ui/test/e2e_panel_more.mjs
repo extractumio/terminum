@@ -160,6 +160,54 @@ export async function hostOffer(context, url) {
   check("AC 83 the menu can enable it later", !!(await hp.$('.ctx .mi:has-text("Browse Files of devbox.example")')));
   await hp.keyboard.press("Escape");
   await hp.close();
+  await repairOffer(context, url);
+}
+
+/** AC-84. An update is a decision about this installation and destination. */
+export async function repairOffer(context, url) {
+  const page = await context.newPage();
+  const host = "devbox.example", target = "displayed-destination";
+  let state = "outdated", available = false;
+  const actions = [];
+  await page.route("**/api/state?host=*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), remote: { key: host, name: host, state, target, available } } });
+  });
+  await page.route("**/api/remote/*", (route) => {
+    const req = route.request();
+    actions.push([req.url().split("/").pop(), req.postDataJSON()]);
+    return route.fulfill({ status: 502, json: { error: "host", message: "The agent state changed" } });
+  });
+  await page.route("**/api/ls?*", (route) => available
+    ? route.fulfill({ json: { status: "ready", total: 1, gen: 1, writable: true, entries: [{ n: "notes.md", k: "f", s: 7 }] } })
+    : route.continue());
+  try {
+    const update = page.getByRole("button", { name: "Update agent", exact: true });
+    await page.goto(url);
+    await within("AC-84 Files offers an update for this host", (ms) => update.waitFor({ timeout: ms }));
+    if (!await update.isVisible()) return;
+    check("AC-84 only the offer explains why Files is unavailable", (await page.textContent("#offer")).includes(host) && !await page.isVisible("#tree .note"));
+    await page.click("#tree", { button: "right", position: { x: 40, y: 70 } });
+    await within("AC-84 the tree menu can still remove the helper", (ms) =>
+      page.locator('.ctx .mi:has-text("Remove Helper from devbox.example")').waitFor({ timeout: ms }));
+    await page.keyboard.press("Escape");
+    await update.click();
+    await page.locator('.mbtns [data-id="cancel"]').click();
+    check("AC-84 cancel copies nothing", !actions.length);
+    await update.click();
+    await page.locator('.mbtns [data-id="update"]').click();
+    await within("AC-84 update refusal reaches Files", (ms) => page.locator("#toast").filter({ hasText: "state changed" }).waitFor({ timeout: ms }));
+    check("AC-84 only the confirmed destination was sent", actions.length === 1 && actions[0][0] === "update" &&
+      actions[0][1].key === host && actions[0][1].target === target);
+    available = true;
+    await page.reload();
+    await within("AC-84 a compatible helper keeps the tree beside the update", (ms) => page.getByText("notes.md", { exact: true }).waitFor({ timeout: ms }));
+    check("AC-84 compatible builds never trigger a copy", await update.isVisible() && actions.length === 1);
+    state = "missing"; available = false;
+    await page.reload();
+    await within("AC-84 a missing helper offers Install agent", (ms) => page.getByRole("button", { name: "Install agent" }).waitFor({ timeout: ms }));
+    check("AC-84 a missing helper cannot be updated", !await update.isVisible() && actions.length === 1);
+  } finally { await page.close(); }
 }
 
 /** AC-52 Sorting › Recent First, Alphabetical, By Extension in the context menu, folders first in

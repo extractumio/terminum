@@ -249,9 +249,14 @@ html.viewer-mode #pathbar { display: flex; align-items: center; gap: 6px; flex: 
 #pathbar .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl;
   text-align: left; user-select: text; -webkit-user-select: text; unicode-bidi: plaintext; }
 #offer { display: none; padding: 12px 14px; color: var(--fg-dim); background: var(--bg-2); }
-#offer.on { display: block; }
+#offer.on { display: block; overflow-wrap: anywhere; }
+#offer.blocked ~ #tree > * { visibility: hidden; }
 #offer b { color: var(--fg); display: block; margin-bottom: 4px; }
-#offer .actions { display: flex; gap: 8px; margin-top: 10px; }
+#offer .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#offer .actions .btn { min-height: 28px; font: inherit; }
+@media (max-width: 860px), (pointer: coarse) {
+  #offer .actions .btn, .mbtns .btn { min-height: var(--key-h-touch, 44px); }
+}
 #offer .why { margin-top: 8px; color: var(--bad); overflow-wrap: anywhere; }
 #notice { display: none; padding: 16px; color: var(--fg-dim); }
 #notice.on { display: block; }

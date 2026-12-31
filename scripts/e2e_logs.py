@@ -49,7 +49,8 @@ def main():
         agent.stdin.write("rotation-test-authentication\n")
         agent.stdin.flush()
         ready, _, _ = select.select([agent.stdout], [], [], 10)
-        assert ready and "ready" in agent.stdout.readline(), "private agent did not become ready"
+        assert ready and agent.stdout.readline().strip() == "terminumd-agent files: 1", "missing Files protocol"
+        assert agent.stdout.readline().startswith("terminumd-agent ready "), "private agent did not become ready"
         wait_for(agent_log.read_text, lambda s: "start" in s)
 
         # Make both active logs exceed their production limit without restarting the writers.

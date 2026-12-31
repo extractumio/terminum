@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Keeps a host's helper connected while its files or its agents are enabled and its control client is up
 //! (AC-82, AC-99), and decides what a helper of another build may do (AC-84): updated where automatic updates
-//! are on, else kept for its agents' link alone while that is up; Files needs this build's.
+//! are on, otherwise kept for any compatible service the user enabled.
 
 use std::time::Duration;
 
@@ -80,6 +80,12 @@ async fn serve(app: &Shared, host: &str, mut run: Running) -> Next {
     let again = link::closed_or_retry(run.child.wait(), tunnel::refused_retry(app, host), &mut run.stdin).await;
     if again {
         tracing::info!(event = "agent.link_retry", host);
+    }
+    finish(app, host, run, again).await
+}
+
+async fn finish(app: &Shared, host: &str, mut run: Running, again: bool) -> Next {
+    if again {
         let _ = run.child.kill().await;
     }
     crate::remote::unregister(app, host, run.registered);
@@ -87,35 +93,33 @@ async fn serve(app: &Shared, host: &str, mut run: Running) -> Next {
     if again { Next::Again } else { Next::Closed }
 }
 
-/// A helper of another build (AC-84): its agents' link stays while it is up, also beside an update;
-/// one with no link up carries nothing and ends before the update.
+/// A helper of another build (AC-84) can carry Files, the agents' link or both until updated.
 async fn older(app: &Shared, host: &str, recipe: &[String], mut run: Running) -> Next {
-    while run.said == Some(link::Said::Up) {
+    if run.said.is_none() {
+        unlink(app, host); // Files alone must not keep an unconfirmed agents' listener.
+    }
+    while run.registered.is_some() || run.said == Some(link::Said::Up) {
         if deployment::updatable(app, host) && update(app, host, recipe, Some(&mut run)).await {
-            let _ = run.child.kill().await;
-            unlink(app, host);
-            return Next::Again;
+            return finish(app, host, run, true).await;
         }
         tracing::info!(event = "agent.older_kept", host, helper = run.agent_id);
-        set(app, host, "outdated", "Agent update available");
-        let closed = async {
-            tokio::select! {
-                _ = run.child.wait() => true,
-                () = deployment::until_updatable(app, host) => false,
-            }
+        set(app, host, "outdated", &run.files_error);
+        let retry = tunnel::refused_retry(app, host);
+        let wait = link::closed_or_retry(run.child.wait(), retry, &mut run.stdin);
+        let again = tokio::select! {
+            again = wait => again,
+            () = deployment::until_updatable(app, host) => continue,
         };
-        if link::telling(closed, &mut run.stdin).await {
-            unlink(app, host);
-            return Next::Closed;
-        }
+        return finish(app, host, run, again).await;
     }
     let _ = run.child.kill().await;
+    let why = std::mem::take(&mut run.files_error);
     drop(run);
     unlink(app, host);
     if deployment::updatable(app, host) && update(app, host, recipe, None).await {
         return Next::Again;
     }
-    set(app, host, "outdated", "Agent update available");
+    set(app, host, "outdated", &why);
     let failed = tunnel::update_failure(app, host).map(|(left, _)| left);
     let Some(retry) = failed.into_iter().chain(tunnel::refused_retry(app, host)).min() else { return Next::End };
     tokio::select! {
@@ -125,11 +129,11 @@ async fn older(app: &Shared, host: &str, recipe: &[String], mut run: Running) ->
     Next::Again
 }
 
-/// This build's helper copied to the host, beside the `older` one's agents' link; whether it was.
+/// Copy alongside the old connection. Reconnect also if a different installation won the race.
 async fn update(app: &Shared, host: &str, recipe: &[String], older: Option<&mut Running>) -> bool {
     set(app, host, "updating", &format!("updating the helper on {host}…"));
     // in the host's turn: no removal of the helper runs beside its copy
-    let copy = app.helper_turns.hold(host, deployment::replace(app, host, recipe, true));
+    let copy = app.helper_turns.hold(host, deployment::replace(app, host, recipe, deployment::CopyMode::Automatic));
     tokio::pin!(copy);
     let mut copied = None;
     if let Some(run) = older {
@@ -141,6 +145,7 @@ async fn update(app: &Shared, host: &str, recipe: &[String], older: Option<&mut 
         };
         copied = link::telling(first, &mut run.stdin).await;
         if copied.is_none() {
+            crate::remote::unregister(app, host, run.registered.take());
             unlink(app, host);   // its ssh ended: nobody is told that link is up
         }
     }
@@ -155,5 +160,7 @@ async fn update(app: &Shared, host: &str, recipe: &[String], older: Option<&mut 
     if copied.is_ok() || deployment::automatic(app) {
         tunnel::update_ended(app, host, copied.as_ref().err());   // turned off meanwhile: not a failure to wait after
     }
-    copied.is_ok()
+    // Reconnect on a stale offer. If the replacement still reports an old build,
+    // the failed-copy backoff above also prevents a tight reconnect loop.
+    copied.is_ok() || copied.as_ref().is_err_and(|e| e == tunnel::CHANGED)
 }

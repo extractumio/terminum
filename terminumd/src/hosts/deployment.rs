@@ -95,17 +95,21 @@ pub fn shown(app: &Shared, host: &str) -> Value {
         _ if files.is_none() => "ask",
         _ => "absent",
     };
-    let why = if status == "outdated" { Some(waits(app, host, files.as_deref() == Some("enabled"))).filter(|w| !w.is_empty()) } else { tunnel::failed(app, host) };
+    let why = if status == "outdated" { Some(waits(app, host, files.as_deref() == Some("enabled") && !crate::remote::files_on(app, host))).filter(|w| !w.is_empty()) } else { tunnel::failed(app, host) };
     json!({"status": status, "target": target(app, host), "why": why})
 }
 
 /// Why an outdated helper is still there, and what is off until its update (AC-84).
 fn waits(app: &Shared, host: &str, files: bool) -> String {
-    let failed = tunnel::update_failure(app, host).map(|(_, why)| format!("Could not update the helper on {host}: {}.", why.trim_end_matches('.')));
+    let failed = update_error(app, host);
     let agents = link::agents_state(app, host) == link::WAITS;
     let off: Vec<&str> = [(files, "Files"), (agents, "coding agents' states, plans and order")].into_iter().filter_map(|(off, what)| off.then_some(what)).collect();
     let off = (!off.is_empty()).then(|| format!("Off until then: {}.", off.join("; ")));
     failed.into_iter().chain(off).collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn update_error(app: &Shared, host: &str) -> Option<String> {
+    tunnel::update_failure(app, host).map(|(_, why)| format!("Could not update the helper on {host}: {}.", why.trim_end_matches('.')))
 }
 
 pub(super) fn automatic(app: &Shared) -> bool {
@@ -129,14 +133,22 @@ pub(super) fn due(app: &Shared, host: &str) -> bool {
     tunnel::state(app, host) == "outdated" && updatable(app, host)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CopyMode {
+    Automatic,
+    Update,
+    Restore,
+    Install,
+}
+
 /// Called in the helper turn, after seeing another build or receiving
 /// an explicit repair. Re-check the connection and permission after probing.
-pub(super) async fn replace(app: &Shared, host: &str, recipe: &[String], auto: bool) -> Result<(), String> {
+pub(super) async fn replace(app: &Shared, host: &str, recipe: &[String], mode: CopyMode) -> Result<(), String> {
     let check = || {
         if attached(app, host)? != recipe || !app.looks.settings.read().hosts.get(host).is_some_and(super::helper_used) {
             return Err(agents::CHANGED.to_string());
         }
-        if auto && !automatic(app) {
+        if mode == CopyMode::Automatic && !automatic(app) {
             return Err("Automatic agent updates are off".into());
         }
         Ok(())
@@ -144,7 +156,7 @@ pub(super) async fn replace(app: &Shared, host: &str, recipe: &[String], auto: b
     check()?;
     let platform = tunnel::probe(recipe).await?.0?;
     check()?;
-    tunnel::copy(recipe, platform, auto).await?;
+    tunnel::copy(recipe, platform, mode).await?;
     let mut saved = false;
     super::update(app, host, |r| {
         if r["ssh"] == json!(recipe) {
@@ -159,23 +171,25 @@ pub(super) async fn replace(app: &Shared, host: &str, recipe: &[String], auto: b
     Ok(())
 }
 
-pub(super) async fn manual(app: &Shared, host: &str, force: bool, target: Option<&str>) -> Result<(), String> {
+pub(super) async fn manual(app: &Shared, host: &str, mode: CopyMode, target: Option<&str>) -> Result<(), String> {
     let recipe = pin(app, host, target)?;
     let (app, host) = (app.clone(), host.to_owned());
     super::to_its_end(async move {
         app.helper_turns.hold(&host, async {
             let state = tunnel::state(&app, &host);
-            if !force && state != "outdated" {
-                return Err("The agent state changed. Open the host menu again.".into());
+            if (mode == CopyMode::Update && state != "outdated") || (mode == CopyMode::Restore && state != "missing") {
+                return Err(tunnel::CHANGED.into());
             }
+            let previous = tunnel::files_error(&app, &host).unwrap_or_default();
             tunnel::set(&app, &host, "updating", "");
-            let result = replace(&app, &host, &recipe, false).await;
-            if result.is_ok() {
+            let result = replace(&app, &host, &recipe, mode).await;
+            if result.is_ok() || result.as_ref().is_err_and(|e| e == tunnel::CHANGED) {
+                // A different installation may have replaced the helper behind a live connection.
                 link::changed(&app, &host);
             } else {
                 // what its connection said meanwhile stays; one that ended is looked at again, by the settings of now
                 if tunnel::state(&app, &host) == "updating" {
-                    tunnel::set(&app, &host, &state, "");
+                    tunnel::set(&app, &host, &state, &previous);
                 }
                 tunnel::reconcile(&app, &host);
             }

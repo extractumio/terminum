@@ -14,11 +14,14 @@ use std::sync::OnceLock;
 use tokio::net::UnixListener;
 
 /// Which terminumd sources this binary is (a hash of terminumd/src and its manifests, set by
-/// the build): Files needs equal ids; the agents' link only one protocol (runlink.rs `UP`).
+/// the build). A different build can still speak the same Files and agents' protocols.
 pub const AGENT_ID: &str = match option_env!("TM_AGENT_ID") {
     Some(a) => a,
     None => "dev",
 };
+/// Before ready so older clients still parse that line. Change with incompatible
+/// Files requests, replies or events, including the lifetime of the forwarded socket.
+pub const FILES_PROTOCOL: &str = "terminumd-agent files: 1";
 /// The Host header requests to an agent carry (they come through the Mac's terminumd).
 pub const HOST: &str = "terminumd-agent";
 
@@ -97,7 +100,7 @@ pub fn start(socket: &Path) -> Setup {
         .unwrap_or_else(|| crate::config::tm_home().join("logs/agent.log"));
     let writer = crate::logs::writer::Writer::start(path, crate::logs::AGENT, None)
         .unwrap_or_else(|e| fail(&format!("cannot open diagnostic log: {e}")));
-    println!("terminumd-agent ready {AGENT_ID} {} {} {}-{}", hostname(), user(), std::env::consts::OS, std::env::consts::ARCH);
+    println!("{FILES_PROTOCOL}\nterminumd-agent ready {AGENT_ID} {} {} {}-{}", hostname(), user(), std::env::consts::OS, std::env::consts::ARCH);
     let _ = std::io::stdout().flush();
     quiet();
     Setup { token, listener, writer }
