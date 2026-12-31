@@ -140,6 +140,41 @@ async function liveFieldOrder(page, j, open, id) {
   await page.locator("#taskbody .ev-comment.by-human .markdown").getByRole("button", { name: "Cancel", exact: true }).click();
   check("AC-133 live the comment's edit closed, the window shows the saved text",
     await until(async () => (await page.textContent("#taskbody .tasktext")).includes("Text saved under another edit") && !await page.$("#taskbody .tasktext textarea, #taskbody .markdown textarea")));
+  await stalledSave(page, j, id, severity);
   await page.click("#taskclose");
   await page.waitForFunction(() => location.pathname === "/kanban/");
+}
+
+/** AC-133. Hold the text PATCH alone. A later change must reach the real daemon before it is released. */
+async function stalledSave(page, j, id, severity) {
+  const draft = "Still here after ten seconds";
+  await page.click('#taskbody .tasktext button[aria-label="Edit"]');
+  await page.fill(".tasktext textarea", draft);
+  const save = page.locator(".tasktext").getByRole("button", { name: "Save", exact: true });
+  const url = `**/api/tasks/${id}`, held = [];
+  const stall = (route) => {
+    const req = route.request();
+    if (req.method() !== "PATCH" || req.postDataJSON().text !== draft) return route.continue();
+    held.push(route);
+  };
+  await page.route(url, stall);
+  try {
+    await save.click();
+    const sent = await until(() => held.length === 1);
+    await severity.selectOption("P1");
+    await nap(300);
+    check("AC-133 live a queued change waits behind the stalled text Save",
+      sent && await save.isDisabled() && (await j(`/api/tasks/${id}`)).severity === "P0");
+    const warning = page.locator("#taskbox [role=alert]", { hasText: id });
+    const warned = await until(async () => await warning.isVisible() && /text.*unconfirmed/i.test(await warning.textContent()), 13000);
+    check("AC-133 live the timeout identifies the task and unconfirmed text Save", warned, (await warning.allTextContents()).join(""));
+    const next = await until(async () => (await j(`/api/tasks/${id}`)).severity === "P1", 3000);
+    check("AC-133 live the next change lands before the stalled PATCH is released", next && await severity.inputValue() === "P1");
+    check("AC-133 live Save is available again and the draft stays without an automatic retry",
+      held.length === 1 && await save.isEnabled() && await page.inputValue(".tasktext textarea") === draft && (await j(`/api/tasks/${id}`)).text !== draft);
+  } finally {
+    for (const route of held) await route.abort();
+    await page.unroute(url, stall);
+  }
+  await page.locator(".tasktext").getByRole("button", { name: "Cancel", exact: true }).click();
 }

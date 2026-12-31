@@ -217,6 +217,47 @@ export async function webTaskRun(browser, name) {
       keep();
       check("AC-122 an Agent refused is said, and nothing starts on the one before", await until(async () => /That agent is gone/.test(await page.textContent("#toast")) && await run().isEnabled()) && sent.length === n && await both() === "false,true", JSON.stringify([sent.slice(n), await both()]));
       await close();
+      // AC-133. Headers arrived but the Agent answer never finishes. Expire this turn
+      // while Run waits on the choice. A late successful body cannot start the task.
+      await open("API-7");
+      await page.evaluate(() => {
+        const fetch = window.fetch, timeout = AbortSignal.timeout;
+        const timer = new AbortController();
+        AbortSignal.timeout = ms => ms === 10000 ? timer.signal : timeout.call(AbortSignal, ms);
+        window.fetch = async (path, init) => {
+          if (path !== "/api/tasks/API-7/agent" || init.method !== "PUT") return fetch(path, init);
+          const answer = new Response("{}");
+          answer.text = () => new Promise(resolve => {
+            window.expireChoice = () => {
+              window.fetch = fetch;
+              AbortSignal.timeout = timeout;
+              timer.abort();
+              window.lateChoice = () => resolve("{}");
+              return init.signal?.aborted;
+            };
+          });
+          return answer;
+        };
+      });
+      await page.locator("#taskbox .fieldgrid label", { hasText: "Agent" }).locator("select").selectOption("");
+      await page.waitForFunction(() => window.expireChoice);
+      await run().click();
+      const agentField = await page.locator("#taskbox .fieldgrid label", { hasText: "Agent" }).locator("select").elementHandle();
+      const aborted = await page.evaluate(() => window.expireChoice());
+      const warning = page.locator("#taskbox [role=alert]", { hasText: /API-7 agent.*unconfirmed/i });
+      const warned = await until(async () => await warning.isVisible() && await run().isEnabled());
+      const beforeLate = previews;
+      await page.evaluate(() => { window.lateChoice(); return new Promise(resolve => setTimeout(resolve, 0)); });
+      check("AC-133 an unconfirmed Agent cancels Run even if the body finishes later",
+        aborted && warned && previews === beforeLate && sent.length === n && await both() === "false,true", (await warning.allTextContents()).join(""));
+      const confirmed = await until(() => agentField.evaluate(el => !el.isConnected), 2500);
+      offer.by_agent = true;
+      await run().click();
+      const asked = await until(() => page.isVisible("#runbox[open]"), 2500);
+      check("AC-133 after rereading the Agent, a new Run press gets a fresh preview",
+        confirmed && asked && previews === beforeLate + 1 && sent.length === n);
+      if (asked) await pressCancel(page, "#runbox");
+      await close();
       all[6].starts_on = null;
       const room = { words: "Claude runs API-1.", close: null, queue: "Add it to Claude's queue?" };
       n = sent.length;

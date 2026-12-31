@@ -15,6 +15,7 @@ import { family } from "./kanbansubs.js";
 import { expandable } from "./expand.js";
 import { keptAnswer, waitWords } from "./cardstate.js";
 import { detailsPane } from "./taskattrs.js";
+import { fieldWarning, writeField } from "./taskchange.js";
 import { openReport } from "./reportlink.js";
 
 // a text or a comment being edited; one saved or cancelled is off (refresh) and holds nothing
@@ -26,6 +27,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   taskBoxes();
   const box = $("taskbox"), body = $("taskbody");
   let shown = null, drawn = "", opening = 0, reading = 0;
+  const warning = fieldWarning(body, id => box.open && shown?.id === id);
   /** The comment being written: one field per task shown, kept through the window's redraws, with its files on
    *  their way; Save and Run wait for them (AC-133). */
   let note = null;
@@ -46,9 +48,8 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   };
   for (const type of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(type, released);
 
-  /** The window's changes of fields go one at a time, in the order made, each after the answer to the one before:
-   *  the last choice made is the one that stands (AC-133). Once none is left the window shows what stands; a text
-   *  being typed stays (refresh). */
+  /** Field changes go in order, each after an answer or timeout (AC-133).
+   *  Refresh after the last change leaves any open editor in place. */
   let lastChange = Promise.resolve(), changesLeft = 0;
   const inTurn = (work) => {
     changesLeft++;
@@ -61,23 +62,23 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
    *  the one chosen here until the window shows what stands. */
   let choice = null;
   const setAgent = (id, agent) => {
-    const kept = inTurn(() => api(`/api/tasks/${id}/agent`, { method: "PUT", body: { agent: agent || null } })
-      .then(() => true, (e) => { say(e.message); return false; }));
-    choice = { id, agent, kept };
-    return kept;
+    const pick = choice = { id, agent };
+    pick.kept = inTurn(() => writeField(id, { agent: agent || null })
+      .then(() => true, (e) => { pick.failed = true; warning.report(id, e); return false; }));
+    return pick.kept;
   };
 
   /** A change of a field, in its turn: whether terminumd took it. The board hears of it from terminumd. */
   const patch = (id, change) => inTurn(() => changeField(id, change));
   async function changeField(id, change) {
     try {
-      const answered = await api(`/api/tasks/${id}`, { method: "PATCH", body: change });
+      const answered = await writeField(id, change);
       if (answered.note) say(answered.note);
       return true;
     } catch (e) {
       if (e.status === 409) return moveAcross(id, change);
       if (e.status === 412) return textChanged(id, change);
-      say(e.message);
+      warning.report(id, e);
       return false;
     }
   }
@@ -313,6 +314,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     return commentAction(n, async (current) => {
       try {
         const chosen = choice?.id === t.id ? choice : null;
+        if (chosen?.failed) return say("Check the agent choice before running this task.");
         if (chosen && !await chosen.kept) return;   // refused, and said: nothing starts on the one before
         if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: chosen ? chosen.agent : t.starts_on?.id ?? t.runs_on, atOnce: !scratch }) !== true) return;
       } catch (e) { await sayRefused(e, n.prune); return; }
@@ -379,7 +381,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
 
   /** A change terminumd must take, or it throws its refusal (a dialog says it); the window shows what stands. */
   const send = async (id, change) => {
-    await api(`/api/tasks/${id}`, { method: "PATCH", body: change });
+    await writeField(id, change);
     refresh();
   };
 
@@ -444,7 +446,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     }
     if (mine !== opening) return false;
     const anew = !box.open || shown?.id !== t.id;
-    if (anew) { leads = true; attrsOpen = false; unfolded = new Set(); }
+    if (anew) { warning.clear(); leads = true; attrsOpen = false; unfolded = new Set(); }
     if (!box.open) {                              // reopening is a new press target, even for the same task,
       commentId = null;
       if (!note?.uploads) note = null;            // and its comment is read from its draft again, unless files are on their way
@@ -484,7 +486,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
       const t = await api(`/api/tasks/${id}`);
       // a newer read, or another task opened meanwhile (its read may have begun before this one): that one stays
       if (mine !== reading || shown?.id !== id) return;
-      if (!editing() && (!news || JSON.stringify(t) !== drawn)) draw(t);   // an editor opened while it was read stays
+      if (!editing() && (!news || choice?.failed || JSON.stringify(t) !== drawn)) draw(t);   // an editor opened while it was read stays
     } catch (e) { say(e.message); }
   }
 
