@@ -5,14 +5,13 @@ import { pctText, rowTitle } from "./plans.js";
 
 const span = (cls, text = "") => { const e = document.createElement("span"); e.className = cls; e.textContent = text; return e; };
 
-/** The percent; onPick(id) shows the row's session first (the pane is the shown session's). */
+/** The percent; onPick(id) shows the row's session first (the pane is the shown session's), or answers false: it is gone. */
 export function planPct(item, onPick) {
   const p = span("plpct" + (item.plan.stale ? " stale" : "") + (item.plan.partial ? " partial" : ""), pctText(item.plan));
   p.title = rowTitle(item.plan, Date.now() / 1000);
   p.addEventListener("click", (e) => {               // inside the row's button: no button of its own
     e.stopPropagation();
-    onPick(item.id);
-    document.dispatchEvent(new Event("planopen"));
+    if (onPick(item.id) !== false) document.dispatchEvent(new Event("planopen"));
   });
   return p;
 }

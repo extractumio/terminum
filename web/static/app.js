@@ -324,7 +324,7 @@ const editMenu = undoTouch({ button: $("kbdbtn"), field: $("kbd"), menu: rowMenu
 const reorder = bindReorder($("sessions"), (kind, parent, ids) => {
   if (kind === "part") orderList(ids);
   else saveOrder(send, parent, ids);
-}, () => drawNav(), rowMenu.held);                  // a layout may have come while dragging
+}, () => drawNav(), rowMenu.held);                  // a layout may have come meanwhile
 
 function pick(id) {
   const of = !narrow.matches && findItem(st.groups, id)?.item.quickOf;   // a quick shell's row: its pane, with it
@@ -348,8 +348,8 @@ const drawnGroups = () => ordered(listed(st.groups, st.sid), store.get("groupOrd
 function drawNav() {
   if (embedded) return showCurrent(findItem(st.groups, st.sid) || null);
   reminders.show(st.sid);
-  if (reorder.dragging()) return;                  // the next layout redraws it
-  renderNav($("sessions"), drawnGroups(), st.sid, $("filter").value, pick, st.collapsed, toggleGroup,
+  // under a press or a drag the list stays as it is, and is drawn when that is over (reorder.js)
+  if (!reorder.busy()) renderNav($("sessions"), drawnGroups(), st.sid, $("filter").value, (id) => (itemOf(id) ? pick(id) : false), st.collapsed, toggleGroup,
     bookmarks.sids(), tools.hostMenu, (text) => input.copySelection(text, true), tools.importTmux,
     { projects: st.projects, onClone: cloneRow, order: st.listOrder, onProjectNew: (p, last) => rowMenu.newInProject(p, last?.id),
       onGroupNew: (g, last) => (last ? cloneRow(last) : send({ t: "new", group: g.wid })), onProjectMenu: rowMenu.headMenu, onProjectRename: rowMenu.rename, onGroupMenu: rowMenu.groupMenu, onMore: rowMenu.moreTasks, agentNotice: tools.agentNotice, onReconnect: tools.reconnect });

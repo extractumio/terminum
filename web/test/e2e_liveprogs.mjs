@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { check, fills, until } from "./check.mjs";
+import { check, fills, shownPane, until } from "./check.mjs";
 import { touchTypes } from "./e2e_livetouch.mjs";
 import { watch } from "./e2e_widgetsteady.mjs";
 
@@ -37,8 +37,10 @@ async function open(page, tmux, work, name, cmd) {
   const pane = tmux("new-window", "-P", "-F", "#{pane_id}", "-n", name, "-c", work);
   const row = `#sessions .item[data-id$=":${pane}"]`;
   await page.waitForSelector(row, { timeout: 8000 });
-  await page.click(row);
-  await page.waitForTimeout(500);
+  await page.click(row);                                        // once: a second press would hide one the page lost
+  const on = await until(() => page.evaluate((s) => !!document.querySelector(`${s}.on`), row), 5000);
+  check(`real ${name}: the page shows the pane its row was pressed for`, on, on ? pane : `pressed ${pane}, shown ${await shownPane(page, { tmux, work })}: what follows is judged on another pane`);
+  await page.waitForTimeout(500);                               // its size settles
   tmux("send-keys", "-t", pane, cmd, "Enter");
   return pane;
 }

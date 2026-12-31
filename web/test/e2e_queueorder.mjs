@@ -103,13 +103,31 @@ export async function webQueueOrder(browser, name) {
       await press(3, "up");
       check("AC-169 a failed reconciliation does not poison later writes", await until(async () => (await state()).owl === expected && await rows() === expected));
 
+      // A finger's drag makes no click: the refusal, however soon after the lift, puts the order back.
+      await page.evaluate(async () => {
+        queueFixture.refuse(true); queueFixture.error.textContent = "";
+        const item = document.querySelector('#queue-test .item[data-id="API-2"]'), list = item.closest("ol"), from = item.closest("li").getBoundingClientRect(), x = from.left + from.width / 3;
+        const fire = (type, target, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 76, pointerType: "touch", button: 0, clientX: x, clientY: y }));
+        fire("pointerdown", item, from.top + from.height / 2);
+        await new Promise((done) => setTimeout(done, 450));
+        const to = document.querySelector('#queue-test .item[data-id="API-3"]').closest("li").getBoundingClientRect();
+        fire("pointermove", list, to.top + 2);
+        window.moved = [...list.querySelectorAll("li:not(.dragghost) > .item")].map((i) => i.dataset.id).join();
+        fire("pointerup", list, to.top + 2);
+      });
+      const moved = await page.evaluate(() => window.moved);
+      check("AC-169 a finger's drag refused at once leaves the order the server has", moved === "API-2,API-3,API-1"
+        && await until(async () => /Queue change refused/.test(await page.textContent("#queue-test > p")) && await rows() === expected, 3000)
+        && (await state()).calls.at(-1).ids.join() === moved, `${moved} → ${await rows()}, asked ${(await state()).calls.at(-1).ids}`);
+      await page.evaluate(() => queueFixture.refuse(false));
+
       // A task leaves while its row is dragged: stale DOM IDs still go to server validation,
       // but missing rows cannot crash optimistic rendering before the authoritative read.
       await page.evaluate(() => { queueFixture.queues.heron = [queueFixture.tasks[2], queueFixture.tasks[0], queueFixture.tasks[1]]; queueFixture.show("heron"); queueFixture.hold(true); });
       await page.evaluate(() => {
         const item = document.querySelector('#queue-test .item[data-id="API-2"]'), list = item.closest("ol");
         const from = item.closest("li").getBoundingClientRect(), x = from.left + from.width / 3;
-        const fire = (type, target, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 75, pointerType: "mouse", button: 0, clientX: x, clientY: y }));
+        const fire = (type, target, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 75, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
         fire("pointerdown", item, from.top + from.height / 2);
         fire("pointermove", list, from.top - 12);
         queueFixture.queues.heron = queueFixture.queues.heron.filter((t) => t.id !== "API-2");
