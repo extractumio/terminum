@@ -4,15 +4,20 @@
 // by its header anywhere among them (every page's). What can move carries data-drag (nav.js). A mouse drags once it moves 6 px (a
 // press that does not still clicks); a finger rests 350 ms to lift it, then drags it, or lifts
 // without moving for the row's menu; moving sooner scrolls. The element itself is the landing
-// slot (dashed, listdrag.css); a copy of it follows the pointer. Esc puts it back.
+// slot (dashed, listdrag.css); a copy of it follows the pointer. Esc puts it back. While a press or a
+// drag is on the list it is not drawn (presshold.js).
+
+import { pressHold, unpressed } from "./presshold.js";
 
 const MOVE = 6, STILL = 10, LIFT = 350, EDGE = 32;
 const FREE = ".clone, .acts, input, textarea, select, [contenteditable], .rename";   // presses that are theirs
 
-/** `done(kind, container, ids)` gets the new order; `ended()` after any drag; `held(li, x, y)`:
- *  a finger lifted a row and let go without moving (its menu). */
+/** `done(kind, container, ids)` gets the new order; `ended()` draws the list, after any drag and after a press
+ *  that kept a redraw waiting; `held(li, x, y)`: a finger lifted a row and let go without moving (its menu).
+ *  {busy()}: whether the list stays as it is for now, `ended()` then to come. */
 export function bindReorder(list, done, ended = () => {}, held = () => {}) {
   let press = null, drag = null, swallow = false, raf = 0;
+  const hold = pressHold(list, ended);
   const swallowFor = (ms) => { swallow = true; setTimeout(() => { swallow = false; }, ms); };   // the click this press ends in
   const others = (el) => [...el.parentElement.children].filter((c) => c !== el && !c.classList.contains("dragghost"));
   const target = (e) => {
@@ -69,6 +74,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     raf = requestAnimationFrame(scroll);
   }
   list.addEventListener("pointermove", (e) => {
+    if (unpressed(e)) return drag ? end(false) : clear();
     if (drag) { place(e); return; }
     if (!press || e.pointerId !== press.id) return;
     if (!press.el.isConnected) return clear();     // a new layout redrew the list under the press
@@ -89,6 +95,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     cancelAnimationFrame(raf);
     const { el, kind, ghost, start } = drag;
     drag = null;
+    hold.free();
     swallowFor(0);                                 // the click this press ends in is the drag's
     ghost.remove();
     el.classList.remove("dragging");
@@ -118,7 +125,7 @@ export function bindReorder(list, done, ended = () => {}, held = () => {}) {
     e.stopPropagation();
     end(false);
   }, true);
-  return { dragging: () => drag !== null };
+  return { busy: () => hold.held() || drag !== null };
 }
 
 /** The session list's projects and tmux groups as one list, in terminumd's `order` ("p:<id>", "g:<group>"):

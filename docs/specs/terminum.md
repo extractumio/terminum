@@ -467,6 +467,13 @@ Scenario: AC-07 happy path — an IDE's keys
   And the last 20 sessions shown are kept in this browser across reloads; a pane that is gone is skipped
   When the user presses ⌘F (the terminal shown) or ⌘B
   Then the search in the history opens with its field focused (terminum-files.md AC-56), or Files opens or closes (docked on a computer, in the terminal's place on a phone); the browser's own Back, Forward, Find and bookmarks bar do not take these keys; inside Files and View (their own frames) the editor keeps ⌘[, ⌘] and ⌘F for indent and its own search, and ⌘B does nothing there
+Scenario: AC-07 edge — the list changes under a press
+  Given a mouse or a finger pressed on a session's row, or on a button of it, on the session page or the board
+  When a layout comes before the press is lifted, or the row is gliding to a new place (AC-92)
+  Then the list stays as drawn, its glides still, until the press is over; the header and the shown session follow the layout meanwhile
+  And lifted there, a click or a tap opens the row's session, or does the button's act, as with no layout, and the keys typed next go to it; the list is drawn with the newest layout right after
+  And a row whose session closed during the press opens nothing: the shown session stays
+  And a drag's end or a touch the system took (the list scrolls) lets the list be drawn at once; a press whose lift never comes (a menu of the browser's took it) holds it until the mouse moves again with nothing pressed, and drags nothing
 Scenario: AC-07 edge — names and folders on tmux's command line
   Given a folder name holds a quote, "#(…)", "$" or a newline
   Then quoted names reach tmux as single arguments and run nothing; a name with a control character is not put on the command line: the window opens in the home folder with a note "folder name not usable: opened in ~"
@@ -1710,7 +1717,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs
 - [x] AC-05 — web/test/e2e_screen.mjs, web/test/e2e_appscreen.mjs, web/test/e2e_codex.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_sizing.py
 - [x] AC-06 — web/test/e2e_screen.mjs, web/test/e2e_progcopy.mjs, web/test/e2e_liveclip.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_core.py
-- [x] AC-07 — web/test/e2e_tmux.mjs, web/test/e2e_move.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_foot.mjs, web/test/e2e_idekeys.mjs, web/test/recent.test.mjs, scripts/e2e_core.py
+- [x] AC-07 — web/test/e2e_tmux.mjs, web/test/e2e_move.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_listpress.mjs, web/test/e2e_foot.mjs, web/test/e2e_idekeys.mjs, web/test/recent.test.mjs, scripts/e2e_core.py
 - [x] AC-09 — scripts/e2e_access.py, scripts/e2e_ws.py, web/test/e2e_signin.mjs, `node web/test/e2e_live.mjs signin` (a renewed context, delayed sign-in installation and a genuine refusal), web/test/proof.test.mjs, terminumd/src/auth/web_tests.rs, terminumd/src/auth/signin_tests.rs, terminumd/src/auth/credential_tests.rs, terminumd/src/auth/checks_tests.rs, terminumd/src/auth/websignin_tests.rs, terminumd/src/umask_tests.rs
 - [x] AC-10 — terminumd/src/auth/checks_tests.rs, scripts/e2e_access.py
 - [x] AC-12 — terminumd/src/theme_tests.rs, web/test/e2e_live.mjs, web/test/e2e_split.mjs, web/test/e2e_liveprogs.mjs

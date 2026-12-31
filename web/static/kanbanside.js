@@ -54,12 +54,12 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
   }, () => draw(true), menus.held);
 
   function draw(anew = false) {
-    if (reorder.dragging()) return;                // the next layout redraws it
+    if (reorder.busy()) { if (anew) drawn = ""; return; }   // a press or a drag is on it: drawn when that is over
     const picked = chosen(), marked = markedSessions(marks.values());
     const now = JSON.stringify([st.projects, st.listOrder, picked, [...collapsed], $("filter").value, [...marked]]);   // terminumd sends a layout only when it differs
     if (!anew && now === drawn) return;
     drawn = now;
-    renderNav(list, drawnGroups(), null, $("filter").value, openSession, collapsed, toggle, marked, tools.hostMenu, copy, tools.importTmux, {
+    renderNav(list, drawnGroups(), null, $("filter").value, (id) => (item(id) ? openSession(id) : false), collapsed, toggle, marked, tools.hostMenu, copy, tools.importTmux, {
       projects: st.projects, order: st.listOrder, onClone: clone, onProjectNew: (p, last) => menus.newInProject(p, last?.id),
       onGroupNew: (g, last) => (last ? clone(last) : send({ t: "new", group: g.wid })), onProjectMenu: menus.headMenu, onProjectRename: menus.rename,
       onGroupMenu: menus.groupMenu, onMore: menus.moreTasks, agentNotice: tools.agentNotice, onReconnect: tools.reconnect, onTask: openTask, empty: "No sessions here.",
