@@ -16,9 +16,8 @@ export async function panelForeign(context, errors) {
     const page = await context.newPage(), key = `foreign-${serial++}`;
     page.setDefaultTimeout(5000);
     page.on("pageerror", (e) => errors.push(`foreign: ${e.message}`));
-    // These checks count what one opening or one refresh asks for. A report of a change makes the panel read
-    // again, rightly (AC-61): a file just made is reported 500 ms later, one just watched at terminumd's first
-    // look, and a failed read left no etag to compare. So no such report reaches these panels.
+    // These checks count what one opening or refresh asks for. terminumd's report of a file just made or just
+    // watched rightly makes the panel read again after a failed read (AC-61), so none reaches these panels.
     await page.routeWebSocket("**/fb/api/ws", (ws) => {
       ws.connectToServer().onMessage((m) => { if (JSON.parse(m).event !== "fs-change") ws.send(m); });
     });
