@@ -1080,11 +1080,12 @@ Scenario: AC-152 failure — the projects cannot be read
 
 ```gherkin
 Scenario: AC-165 edge — two questions at once
-  Given two files dropped from Finder at once on a folder that has both names (AC-95), or two of the page's questions asked at once
+  Given two simultaneous drops from Finder, each of one file, on a folder that has both names (AC-95), or two of the page's questions asked at once
   When the first question shows
   Then the second waits behind it, unseen, and the one shown has its primary choice in focus (Keep Both; Cancel where Cancel is primary)
   When the user presses Enter
   Then only the question shown is answered (Keep Both keeps one file); the second shows then, and Esc answers it alone
+  And for the drops, whether the upload confirmation arrives before or after Esc, both outcomes are reported and only the file accepted with Enter has a new copy
   When a question comes over an open context menu of the Files panel
   Then Esc answers the question alone; the menu stays for the next key
 
