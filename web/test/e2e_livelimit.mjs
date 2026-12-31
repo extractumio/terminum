@@ -2,7 +2,7 @@
 // AC-02. At tmux's history-limit, the last frame may overlap only a redrawn spinner.
 import fs from "node:fs";
 import path from "node:path";
-import { check, shownPane, slack } from "./check.mjs";
+import { check, shownPane, slack, until } from "./check.mjs";
 
 // At 50 rows the first trim happens during the burst. The page sees the spinner
 // first, then all but one row scroll off and the spinner itself is overwritten.
@@ -87,6 +87,21 @@ export async function liveLimit(page, { tmux, work }) {
     const detail = reached && once ? "" : diagnostic(state);
     check("AC-02 the rows scrolled off at the history's limit reach the page", reached, reached ? "" : detail);
     check("AC-02 at tmux's history-limit each row that scrolled off under a redrawn row is drawn once", once, once ? "" : detail);
+    const { width, height } = page.viewportSize();
+    if (width < 1000) return;                      // a phone's pane keeps its rows as the view gets shorter
+    // the window shorter, then as it was: the rows tmux takes back from its history are no trim of it
+    const [rows, held] = ["#{pane_height}", "#{history_size}"].map((f) => () => Number(tmux("display", "-p", "-t", pane, f)));
+    const full = rows(), sizes = [];
+    try {
+      for (const h of [height - 40, height]) {
+        await page.setViewportSize({ width, height: h });
+        if (!await until(async () => (h === height ? rows() === full : rows() < full) && await page.locator("#screen .ln").count() === rows())) throw Error("AC-02 the page did not take the pane's new height");
+        sizes.push(held());
+      }
+    } finally { await page.setViewportSize({ width, height }); }
+    // it proves something only where the smaller count could be a trimmed tenth: over 90% of the limit
+    const taller = await read(), kept = sizes[1] < sizes[0] && sizes[1] > 900 && !taller.page.duplicates && !taller.page.missing.length;
+    check("AC-02 near tmux's history-limit a pane made taller draws each row once", kept, kept ? "" : `${sizes} ${diagnostic(taller)}`);
   } finally {
     if (/^%\d+$/.test(pane)) tmux("kill-window", "-t", pane);
     tmux("set", "-g", "history-limit", limit);

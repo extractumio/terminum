@@ -73,6 +73,8 @@ impl Numbering {
         let step = match self.top {
             None => Step::Reset,
             Some(_) if width != self.width => Step::Reset,
+            // a pane made taller takes as many rows back from the history at most: near the limit that count would pass for a trim
+            Some(_) if (1..=rows.len() as i64 - self.rows.len() as i64).contains(&(self.history - history)) => Step::Reset,
             Some(top) => {
                 let grown = history - self.history;
                 let trim = (limit / 10).max(1);
@@ -213,6 +215,23 @@ mod tests {
         assert_eq!(n.step(910, 80, &after, false, 1000), Step::Reset, "49 or 149: no matching row");
         assert_eq!(n.top(), Some(910));
         assert_eq!(n.step(911, 80, &after[1..], false, 1000), Step::Append { from: 910, to: 911 });
+    }
+
+    #[test]
+    fn ac02_a_taller_pane_near_the_limit_takes_rows_back_not_a_trim() {
+        let shown = |from: usize, to: usize| (from..to).map(|i| format!("row {i}")).collect::<Vec<_>>();
+        let mut n = Numbering::default();
+        n.step(943, 80, &shown(943, 991), false, 1000);
+        assert_eq!(n.step(941, 80, &shown(941, 991), false, 1000), Step::Reset, "2 rows back, not 98 scrolled off");
+        assert_eq!(n.top(), Some(941));
+        assert_eq!(n.step(943, 80, &shown(943, 991), false, 1000), Step::Append { from: 941, to: 943 }, "shorter again");
+        // taller while more rows were printed than came back: they scrolled off as ever
+        assert_eq!(n.step(946, 80, &shown(946, 996), false, 1000), Step::Append { from: 943, to: 946 });
+        // taller as a trim comes: 2 rows back, 4 printed, a tenth dropped; the rows say 2 scrolled off
+        let mut n = Numbering::default();
+        n.step(1000, 80, &shown(1000, 1048), false, 1000);
+        assert_eq!(n.step(902, 80, &shown(1002, 1052), false, 1000), Step::Append { from: 1000, to: 1002 });
+        assert_eq!(n.top(), Some(1002), "numbered on, its folds kept");
     }
 
     #[test]

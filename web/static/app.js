@@ -108,8 +108,7 @@ const view = new TermView({ term: $("term"), hist: $("hist"), screen: $("screen"
 const sizing = paneSizing({ view, send, sid: () => st.sid, coarse: touch, agent: () => itemOf(st.sid)?.agent, refit: () => view.keepBottom(syncControls), notify: (text) => toast(text, 9000),
   copied: (pick) => bookmarks.picker.program(pick) });   // a full-screen program's own selection (AC-06)
 // another pane opened: the one shown stays until the new one has this view's grid, then it is drawn at once (AC-04)
-view.onOlder = (m) => widgets.folds.add(m.folds);
-const gate = switchGate({ release: (queue, reset) => { reset(); for (const m of queue) onMessage(m); } });
+const gate = switchGate({ release: (queue, reset) => { reset(); for (const m of queue) deliver(m); } });
 const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(rows); syncControls(); }, onPage: (page) => {
   if (page.textSize) setBase(page.textSize);
   prefs.page(page);
@@ -190,6 +189,9 @@ const widgets = new Widgets({ view, files: shownFiles, openPath: (value) => open
 // none over a full-screen program, nor when settings.json turned them off
 const widgetsOn = () => !sizing.fullscreen() && settings.page().widgets !== false;
 view.onRows = (full, keep) => { if (widgetsOn()) (keep ? widgets.keepPlace(() => widgets.update(full)) : widgets.update(full)); };
+// folds go with their rows, however long those waited; a history anew (another pane, a scrollback cleared) has its own
+view.onHistory = (m) => { if (m.mode === "reset") widgets.folds.reset(); widgets.folds.add(m.folds); };
+view.onScreenFolds = (list) => widgets.folds.screen(list);
 view.onReset = () => { widgets.reset(); shownFiles.forget(); };
 // Bookmarks of a selection, with a note, kept on the Mac (AC-57)
 const alive = (id) => findItem(st.groups, id)?.item.title ?? null;
@@ -270,9 +272,9 @@ document.addEventListener("visibilitychange", syncActive);
 addEventListener("focus", syncActive);
 addEventListener("blur", () => setTimeout(syncActive, 0));   // the focus may have gone into the Files frame
 
-function onMessage(m) {
+function onMessage(m) { if (m.sid !== st.sid || !gate.take(m)) deliver(m); }   // the pane just opened, or its history anew, until its frame
+function deliver(m) {
   if (m.sid && m.sid !== st.sid) return void answer({ ...m, error: "The pane shown changed.", cancelled: true });
-  if (gate.take(m)) return;                         // the pane just opened, until its first frame
   trace.received(m);
   if (answer(m)) return;
   bookmarks.seen(m);
@@ -281,11 +283,9 @@ function onMessage(m) {
   switch (m.t) {
     case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(listed(m.groups, st.sid)); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
-    case "hist":                                    // a reset: another pane, or its scrollback cleared
-      if (m.mode === "reset") widgets.folds.reset();
-      widgets.folds.add(m.folds); view.onHist(m); break;
-    case "folds": widgets.folds.add(m.items); widgets.keepPlace(() => widgets.update(false, true)); break;   // lines that scrolled off
-    case "screen": if ("folds" in m) widgets.folds.screen(m.folds); view.onScreen(m); sizing.sync(); break;
+    case "hist": view.onHist(m); break;
+    case "folds": if (view.foldsWait(m.items)) break; widgets.folds.add(m.items); widgets.keepPlace(() => widgets.update(false, true)); break;   // lines that scrolled off
+    case "screen": view.onScreen(m); sizing.sync(); break;
     case "sized": sizing.onSized(m); break;
     case "copied": sizing.onCopied(m); break;   // what a full-screen program copied after our release (AC-06)
     case "settings": settings.apply(m); break;
