@@ -403,16 +403,14 @@ fn rate(count: usize, observations: usize) -> Option<(f64, f64)> {
 fn question_rate(s: &AgentSample) -> Option<(f64, f64)> { rate(s.questions.len(), s.tasks.len()) }
 fn fail_rate(s: &AgentSample) -> Option<(f64, f64)> { rate(s.failed.len(), s.runs) }
 fn return_rate(s: &AgentSample) -> Option<(f64, f64)> { rate(s.returned.len(), s.runs) }
-fn cost_rate(s: &AgentSample) -> Option<(f64, f64)> {
-    let priced = s.costs.len();
-    (priced >= MIN_RATE_SAMPLE && priced == s.runs).then(|| (s.spend.value / priced as f64, priced as f64))
+/// The mean of `runs` runs' `prices`, once enough of them ran and each is priced.
+fn mean(prices: &[f64], runs: usize) -> Option<(f64, f64)> {
+    let priced = prices.len();
+    (priced >= MIN_RATE_SAMPLE && priced == runs).then(|| (prices.iter().sum::<f64>() / priced as f64, priced as f64))
 }
-
+fn cost_rate(s: &AgentSample) -> Option<(f64, f64)> { mean(&s.costs, s.runs) }
 /// An agent's own `cost_rate`, held against its peers': of its paid runs alone.
-fn paid_rate(s: &AgentSample) -> Option<(f64, f64)> {
-    let priced = s.paid.len();
-    (priced >= MIN_RATE_SAMPLE && priced == s.paid_runs).then(|| (s.paid.iter().sum::<f64>() / priced as f64, priced as f64))
-}
+fn paid_rate(s: &AgentSample) -> Option<(f64, f64)> { mean(&s.paid, s.paid_runs) }
 
 const QUESTIONS: &str = "Questions reach the owner as answers of several kinds and some stay unanswered, so no weekly total holds them; owner.answer_latency and improve.operations size the owner's answering.";
 
