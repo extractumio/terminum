@@ -2,18 +2,21 @@
 //! AC-213: whether a run's list price is money its owner pays. An account with subscription limits is paid by the
 //! month, so the price of its runs is no ground for a signal, a stop or a request.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Transaction;
 
 use crate::dispatcher::{subscriptions::Readings, usageask};
 use crate::tasks::ops::{rows, sql};
 use crate::supervisor::{Evaluation, Mode, Rule, incidents, register, signals::{self, ACTIVE}};
+use crate::transcript::place;
 
 /// Who pays for a run's tokens, by the last known of its account, however old (terminum-dispatcher.md AC-168, AC-292).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Of several runs the greatest says it: `Paid` once all are, `Unread` once any is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::supervisor) enum Account {
     /// Its account has no subscription limits: each token is paid at its price.
+    #[default]
     Paid,
     Subscription,
     /// Nothing ever said: a missing input, neither judged by dollars nor taken for free.
@@ -47,11 +50,11 @@ impl Accounts {
 }
 
 fn account(readings: &Readings, host: &str, kind: &str, command: &str) -> Account {
-    let paid = command.split_whitespace().filter_map(|word| word.split_once('='))
-        .any(|(name, value)| PAID_BY.contains(&name) && !matches!(value.trim_matches(['"', '\'']), "" | "0" | "false"));
-    if paid { return Account::Paid; }
+    if place::assigned(command).any(|(name, value)| PAID_BY.contains(&name) && !matches!(value, "" | "0" | "false")) {
+        return Account::Paid;
+    }
     // A folder of its own is an account of its own, which no reading names.
-    if !crate::transcript::place::named_in(command).is_empty() { return Account::Unread; }
+    if !place::named_in(command).is_empty() { return Account::Unread; }
     match readings.limited(host, kind) {
         Some(true) => Account::Subscription,
         Some(false) => Account::Paid,
@@ -73,7 +76,7 @@ pub(in crate::supervisor) fn withdraw(tx: &Transaction, evaluation: &Evaluation)
     if !accounts.readings.any_limited() { return Ok(()); }
     for (rule, metrics) in DOLLARS {
         if !evaluation.detectors.iter().any(|d| d.rule == rule && d.mode != Mode::Off) { continue; }
-        let mut own: BTreeMap<String, BTreeSet<Account>> = BTreeMap::new();
+        let mut own: BTreeMap<String, Account> = BTreeMap::new();
         for (signal, run, host, kind, command) in rows(tx, &format!("SELECT s.fingerprint, r.id, coalesce(r.host, ''), r.kind, r.command
             FROM supervisor_signals s JOIN json_each(s.evidence) e ON json_extract(e.value, '$.table') = 'runs'
             JOIN runs r ON r.id = json_extract(e.value, '$.id')
@@ -85,9 +88,10 @@ pub(in crate::supervisor) fn withdraw(tx: &Transaction, evaluation: &Evaluation)
             (project, rule.id(), signals::encode(&metrics)?, at), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
         {
-            own.entry(signal).or_default().insert(accounts.of(&run, &host, &kind, &command));
+            let by = own.entry(signal).or_default();
+            *by = accounts.of(&run, &host, &kind, &command).max(*by);
         }
-        own.retain(|_, by| by.contains(&Account::Subscription) && !by.contains(&Account::Unread));
+        own.retain(|_, by| *by == Account::Subscription);
         for signal in own.keys() {
             tx.execute(&format!("UPDATE supervisor_signals SET state = 'resolved' WHERE fingerprint = ?1 AND {ACTIVE}"), [signal]).map_err(sql)?;
             register::withdraw(tx, project, signal, at)?;

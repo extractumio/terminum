@@ -12,13 +12,15 @@ fn home_of(agent: &str) -> (&'static str, &'static str) {
     if agent == "codex" { ("CODEX_HOME", ".codex") } else { ("CLAUDE_CONFIG_DIR", ".claude") }
 }
 
+/// The words of an agent's command line that set a variable, as names and values.
+pub fn assigned(command: &str) -> impl Iterator<Item = (&str, &str)> {
+    command.split_whitespace().filter_map(|w| w.split_once('=')).map(|(name, value)| (name, value.trim_matches(['"', '\''])))
+}
+
 /// The folders of their own the pool agents' command lines give to their agents (`CLAUDE_CONFIG_DIR=~/two claude`).
 pub fn named_in(command: &str) -> Vec<String> {
-    command.split_whitespace().filter_map(|w| {
-        let (name, value) = w.split_once('=')?;
-        let value = value.trim_matches(['"', '\'']);
-        (["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(&name) && !value.is_empty()).then(|| format!("{name}={value}"))
-    }).collect()
+    assigned(command).filter(|(name, value)| ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(name) && !value.is_empty())
+        .map(|(name, value)| format!("{name}={value}")).collect()
 }
 
 /// This machine's folders of `agent`'s own: its default, what this process's environment says, those `named` (`named_in`).

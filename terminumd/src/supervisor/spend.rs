@@ -307,7 +307,7 @@ struct AgentSample {
     spend: Sample,
     costs: Vec<f64>,
     /// Who paid for its runs: its dollars are judged where all of them are paid.
-    accounts: BTreeSet<Account>,
+    account: Account,
     runs: usize,
     evidence: Vec<Evidence>,
 }
@@ -375,7 +375,7 @@ fn samples(q: &Query<'_, '_>, typed: bool, integration: bool) -> Result<BTreeMap
         }
         for kind in &categories {
             let sample = out.get_mut(&(kind.to_string(), run.agent.clone())).expect("category has a sample");
-            sample.accounts.extend(usage.get(&run.id).map(|s| s.account));
+            sample.account = usage.get(&run.id).map_or(sample.account, |s| s.account.max(sample.account));
             sample.runs += 1;
             sample.evidence.push(Evidence::Runs(run.id.clone()));
             if categories.len() == 1 && run.total_tasks == run.tasks.len() as i64 && run.tasks.iter().all(|(_, kind)| kind.is_some())
@@ -413,8 +413,8 @@ fn bands(q: &Query<'_, '_>, typed: bool, integration: bool, metrics: &[Metric]) 
     let mut missing = samples.is_empty();
     for ((kind, agent), sample) in &samples {
         for (metric, rate, unit) in metrics {
-            if matches!(unit, Ok(Unit::Spend)) && sample.accounts.iter().any(|by| *by != Account::Paid) {
-                if sample.accounts.contains(&Account::Unread) { unavailable(&mut out, UNREAD); }
+            if matches!(unit, Ok(Unit::Spend)) && sample.account != Account::Paid {
+                if sample.account == Account::Unread { unavailable(&mut out, UNREAD); }
                 continue;
             }
             let Some((value, observations)) = rate(sample) else {
