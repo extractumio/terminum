@@ -1587,9 +1587,10 @@ Scenario: AC-297 failure — refusals, nothing written
 Scenario: AC-297 edge — the old machine's session list may miss one
   Given the old machine's tmux "terminum" mapped to host "mac": the source names its sessions only in layout.json, written within 5 s of a change and only while "restore" is on
   When layout.json names "main" and "api"
-  Then the report says "host mac lists the old machine's sessions: main, api, as layout.json names them; one made or renamed in the last seconds before the stop may be missing: compare with `tmux -L terminum list-sessions` on the old machine, add one on the new server with `terminum tmux attach <session> --host mac`" (a rehearsal copy: "before the copy"; a project scope adds "(those of removed projects left out)" after the names)
+  Then the report says "host mac lists the old machine's sessions: "main", "api", as layout.json names them; one made or renamed in the last seconds before the stop may be missing: compare with `tmux -L terminum list-sessions` on the old machine, add one on the new server with `terminum tmux attach <session> --host mac` once that host's plain `tmux` reaches them" (a rehearsal copy: "before the copy", and nothing on adding one or turning the host on; a project scope adds "(those of removed projects left out)" after the names)
   And with "restore": false in settings.json the middle part is "\"restore\" is false in settings.json, so layout.json does not follow the sessions and others may be missing"
-  And where layout.json is absent or names none of them, host "mac" is added with an empty attach list and the report says "none, layout.json names no session of it" in place of the names
+  And where layout.json is absent or names none of them, or the source has no settings.json, host "mac" is added all the same, and in place of absent names the report says "none, layout.json names no session of it" (in a project scope "… that stays")
+  And a record "mac" the source holds already stays whole, its attach list too, whether or not a kept project names it
 
 Scenario: AC-297 edge — free text names an old server
   Given a task's body that says "see tmux:local:terminum:%3"

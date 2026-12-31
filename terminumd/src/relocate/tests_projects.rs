@@ -210,6 +210,23 @@ fn ac297_keep_only_the_named_projects() {
     assert!(report.contains("tasks: ") && report.contains(" kept"), "the report names each table's kept rows: {report}");
 }
 
+/// A host the source holds a record of but no project uses is where the old machine goes: its record stays whole.
+#[test]
+fn ac297_a_kept_project_moves_to_a_host_already_recorded() {
+    let f = split("kr");
+    let recorded = json!({"ssh": ["-p", "2222", "alex@mac.example"], "attach": ["own"]});
+    let mut st = read(&f.from.join("settings.json"));
+    st["hosts"]["mac"] = recorded.clone();
+    write(&f.from.join("settings.json"), &st);
+    let layout = f.from.join("state/layout.json");
+    let mut l = read(&layout);
+    l["sessions"].as_array_mut().unwrap().remove(0);      // only the removed project's session is left in it
+    write(&layout, &l);
+    let report = run(&with(args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["local:default", "ci"]), &["API"], &[], false)).unwrap().text();
+    assert_eq!(read(&f.to.join("settings.json"))["hosts"], json!({"mac": recorded}), "{report}");
+    assert!(report.contains("host mac lists the old machine's sessions: none, layout.json names no session of it that stays; ") && !report.contains("host mac added"), "{report}");
+}
+
 #[test]
 fn ac297_drop_projects_on_the_same_machine() {
     let f = split("dp");

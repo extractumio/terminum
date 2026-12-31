@@ -255,15 +255,11 @@ pub fn run(a: &Args) -> Result<Report, String> {
     }
     let shown = files::relocate(&state, &map, &private, &mut report)?;
     files::lastlines(&src_state.join("lastlines"), &state.join("lastlines"), &map, &mut report)?;
-    home::settings(&tmp, &map, &shown, &mut report)?;
+    home::settings(&tmp, &map, &shown, a.rehearsal, &mut report)?;
     if let Some(note) = home::listed(&map, &private, &shown, &settings, a.rehearsal) {
         report.note(note);
     }
     if a.rehearsal {
-        // a copy without settings would run on the default socket: the live installation's tmux
-        if !tmp.join("settings.json").exists() {
-            crate::config::write_private(&tmp.join("settings.json"), b"{}").map_err(|e| format!("{}: {e}", tmp.display()))?;
-        }
         files::edit(&tmp, "settings.json", &mut Report::default(), |v, _| rehearsal::settings(v, &mut report))?;
         std::fs::write(tmp.join(rehearsal::MARK), format!("{}\n", rehearsal::WHY)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     }

@@ -124,7 +124,8 @@ which would point it at the live installation. A dropped host's rows, entries an
 go, but free text that mentions it (a task's body, an event, a report) and attachments stay: the report lists
 where. Sign-ins are not copied: set the password again. The report names this machine's sessions
 the new server will list. One made just before the stop, or any made while `restore` is off, may be missing: compare
-with `tmux -L terminum list-sessions` here and add it there with `terminum tmux attach <session> --host mac`. What moves and what is refused:
+with `tmux -L terminum list-sessions` here and add it there with `terminum tmux attach <session> --host mac`. The new server runs plain
+`tmux` on a host, so it reaches these sessions only once that command does there. What moves and what is refused:
 [terminum-lifecycle.md](specs/terminum-lifecycle.md) AC-297.
 
 To split an installation, make two copies from the stopped state: the new server's, keeping only the

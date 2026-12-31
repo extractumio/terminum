@@ -42,7 +42,7 @@ pub fn live_work(conn: &Connection, removed: &BTreeSet<String>) -> Result<(), St
 
 /// What the report says of a history name.
 pub fn note(name: &str) -> String {
-    format!("the old machine's sessions are history under host {name}: their messages, inputs and measures keep their rows \
+    format!("the old machine's sessions on servers no --server maps and no --drop names are history under host {name}: their messages, inputs and measures keep their rows \
         (tmux:{name}:<socket>:%N), their runs and links lose the pane, their memberships and state files' entries go; \
         no host record names {name} and none of them is restored. A run continued later resumes in its folder on this \
         machine, so copy its agent's conversation with the project; a host added later as {name} reaches its `default` socket only")

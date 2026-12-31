@@ -134,9 +134,10 @@ def busy_copy(a, to, *args):
         stop.set()
         writer.join(60)
     check("AC-297 a rehearsal copy is made from a running source while it writes", p.returncode == 0 and "as a rehearsal copy" in out and len(made) > 1, [out, len(made)])
-    kept = rows(os.path.join(a.app, "kanban.sqlite"), "SELECT COUNT(*) FROM tasks WHERE title LIKE 'busy %'")
+    kept, after = rows(os.path.join(a.app, "kanban.sqlite"), "SELECT COUNT(*) FROM tasks WHERE title LIKE 'busy %'"), sorted(os.listdir(a.app))
+    own_new = {"links", "mac-id"}      # A's own, made when its host's link comes up: during the copy on a slow machine (TERM-1567)
     check("AC-297 the source keeps every write made during the copy, its store whole, its files as they were, and answers",
-          all(made) and kept == [len(made)] and source_whole(a) and sorted(os.listdir(a.app)) == before, [kept, len(made), before, sorted(os.listdir(a.app))])
+          all(made) and kept == [len(made)] and source_whole(a) and set(before) <= set(after) and set(after) - set(before) <= own_new, [kept, len(made), before, after])
 
 
 def inodes(db):
@@ -172,28 +173,29 @@ def restart_during_copy(a, to):
     shutil.rmtree(to, ignore_errors=True)               # a copy of the large store, no longer needed
 
 
-def held_tmux(t):
-    """`t`'s first look for sessions waits until the file returned exists (30 s at most): terminumd answers before it
-    has looked at its tmux, and this keeps it there."""
-    held, go, wrapper = (os.path.join(t.root, n) for n in ("held", "go", "held-tmux"))
+def tmux_through(t, wrapper, first):
+    """`t` runs tmux only through the script `wrapper`, which runs the shell line `first` before the real one."""
     with open(wrapper, "w") as f:
-        f.write(f'#!/bin/sh\ncase "$*" in *list-sessions*) if mkdir {shlex.quote(held)} 2>/dev/null; then i=0\n'
-                f'while [ ! -e {shlex.quote(go)} ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; fi;; esac\n'
-                f'exec {shlex.quote(shutil.which("tmux"))} "$@"\n')
+        f.write(f'#!/bin/sh\n{first}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
     os.chmod(wrapper, 0o700)
     t.env["TM_TMUX"] = wrapper
-    return go
+
+
+def held_tmux(t):
+    """`t`'s first look for sessions waits until the second file returned exists (30 s at most); the first one says it
+    waits. terminumd answers before it has looked at its tmux: this keeps it there."""
+    held, go = (os.path.join(t.root, n) for n in ("held", "go"))
+    tmux_through(t, os.path.join(t.root, "held-tmux"), f'case "$*" in *list-sessions*) if mkdir {shlex.quote(held)} 2>/dev/null; then i=0; '
+                 f'while [ ! -e {shlex.quote(go)} ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; fi;; esac')
+    return held, go
 
 
 def logging_tmux(t):
     """`t` runs tmux only through a wrapper that logs each command line first; the log's path."""
     folder, log = os.path.join(t.root, "bin"), os.path.join(t.root, "tmux-commands")
     os.makedirs(folder)
-    wrapper = os.path.join(folder, "tmux")
-    with open(wrapper, "w") as f:
-        f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(log)}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
-    os.chmod(wrapper, 0o700)
-    t.env.update(TM_TMUX=wrapper, PATH=folder + os.pathsep + t.env.get("PATH", ""))
+    tmux_through(t, os.path.join(folder, "tmux"), f'printf "%s\\n" "$*" >> {shlex.quote(log)}')
+    t.env["PATH"] = folder + os.pathsep + t.env.get("PATH", "")
     return log
 
 
@@ -325,13 +327,13 @@ def main():
         tmux_on(SOCK_H, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-c", a.root)
         a.through_fake_ssh(os.path.join(a.root, "hosthome"), SOCK_H, os.path.join(a.root, "ssh-pids"))
         os.makedirs(os.path.join(a.root, "hosthome"))
-        go = held_tmux(a)
+        held, go = held_tmux(a)
         a.start()
-        early = names(SOCK_A)
+        early = [wait_for(lambda: os.path.exists(held), bool, 20, last=True), names(SOCK_A)]
         threading.Timer(1, lambda: open(go, "w").close()).start()   # past the moment a session not waiting for "main" would be made
         # A makes "main" only where no tmux server runs: "api" made before it would be the server's first, and "main" never come
         first = wait_for(lambda: names(SOCK_A), bool, 20, last=True)
-        check("AC-297 setup: A answers before it has a session, then makes its own main", early == [] and first == ["main"], [early, first])
+        check("AC-297 setup: A answers before it has looked at its tmux, then makes its own main", early == [True, []] and first == ["main"], [early, first])
         tmux_on(SOCK_A, "new-session", "-d", "-s", "api", "-c", a.root)
         st, body = unix_request(a.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
         check("AC-297 setup: A has host devbox", st == 200, body)
@@ -366,7 +368,7 @@ def main():
         check("AC-297 relocate moves the stopped state and says its counts and the sign-in", rc == 0 and "project_members.pane_key: 2 rewritten" in out
               and "Sign in again" in out and "signins.json" in out, out)
         said = re.search(r"host mac lists the old machine's sessions: (.*), as layout.json names them; one made or renamed", out)
-        check("AC-297 relocate names the old machine's sessions it lists and says which may be missing", said and {"main", "api"} <= set(said[1].split(", ")), out)
+        check("AC-297 relocate names the old machine's sessions it lists and says which may be missing", said and {"main", "api"} <= set(json.loads(f"[{said[1]}]")), out)
         k_mac, k_here = k_api.replace(f"tmux:local:{SOCK_A}:", "tmux:mac:default:"), k_work.replace("tmux:devbox:default:", f"tmux:local:{SOCK_H}:")
         settings_path = os.path.join(new_home, "settings.json")
         moved = json.load(open(settings_path))
