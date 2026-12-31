@@ -15,6 +15,16 @@ pub fn host_socket(settings: &Value, host: &str) -> String {
     settings["hosts"][host]["socket"].as_str().unwrap_or("default").to_string()
 }
 
+/// Names as the report writes them: quoted, control characters escaped.
+fn quoted<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    names.into_iter().map(|n| json!(n).to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether settings.json takes session `name` in an attach list: one it refuses would cost the whole list.
+fn listable(name: &&String) -> bool {
+    crate::tmux::args::check_session_name(name).is_ok()
+}
+
 /// Adds `names` to the list at `v` (an array of session names), each once.
 fn add(v: &mut Value, names: impl IntoIterator<Item = String>) {
     let mut list: Vec<Value> = v.as_array().cloned().unwrap_or_default();
@@ -85,6 +95,10 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, rehearsal: bool, n: &
     }
     for (id, names) in to_host {
         let Some((host, socket)) = split_id(&id) else { continue };
+        let (names, refused): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| listable(&n));
+        if !refused.is_empty() {
+            notes.push(format!("not listed on {id}, terminum takes no such session name: {}", quoted(&refused)));
+        }
         if host == LOCAL {
             add(attach.entry(socket.to_string()).or_insert(json!([])), names);
             continue;
@@ -115,11 +129,11 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, rehearsal: bool, n: &
 pub fn listed(map: &Map, private: &str, shown: &Shown, settings: &Value, rehearsal: bool) -> Option<String> {
     let Fate::To(new) = map.server(private) else { return None };
     let (host, socket) = (split_id(&new)?.0, split_id(private)?.1);
-    let names: Vec<String> = shown.iter().filter(|(id, _)| *id == new).flat_map(|(_, names)| names).map(|n| format!("{n:?}")).collect();
+    let names: Vec<String> = shown.iter().filter(|(id, _)| *id == new).flat_map(|(_, names)| names).filter(listable).cloned().collect();
     let list = match (names.is_empty(), map.scoped()) {
         (true, false) => "none, layout.json names no session of it".to_string(),
         (true, true) => "none, layout.json names no session of it that stays".to_string(),
-        (false, scoped) => format!("{}, as layout.json names them{}", names.join(", "), if scoped { " (those of removed projects left out)" } else { "" }),
+        (false, scoped) => format!("{}, as layout.json names them{}", quoted(&names), if scoped { " (those of removed projects left out)" } else { "" }),
     };
     let missing = if settings["restore"] == false {
         "\"restore\" is false in settings.json, so layout.json does not follow the sessions and others may be missing".to_string()

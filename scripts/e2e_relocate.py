@@ -322,15 +322,16 @@ def main():
     b = Terminumd(free_port(), SOCK_B)
     c = Terminumd(free_port(), "")
     ends = [a, b, c]
+    held, go = held_tmux(a)
+    release = threading.Timer(1, lambda: open(go, "w").close())   # past the moment a session not waiting for "main" would be made
     try:
         end_tmux(SOCK_H)
         tmux_on(SOCK_H, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-c", a.root)
         a.through_fake_ssh(os.path.join(a.root, "hosthome"), SOCK_H, os.path.join(a.root, "ssh-pids"))
         os.makedirs(os.path.join(a.root, "hosthome"))
-        held, go = held_tmux(a)
         a.start()
         early = [wait_for(lambda: os.path.exists(held), bool, 20, last=True), names(SOCK_A)]
-        threading.Timer(1, lambda: open(go, "w").close()).start()   # past the moment a session not waiting for "main" would be made
+        release.start()
         # A makes "main" only where no tmux server runs: "api" made before it would be the server's first, and "main" never come
         first = wait_for(lambda: names(SOCK_A), bool, 20, last=True)
         check("AC-297 setup: A answers before it has looked at its tmux, then makes its own main", early == [True, []] and first == ["main"], [early, first])
@@ -439,6 +440,8 @@ def main():
         check("AC-297 the rehearsal copy holds no open run and no project with Auto-Dispatcher on",
               set(rows(cdb, "SELECT state FROM runs")) <= {"left", "closed"} and rows(cdb, "SELECT COUNT(*) FROM projects WHERE auto_on = 1") == [0], rows(cdb, "SELECT state FROM runs"))
     finally:
+        release.cancel()
+        open(go, "w").close()                          # a run that ended before the release leaves no wrapper waiting
         for t in ends:
             t.cleanup()
         end_tmux(SOCK_H)

@@ -230,6 +230,18 @@ fn ac297_what_the_session_list_may_miss_is_said() {
     });
     assert_eq!(mac, record(json!([])), "its host is added: the moved panes' keys name it");
     assert!(report.contains(&format!("{none}; {unkept}: {HOW}")), "{report}");
+    // one name settings.json refuses would cost the whole list when terminumd reads it
+    let long = "x".repeat(101);
+    let (mac, report) = edited("l6", false, &|from| {
+        let mut l = read(&from.join("state/layout.json"));
+        l["sessions"] = json!([{"name": "main"}, {"name": long}, {"name": "caf\u{e9}\u{a0}\"api\", x"}]);
+        write(&from.join("state/layout.json"), &l);
+    });
+    assert_eq!(mac, record(json!(["main", "caf\u{e9}\u{a0}\"api\", x"])));
+    let (loaded, bad) = crate::settings::parse(&json!({"hosts": {"mac": mac}}).to_string());
+    assert!(bad.is_empty() && loaded.hosts["mac"]["attach"].as_array().unwrap().len() == 2, "terminumd reads the list whole: {bad:?}");
+    assert!(report.contains(&format!("not listed on mac:default, terminum takes no such session name: \"{long}\"")), "{report}");
+    assert!(report.contains("sessions: \"main\", \"caf\u{e9}\u{a0}\\\"api\\\", x\", as layout.json names them; "), "the names are JSON strings: {report}");
     // a source never configured: no settings.json either
     for (tag, rehearsal, names) in [("l4", false, json!(["main", "api"])), ("l5", true, json!([]))] {
         let (mac, report) = edited(tag, rehearsal, &|from| {
@@ -259,6 +271,16 @@ fn ac297_refusals_write_nothing() {
     check(&args(&f, &["local:terminum=mac:terminum"], &["local:default", "ci", "devbox"]), "on socket default");
     check(&args(&f, &["local:terminum=devbox:default"], &["local:default", "ci"]), "already names devbox:default");
     check(&args(&f, &["local:terminum=mac:default", "local:default=mac:default"], &[]), "two servers map to mac:default");
+    check(&args(&f, &[&format!("local:terminum={}:default", "m".repeat(33))], &["local:default", "ci"]), "not a host name");
+    // terminumd reads no settings.json over 64 KB: adding the host takes this one past it
+    let settings = std::fs::read(f.from.join("settings.json")).unwrap();
+    let mut st = read(&f.from.join("settings.json"));
+    st["themes"]["hosts"]["pad"] = json!("");
+    st["themes"]["hosts"]["pad"] = json!("x".repeat(64 * 1024 - st.to_string().len()));
+    write(&f.from.join("settings.json"), &st);
+    assert!(crate::settings::read_capped(&f.from.join("settings.json")).is_ok(), "the source's is read");
+    check(&args(&f, &["local:terminum=mac:default"], &["local:default"]), "the copy's settings.json: larger than 64 KB, not read");
+    std::fs::write(f.from.join("settings.json"), settings).unwrap();
     for inside in [f.from.join("x"), f.from.join("sessions/x"), f.from.join("state/../x")] {
         let err = run(&Args { to: inside.clone(), ..moved(&f) }).unwrap_err();
         assert!(err.contains("hold one another: write the new home outside the source"), "{err}");

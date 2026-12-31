@@ -246,7 +246,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
         (seen, scope)
     };
     if let Some(name) = &a.history {
-        report.note(history::note(name));
+        report.note(history::note(name, &map.host(LOCAL)));
     }
     store::relocate(&state.join(STORE), &map, scope.as_ref(), a.rehearsal, &mut report)?;
     if let Some(scope) = &scope {
@@ -263,6 +263,8 @@ pub fn run(a: &Args) -> Result<Report, String> {
         files::edit(&tmp, "settings.json", &mut Report::default(), |v, _| rehearsal::settings(v, &mut report))?;
         std::fs::write(tmp.join(rehearsal::MARK), format!("{}\n", rehearsal::WHY)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     }
+    // a file terminumd would not read is not published: it would run on the defaults, a rehearsal copy on the live tmux
+    crate::settings::read_capped(&tmp.join("settings.json")).map_err(|e| format!("the copy's settings.json: {e}"))?;
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
     let dropped: BTreeSet<String> = gone.iter().filter(|id| matches!(map.server(id), Fate::Drop)).cloned().collect();
@@ -279,7 +281,7 @@ fn scoped(conn: &rusqlite::Connection, a: &Args, map: &mut Map, hosts: BTreeSet<
     let Some(mut scope) = projects::scope(conn, &a.keep_projects, &a.drop_projects)? else { return Ok(None) };
     projects::count(conn, &mut scope, report)?;
     let panes = projects::panes(conn, &scope)?;
-    let unused = projects::unused_hosts(conn, &scope, &panes, hosts, |h| map.names_host(h))?;
+    let unused = projects::unused_hosts(conn, &scope, &panes, hosts, |h| map.names_host(h) || map.host(LOCAL) == Fate::To(h.to_string()))?;
     if !unused.is_empty() && scope.keep {
         report.note(format!("hosts no kept project, agent or pane names are dropped with their records: {}", unused.join(", ")));
         map.drop_hosts(unused);

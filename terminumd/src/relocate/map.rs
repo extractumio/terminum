@@ -93,6 +93,9 @@ impl Map {
         for pair in servers {
             let (old, new) = pair.split_once('=').ok_or_else(|| format!("--server {pair:?}: OLD=NEW, as local:terminum=devbox:terminum"))?;
             let (old, new) = (id_of(old)?, id_of(new)?);
+            if name(&new) != LOCAL {
+                crate::hosts::recipe::name_ok(name(&new)).map_err(|e| format!("--server {pair}: {e}"))?;
+            }
             if m.servers.contains_key(&old) || m.dropped_hosts.contains(name(&old)) {
                 return Err(format!("{old} is named twice"));
             }
@@ -110,7 +113,7 @@ impl Map {
             }
             m.servers.insert(old, Some(new));
         }
-        if let Some(h) = history.filter(|h| m.names_host(h)) {
+        if let Some(h) = history.filter(|h| m.names_host(h) || targets.iter().any(|t| name(t) == *h)) {
             return Err(format!("--history {h}: the map names host {h}: name the old machine by a name no host has"));
         }
         for t in &targets {
@@ -129,9 +132,9 @@ impl Map {
         self.dropped_hosts.extend(hosts);
     }
 
-    /// Whether host `host` is named by the user's map: an old server's, a new one's (its record stays) or a dropped one.
+    /// Whether host `host` is named by the user's map, as an old server's or a dropped one.
     pub fn names_host(&self, host: &str) -> bool {
-        self.dropped_hosts.contains(host) || self.servers.iter().flat_map(|(old, new)| [Some(old), new.as_ref()]).flatten().any(|id| name(id) == host)
+        self.dropped_hosts.contains(host) || self.servers.keys().any(|id| name(id) == host)
     }
 
     /// Whether the old machine's own NULL or `local` stays the server's own machine for runs that were there: no
