@@ -122,8 +122,9 @@ def main():
         check("AC-40 actual cursor module counts a😀b as three editing characters",
               movement["from"] == {"row": 0, "col": 3} and movement["keys"] == "\x1b[D" * 2)
         shown = insert_before_emoji(capture, lambda data: ws.send({"t": "in", "data": data}), movement["keys"])
+        ok = printed(shown)
         check("AC-40 two generated Left keys insert before an emoji in real bash/readline",
-              printed(shown), "" if printed(shown) else repr(shown.strip()))
+              ok, "" if ok else repr(shown.strip()))
     except (AssertionError, subprocess.SubprocessError) as e:
         check("Private live typing scenario", False, e)
     finally:
