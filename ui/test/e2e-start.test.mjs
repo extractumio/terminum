@@ -20,9 +20,9 @@ server().listen(process.env.TM_APP_DIR + "/terminumd.sock");
 `, { mode: 0o755 });
 fs.writeFileSync(PLAYWRIGHT_CORE, `
 const reach = (step, value) => { if (step === process.env.TM_TEST_FAILS_AT) throw new Error(step + ": Target crashed"); return value; };
-const page = { on() {}, evaluate: async () => {}, goto: async (url) => reach(url.includes("/fb/") ? "first load" : "sign-in") };
+const page = { on() {}, route: async () => {}, evaluate: async () => {}, goto: async (url) => reach(url.includes("/fb/") ? "first load" : "sign-in") };
 const context = { newPage: async () => reach("first page", page) };
-export const chromium = { launch: async () => reach("launch", { newContext: async () => context }) };
+export const chromium = { launch: async () => reach("launch", { newContext: async () => context, newPage: context.newPage, close: async () => {} }) };
 `);
 
 /** The panel suite's run under the guard with `env`; the guard and a clean end say nothing on stderr. */

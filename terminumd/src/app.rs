@@ -129,18 +129,3 @@ pub struct App {
 }
 
 pub type Shared = Arc<App>;
-
-impl App {
-    /// Watch what the pages show: the Files panels' roots, expanded folders and open tabs,
-    /// here or through a host's agent.
-    pub fn refresh_watch(&self) {
-        let panes = self.web_panes.keys().into_iter().map(|k| (crate::watch_web::host_of(&k), self.store.get(&k, None))).collect();
-        let (local, remote) = crate::watch_web::plan(panes);
-        for (h, r) in remote {
-            crate::remote::watch(&self.remotes, &h, r.root, r.expanded, r.files);
-        }
-        if let Some(w) = &self.files.watcher {
-            w.set(local);
-        }
-    }
-}

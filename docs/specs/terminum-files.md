@@ -384,6 +384,19 @@ Scenario: AC-61 happy path — new file, clean tab reloads, dirty tab asks
   When another program runs "touch src/new.rs" and edits "app.py"
   Then within 1 s "new.rs" appears sorted and the tab shows the new content keeping its scroll; a dirty tab shows "Changed on disk" with "Reload" and "Keep mine"
 
+Scenario: AC-61 edge — a View without a Files panel
+  Given a standalone or embedded View has tabs open and no Files panel watches their folders
+  When another program edits or deletes a file
+  Then clean text refreshes, a deletion shows "Deleted on disk", and a dirty document keeps its edits with the relevant banner
+  And a change received while the file is loading is checked after the read
+  When the user opens, switches or closes tabs
+  Then the View watches its current files on their own host, independently of other windows, without saving a workspace
+  When the page parks the View, its last tab closes or its socket ends
+  Then its subscription goes away and other panels and Views keep theirs
+  When the View resumes or reconnects
+  Then it subscribes again and checks for changes missed meanwhile
+  And up to 64 Views subscribe at once, each to 64 files within a 16 KiB message, active file first, with a warning at overflow
+
 Scenario: AC-61 edge — a failed watch, bursts and stale listings
   Given installing a filesystem watch failed temporarily
   When the same folder is requested again after the cause clears
@@ -799,7 +812,6 @@ A crash never leaves a half-written file.
 | AC-51 | The badge shows only `tmux` or `remote`: never "GONE" or the program's name. Nothing sends `stale` or `note`, so "cwd unavailable — showing last known" never shows. A gone folder shows its error row in the tree instead. | `ui/src/main.ts:151`, `ui/src/main.ts:162`, `terminumd/src/panel_api.rs:34` |
 | AC-51 | `web/test/e2e_files.mjs`, named as the measure of "p95 < 1 s over 20 cds", does not exist; only a single wait with a budget checks it. | `ui/test/e2e_panel.mjs:54` |
 | AC-52 | j and k do not move the selection; ↓ and ↑ do. | `ui/src/tree-input.ts:102` |
-| AC-61 | Standalone View files have no watch subscription of their own: refresh depends on a Panel watching their parent, and workspace-based metadata reconciliation does not include their tabs. | `ui/src/main.ts:startViewer`, `ui/src/main.ts:stream.open`, `terminumd/src/app.rs:refresh_watch` |
 | AC-62 | ⌥W, ⌃Tab and `/` work but no test presses them. | `ui/src/main.ts` (the keydown handler) |
 | AC-63 | "10 of 500,000" is not shown: a filtered folder shows its rows and no count. The 500 ms budget is not measured: `scripts/bench_ls.sh` sends no filter. | `ui/src/tree-rows.ts:60`, `scripts/bench_ls.sh:19` |
 | AC-65 | ⌘⇧. is not bound: only the eye button toggles. A selected item that becomes hidden leaves the selection; the selection does not move to its parent. | `ui/src/main.ts` (`$("hidden").onclick`), `ui/src/tree.ts` (`setShowHidden`) |
@@ -836,7 +848,7 @@ All `/fb/api/*` need the sign-in header (`terminum.md` AC-09), a remote host's i
 | `PUT /api/watch` | `{root, expanded, files}`: the folders and open files the Mac asks its host's Agent to watch | AC-61 |
 | `GET/PUT /api/prefs` | `{hidden, split, sort}` | AC-52, AC-65, AC-70 |
 | `GET /api/state?host` | the build, `unsaved` (the last failed write of workspaces.json, or null) and a host's files offer | AC-71, `terminum-remote.md` AC-83 |
-| `GET /api/ws` | the panel's socket: `{"event","data"}` frames `state`, `fs-change {host, dirs, files, moved}`, `workspace {key, rev, by}`, `rescan {host}`, `host {host}` (a host's files offer changed: read `/api/state` again) and `unsaved {error}` (workspaces.json not written, or written again: null) | AC-61, AC-71 |
+| `GET /api/ws` | a View sends `{host, files}` to replace its subscription (empty host for local files, empty file list to stop), `view-error` carries a refusal. The panel's socket sends `{"event","data"}` frames `state`, `fs-change {host, dirs, files, moved}`, `workspace {key, rev, by}`, `rescan {host}`, `host {host}` (a host's files offer changed: read `/api/state` again) and `unsaved {error}` (workspaces.json not written, or written again: null) | AC-61, AC-71 |
 
 Example:
 
@@ -927,7 +939,7 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `ui/test/tree-edit.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test ops`
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
-- [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
+- [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_view_watch.mjs` (isolated Views, Chromium and WebKit), `cargo test watch_web`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
 - [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-63 — `ui/test/e2e_panel.mjs`, `cargo test listing`
 - [x] AC-64 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/pcm.test.mjs`, `web/test/e2e_liveview.mjs`, `cargo test midi`, `cargo test raw_body`

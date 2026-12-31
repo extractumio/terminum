@@ -21,7 +21,39 @@ export class Stream {
   private delay = 250;
   private gen = 0;  // a connect() whose proof returns after a newer one or a close opens nothing
 
+  private sent = "";
+  private omitted = 0;
+
   constructor(private host: StreamHost) {}
+
+  /** One snapshot per change on this socket. A large View keeps the active tab first. */
+  watch(host: string | null, tabs: { path: string }[], active: number | null) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const utf8 = new TextEncoder();
+    const snapshot = { host: host ?? "", files: [] as string[] };
+    let bytes = utf8.encode(JSON.stringify(snapshot)).length;
+    const candidates = tabs.slice(0, 64);
+    if (active != null && active > 0 && tabs[active]) {
+      candidates.splice(active, 1);
+      candidates.unshift(tabs[active]);
+      candidates.length = Math.min(64, candidates.length);
+    }
+    const files = snapshot.files;
+    for (const { path } of candidates) {
+      bytes += utf8.encode(JSON.stringify(path)).length + (files.length ? 1 : 0);
+      if (bytes > 16 * 1024) break;
+      files.push(path);
+    }
+    // A tab switch that keeps the same files needs no new watch plan.
+    files.sort();
+    const text = JSON.stringify(files.length ? snapshot : { host: "", files });
+    if (this.sent !== text) { ws.send(text); this.sent = text; }
+    const omitted = tabs.length - files.length;
+    if (omitted && this.omitted !== omitted) this.host.on["view-error"]?.(
+      `Following changes in ${files.length} of ${tabs.length} tabs. Close tabs to follow them all.`);
+    this.omitted = omitted;
+  }
 
   async connect() {
     const gen = ++this.gen;
@@ -30,6 +62,7 @@ export class Stream {
     if (gen !== this.gen) return;
     const ws = (this.ws = new WebSocket(socketUrl(), socketProtocols()));
     ws.onmessage = (m) => {
+      if (this.ws !== ws) return;
       this.delay = 250; // reset only once terminumd sends: one that accepts and closes is not hammered
       const { event, data } = JSON.parse(m.data as string);
       this.host.on[event]?.(data);
@@ -40,7 +73,7 @@ export class Stream {
       forgetProof();
       this.lost(false);
     };
-    ws.onopen = () => this.host.open();
+    ws.onopen = () => { if (this.ws === ws) { this.sent = ""; this.omitted = 0; this.host.open(); } };
   }
 
   /** Stop listening; nothing reconnects until connect() is called. */

@@ -11,6 +11,7 @@ export interface Doc {
   file?: FileView;
   error?: string;
   loading?: Promise<void>;
+  checkAfterLoad?: boolean;
   state?: EditorState;
   saved?: Text;                    // document as last loaded or saved
   dirty: boolean;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Browser end-to-end checks of the Files panel against a private terminumd and a private tmux
 // server (e2e_harness.mjs): signs in as `terminum open` does, opens the panel at /fb/ pinned to
-// a pane as the page names it, drives it with Playwright (Chromium), and changes files on disk
+// a pane as the page names it, drives it with Playwright (Chromium and WebKit), and changes files on disk
 // behind its back.
 //
 //   node test/e2e_panel.mjs            (from ui/; needs `npm run build` and terminumd built)
 //
-// Needs a browser once: npx playwright-core install chromium-headless-shell
+// Install browsers once with npx playwright-core install chromium webkit
 
 import fs from "node:fs";
 import http from "node:http";
@@ -27,10 +27,11 @@ import { panelForeign } from "./e2e_panel_foreign.mjs";
 import { panelRaces } from "./e2e_panel_races.mjs";
 import { NO_SIGNALS } from "./process-stop.mjs";
 import { watchDiagnostics } from "./e2e_watch.mjs";
-
+import { viewWatches } from "./e2e_view_watch.mjs";
 // playwright-core is a devDependency; PLAYWRIGHT_CORE may point at another copy
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
 
+await viewWatches();
 const browser = await chromium.launch(NO_SIGNALS);   // signals end the run through the harness's cleanup
 const context = await browser.newContext({ viewport: { width: 520, height: 900 } });
 const page = await context.newPage();

@@ -9,8 +9,8 @@ helper removed. Exits non-zero when a check fails.
 
     python3 scripts/e2e_remote.py      (needs terminumd built: cd terminumd && cargo build)
 """
-import json
 import contextlib
+import json
 import os
 import shutil
 import signal
@@ -20,10 +20,25 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from e2e_ws import Terminumd, check, host_group, results, summary, unix_request, wait_layout  # noqa: E402
+from e2e_ws import Terminumd, WS, check, host_group, results, summary, unix_request, wait_layout  # noqa: E402
 from testrun import free_port, own  # noqa: E402
 
 PORT, LOCAL_SOCKET, REMOTE_SOCKET = free_port(), own("tm-test-rlocal"), own("tm-test-remote")
+
+
+def view_watch(t, secret, path, original, edit):
+    """AC-61: a View alone subscribes to this host, even if its folder exists locally too."""
+    def stamp(m):
+        if m.get("event") == "fs-change":
+            return next((f["etag"] for f in m["data"]["files"] if f["path"] == path), None)
+
+    with contextlib.closing(WS(t.port, path="/fb/api/ws", protocols=["tm", secret])) as view:
+        view.send({"host": "devbox", "files": [path]})
+        initial = view.until(lambda m: stamp(m) == original)
+        edit()
+        update = view.until(lambda m: stamp(m) and stamp(m) != original)
+        check("AC-61 an isolated View gets the host's initial stamp and a subsequent edit from the host alone",
+              all(m and m["data"].get("host") == "devbox" for m in (initial, update)))
 
 
 def api(t, secret, path, host=None, method="GET", body=None, headers=None):
@@ -319,6 +334,9 @@ def main():
         check("AC-82 a host's folder is listed through its agent", st == 200 and "notes.md" in names, names)
         st, body = api(t, secret, f"/fb/api/file?path={remote_home}/notes.md", host="devbox")
         check("AC-82 a host's file is read through its agent", st == 200 and body.get("text") == "# on the host\n", body)
+
+        path = os.path.join(remote_home, "notes.md")
+        view_watch(t, secret, path, body["etag"], lambda: os.utime(path, ns=(time.time_ns(), time.time_ns() + 2_000_000_000)))
         for name, want in (("shot.png", "image/png"), ("mark.svg", "image/svg+xml")):
             got = raw(t, secret, f"/fb/api/raw?path={remote_home}/{name}", host="devbox")
             check(f"AC-82 a host's picture {name} is read through its agent with the sign-in in the header, typed by terminumd from its name under the sandbox policy",

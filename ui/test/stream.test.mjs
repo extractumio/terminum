@@ -21,6 +21,7 @@ globalThis.window = { setTimeout: (fn, ms) => timers.push({ fn, ms }) };
 globalThis.clearTimeout = () => {};
 // a browser fires onclose later than close(); firing it at once is enough for these checks
 globalThis.WebSocket = class {
+  static OPEN = 1;
   constructor(url, protocols) { this.url = url; this.protocols = protocols; this.closed = false; sockets.push(this); }
   close() { this.closed = true; this.onclose?.(); }
 };
@@ -83,4 +84,61 @@ test("closed by the panel: no reconnect", async () => {
   assert.equal(open(), 0);
   assert.equal(seen.lost, 0);
   assert.equal(timers.length, 0);
+});
+
+test("AC-61 a View replaces its host and file list once per change and per socket", async () => {
+  const { s, seen } = fresh();
+  const tabs = [{ path: "/a" }, { path: "/b" }];
+  const sent = [];
+  const start = async () => {
+    void s.connect(); await prove();
+    const ws = sockets.at(-1);
+    ws.readyState = 1;
+    ws.send = data => sent.push(JSON.parse(data));
+    ws.onopen();
+    return ws;
+  };
+  const old = await start();
+  s.watch(null, tabs, 0);
+  s.watch(null, tabs, 1);
+  s.watch("devbox.example", tabs, 1);
+  s.close();
+  s.watch(null, [], null);
+  await start();
+  old.onopen();
+  old.onmessage({ data: JSON.stringify({ event: "state", data: {} }) });
+  assert.equal(seen.open, 2);
+  assert.deepEqual(seen.events, []);
+  s.watch("devbox.example", tabs, 1);
+  s.watch(null, [], null);
+  assert.deepEqual(sent, [
+    { host: "", files: ["/a", "/b"] },
+    { host: "devbox.example", files: ["/a", "/b"] },
+    { host: "devbox.example", files: ["/a", "/b"] },
+    { host: "", files: [] },
+  ]);
+});
+
+test("AC-61 bounds both tab count and UTF-8 bytes, announces overflow and prioritizes the active tab", async () => {
+  const warnings = [], sent = [];
+  fresh();
+  const s = new Stream({ on: { "view-error": why => warnings.push(why) }, open() {} });
+  void s.connect(); await prove();
+  Object.assign(sockets[0], { readyState: 1, send: data => sent.push(data) });
+  sockets[0].onopen();
+  for (const prefix of ["", "行".repeat(300)]) {
+    const tabs = Array.from({ length: 68 }, (_, i) => ({ path: "/" + prefix + i }));
+    s.watch(null, tabs, 67);
+    const data = sent.at(-1);
+    assert.ok(Buffer.byteLength(data) <= 16 * 1024);
+    const { files } = JSON.parse(data);
+    assert.ok(files.includes(tabs[67].path));
+    assert.ok(prefix ? files.length < 64 : files.length === 64);
+  }
+  assert.equal(warnings.length, 2);
+  const tabs = Array.from({ length: 64 }, (_, i) => ({ path: "/" + i }));
+  s.watch(null, tabs, 0);
+  s.watch(null, [...tabs, { path: "/extra" }], 0);
+  assert.equal(sent.length, 3);
+  assert.equal(warnings.length, 3);
 });
