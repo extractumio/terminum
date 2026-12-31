@@ -8,10 +8,10 @@ use super::{DAY, Evaluation, Finding, Mode, Rule, SCHEMA, Window, engine_tests::
     measure_detector, nudges, report_rules_tests::acknowledge, runaway, signals};
 
 /// gpt-6-sol's output price is $10 a million tokens.
-const DOLLAR: i64 = 100_000;
+pub(super) const DOLLAR: i64 = 100_000;
 
 /// Twenty earlier Bug tasks of $1 to $3 (p95 near $3), and task `lead`'s working run `original` at `dollars`.
-fn project(name: &str, dollars: i64, at: i64) -> Fixture {
+pub(super) fn project(name: &str, dollars: i64, at: i64) -> Fixture {
     let f = Fixture::new(name);
     spent(&f, dollars, at);
     f
@@ -29,7 +29,7 @@ fn spent(f: &Fixture, dollars: i64, at: i64) {
     f.cost("original", at - 60, dollars * DOLLAR);
 }
 
-fn lead(evaluation: &Evaluation) -> Option<&Finding> {
+pub(super) fn lead(evaluation: &Evaluation) -> Option<&Finding> {
     evaluation.detectors[0].findings.iter().find(|f| f.subject_id == "lead" && f.metric == "task_dollars")
 }
 
@@ -131,7 +131,7 @@ fn ac213_ac215_replay_and_weekly_samples_never_raise() {
 }
 
 /// The detector's pass at `at`: its evaluation kept, then the comments it leaves (`runtime::chores_after`).
-fn pass(f: &Fixture, at: i64) -> nudges::Nudges {
+pub(super) fn pass(f: &Fixture, at: i64) -> nudges::Nudges {
     evaluate(&f.store, PROJECT, at, &[Fixture::detector(Rule::CostOutlier.id())]).unwrap().record(&f.store).unwrap();
     f.store.with(|tx| nudges::collected(tx, PROJECT, at, at)).unwrap()
 }
@@ -182,13 +182,13 @@ fn ac241_an_incident_on_a_task_no_session_is_linked_to_comments_nothing() {
     assert_eq!(f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().len(), 1, "its incident is open all the same");
 }
 
-fn incident(f: &Fixture) -> incidents_api::Incident {
+pub(super) fn incident(f: &Fixture) -> incidents_api::Incident {
     f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().remove(0)
 }
 
 /// A run's turn ends at `at` with `dollars` more, and the detector looks: how many incidents, incident reports and
 /// judged alerts there are now, and how many notices wait, which then go out.
-fn turn(f: &Fixture, at: i64, dollars: i64) -> [i64; 4] {
+pub(super) fn turn(f: &Fixture, at: i64, dollars: i64) -> [i64; 4] {
     if dollars > 0 { f.cost("original", at, dollars * DOLLAR); }
     pass(f, at);
     let seen = f.store.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM supervisor_incidents), (SELECT count(*) FROM reports WHERE incident IS NOT NULL),
@@ -199,7 +199,7 @@ fn turn(f: &Fixture, at: i64, dollars: i64) -> [i64; 4] {
 }
 
 /// `project` with a line to the owner, its run's first alert sent, and that alert's incident.
-fn alerted(name: &str, dollars: i64, at: i64) -> (Fixture, i64) {
+pub(super) fn alerted(name: &str, dollars: i64, at: i64) -> (Fixture, i64) {
     let f = project(name, dollars, at);
     f.write("INSERT INTO supervisor_line VALUES (1, 1, '{\"channels\":[\"/test/first\"]}', ?1)", [at]);
     assert_eq!(turn(&f, at, 0), [1, 1, 1, 1], "the run's first alert");

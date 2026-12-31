@@ -2,23 +2,58 @@
 //! Which files are read as a transcript (`terminum-boss.md` AC-330): a hook only names one, where one may lie is
 //! terminumd's own word, held against where the file opened really lies (`files::open_judged`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::files::{open_judged, Opened, Refused};
 
 /// The variable that moves an agent's own folder, and where the folder is without it.
-fn home_of(agent: &str) -> (&'static str, &'static str) {
+pub fn home_of(agent: &str) -> (&'static str, &'static str) {
     if agent == "codex" { ("CODEX_HOME", ".codex") } else { ("CLAUDE_CONFIG_DIR", ".claude") }
+}
+
+/// A command line's words as the shell splits them, and whether each is plain: quotes join what they hold and are gone.
+fn words(command: &str) -> Vec<(String, bool)> {
+    let (mut all, mut word, mut quote) = (Vec::new(), None::<(String, bool)>, None);
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if quote.is_none() && c.is_whitespace() {
+            all.extend(word.take());
+            continue;
+        }
+        let (text, plain) = word.get_or_insert_with(|| (String::new(), true));
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '\'' || c == '"' => (quote, *plain) = (Some(c), false),
+            None if c == '\\' => text.extend(chars.next()),
+            _ => text.push(c),
+        }
+    }
+    all.extend(word);
+    all
+}
+
+/// The variables an agent's command line sets, by the words before a program's name (`X=1 claude`, `env X=1 claude`,
+/// `cd ~/x && X=1 claude`): a program's own words, a prompt among them, set none.
+pub fn assigned(command: &str) -> BTreeMap<String, String> {
+    let (mut set, mut before, mut unset) = (BTreeMap::new(), true, false);
+    for (word, plain) in words(command) {
+        let ends = plain && (word.ends_with(';') || ["&&", "||", "|"].contains(&word.as_str()));
+        match word.trim_end_matches(';').split_once('=') {
+            Some((name, value)) if before && !name.starts_with('-') => _ = set.insert(name.into(), value.into()),
+            _ => before = before && (unset || word.starts_with('-') || ["env", "export", "exec", "command"].contains(&word.as_str())),
+        }
+        unset = word == "-u";   // `env -u NAME`
+        before |= ends;
+    }
+    set
 }
 
 /// The folders of their own the pool agents' command lines give to their agents (`CLAUDE_CONFIG_DIR=~/two claude`).
 pub fn named_in(command: &str) -> Vec<String> {
-    command.split_whitespace().filter_map(|w| {
-        let (name, value) = w.split_once('=')?;
-        let value = value.trim_matches(['"', '\'']);
-        (["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(&name) && !value.is_empty()).then(|| format!("{name}={value}"))
-    }).collect()
+    assigned(command).iter().filter(|(name, value)| ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(&name.as_str()) && !value.is_empty())
+        .map(|(name, value)| format!("{name}={value}")).collect()
 }
 
 /// This machine's folders of `agent`'s own: its default, what this process's environment says, those `named` (`named_in`).

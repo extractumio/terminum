@@ -3,12 +3,13 @@
 //! is decisively past its type's norm and a large share of the project's week raises the signal's impact to 3, so
 //! code stops that run without a round (`holds::automatic`). It is judged on the present only, never in replay or
 //! weekly samples, and lapses at the next evaluation once the run no longer works: the recorded scores return to
-//! the measured ones. Usage arrives as turns end, so the stop acts between turns, never inside one.
+//! the measured ones. Usage arrives as turns end, so the stop acts between turns, never inside one. Only a run whose
+//! account pays by the token is judged (`accounts`): the others' price is never spent.
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::{Finding, Window, signals, spend::usage_reports};
+use super::{Finding, Window, signals, spend};
 use crate::tasks::ops::sql;
 
 pub(super) const RULE: &str = "runaway_run";
@@ -48,15 +49,16 @@ pub(super) struct RunSpend<'a> {
     pub last: i64,
 }
 
-/// The project's priced spend in the week to the evaluation, read once per detector pass; `None` once unpriced.
+/// The most the project can have paid in the week to the evaluation, read once per detector pass: its runs' prices,
+/// those on a subscription left out; `None` once unpriced.
 #[derive(Default)]
 pub(super) struct Week(Option<Option<f64>>);
 
 impl Week {
     fn priced(&mut self, tx: &Transaction, project: &str, at: i64) -> Result<Option<f64>, String> {
         if self.0.is_none() {
-            let reports = usage_reports(tx, project, Window::week(at).start, at)?;
-            self.0 = Some(reports.iter().map(|r| r.dollars).sum());
+            let reports = spend::usage_reports(tx, project, Window::week(at).start, at)?;
+            self.0 = Some(reports.iter().map(spend::UsageReport::at_most).sum());
         }
         Ok(self.0.flatten())
     }

@@ -47,6 +47,11 @@ fn ac249_agent_rates_and_sample_floor() {
         assert_eq!(r[metric]["can_gate"], true, "{r}");
         assert!(r[metric]["interval_95"].is_array(), "{r}");
     }
+    // Runs on a subscription show their list price, and no signal comes of it (AC-213).
+    f.accounts(json!({"codex": {"at": 1, "windows": [{"minutes": 10080, "used": 5, "resets_at": null}], "via": "usage"}}));
+    let subscribed = row(&read(), "reviewed", "Debt");
+    assert_eq!((&subscribed["cost"]["value"], &subscribed["cost"]["can_gate"]), (&r["cost"]["value"], &json!(false)));
+    assert!(subscribed["cost"]["missing"].is_string() && subscribed["failure"] == r["failure"]);
     let small = row(&rates, "other", "Bug");
     for metric in ["failure", "return", "questions", "cost"] {
         assert_eq!(small[metric]["sample"], 1, "{small}");

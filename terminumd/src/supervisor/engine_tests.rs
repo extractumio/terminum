@@ -27,7 +27,13 @@ impl Fixture {
     pub fn in_path(path: PathBuf) -> Self {
         let fixture = Self { store: Store::open(path.clone()), path, number: Cell::new(0) };
         fixture.write("INSERT INTO projects (id, name, color, dir, place) VALUES ('other', 'Other', 1, '', 1)", []);
+        fixture.accounts(json!({"claude": {"no_limits": {"at": 1}}, "codex": {"no_limits": {"at": 1}}}));
         fixture
+    }
+
+    /// What the store keeps of the agents' accounts (terminum-dispatcher.md AC-168). A new fixture's pay by the token.
+    pub fn accounts(&self, kept: serde_json::Value) {
+        self.write("INSERT OR REPLACE INTO meta (key, value) VALUES ('subscriptions', ?1)", [kept.to_string()]);
     }
 
     pub fn write(&self, statement: &str, args: impl Params) {

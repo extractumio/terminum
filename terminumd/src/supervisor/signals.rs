@@ -103,7 +103,7 @@ struct PreparedFinding<'a> {
     scores: String,
 }
 
-const ACTIVE: &str = "state IN ('new', 'shadow', 'raised', 'recurred')";
+pub(super) const ACTIVE: &str = "state IN ('new', 'shadow', 'raised', 'recurred')";
 
 /// AC-211: a repeat is the condition back after it resolved, or, for a counted reading, an evidence row the signal
 /// did not hold (`fresh`). A counted reading's rows are its events; other readings' rows are inputs to a level or a
@@ -140,10 +140,11 @@ pub(super) struct Prepared<'a> {
 
 pub(super) fn record(store: &Store, evaluation: &Evaluation) -> Result<(), String> {
     let prepared = prepare(evaluation)?;
-    if prepared.batches.is_empty() {
-        return Ok(());
-    }
-    store.with(|tx| prepared.write(tx, false))
+    store.with(|tx| {
+        let seen = super::spend::accounts::Seen::read(tx, evaluation)?;
+        prepared.write(tx, false)?;
+        seen.withdraw(tx, &evaluation.project, evaluation.at)
+    })
 }
 
 pub(super) fn prepare(evaluation: &Evaluation) -> Result<Prepared<'_>, String> {
