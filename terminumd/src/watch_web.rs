@@ -5,10 +5,12 @@
 //! for as long as a web panel used them recently.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+use crate::app::Shared;
 use crate::watcher;
 use crate::workspace::Pane;
 
@@ -29,7 +31,61 @@ pub fn host_of(key: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-pub struct WebPanes(Mutex<HashMap<String, Instant>>);
+pub struct WebPanes {
+    panels: Mutex<HashMap<String, Instant>>,
+    views: Mutex<HashMap<u64, View>>,
+    pending: AtomicUsize,
+}
+
+/// Each socket replaces only its own list. An explicit empty host means this Mac.
+#[derive(serde::Deserialize, PartialEq)]
+pub struct View {
+    host: String,
+    files: Vec<String>,
+}
+
+const VIEWS: usize = 64;
+const FILES: usize = 64;
+
+/// A View leaves no saved state. Dropping its socket (including a cancelled handler) removes its paths.
+pub struct Subscription {
+    app: Shared,
+    id: u64,
+}
+
+impl Subscription {
+    pub fn new(app: &Shared) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { app: app.clone(), id: NEXT.fetch_add(1, Ordering::Relaxed) }
+    }
+
+    pub fn replace(&self, view: View) -> Result<(), &'static str> {
+        if view.files.len() > FILES || view.files.iter().any(|p| p.contains('\0') || crate::http::abs(p).is_err()) {
+            return Err("View needs up to 64 absolute file paths to follow changes.");
+        }
+        let mut views = self.app.web_panes.views.lock();
+        if view.files.is_empty() {
+            if views.remove(&self.id).is_none() { return Ok(()); }
+        } else {
+            if views.get(&self.id) == Some(&view) { return Ok(()); }
+            if views.len() >= VIEWS && !views.contains_key(&self.id) {
+                return Err("64 Views already follow changes. Close one and reload this View.");
+            }
+            views.insert(self.id, view);
+        }
+        drop(views);
+        self.app.refresh_watch();
+        Ok(())
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if self.app.web_panes.views.lock().remove(&self.id).is_some() {
+            self.app.refresh_watch();
+        }
+    }
+}
 
 impl WebPanes {
     /// A panel used `key`; true when it is a web pane that was not watched yet.
@@ -37,7 +93,7 @@ impl WebPanes {
         if !is_web(key) {
             return false;
         }
-        let mut g = self.0.lock();
+        let mut g = self.panels.lock();
         let new = g.insert(key.to_string(), Instant::now()).is_none();
         if g.len() > MOST {
             let oldest = g.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone());
@@ -47,17 +103,44 @@ impl WebPanes {
     }
 
     pub fn keys(&self) -> Vec<String> {
-        let mut g = self.0.lock();
+        let mut g = self.panels.lock();
         g.retain(|_, at| at.elapsed() < KEEP);
         g.keys().cloned().collect()
     }
 }
 
+impl crate::app::App {
+    /// One worker applies plans in order. A burst needs only the latest snapshot. Installing a
+    /// native watch can block, particularly on a mounted drive.
+    pub fn refresh_watch(self: &Shared) {
+        if self.web_panes.pending.fetch_add(1, Ordering::AcqRel) != 0 { return; }
+        let app = self.clone();
+        tokio::task::spawn_blocking(move || loop {
+            let count = app.web_panes.pending.load(Ordering::Acquire);
+            let panes = app.web_panes.keys().into_iter()
+                .map(|k| (host_of(&k), app.store.get(&k, None))).collect();
+            let (mut local, mut remote) = plan(panes);
+            for v in app.web_panes.views.lock().values() {
+                if v.host.is_empty() {
+                    local.extend(watcher::wanted("", &[], v.files.iter().cloned()));
+                } else {
+                    remote.entry(v.host.clone()).or_default().files.extend_from_slice(&v.files);
+                }
+            }
+            crate::remote::watch(&app.remotes, remote);
+            if let Some(w) = &app.files.watcher { w.set(local); }
+            if app.web_panes.pending.fetch_sub(count, Ordering::AcqRel) == count { break; }
+        });
+    }
+}
+
 /// What one host's agent watches: one root, then more folders and the open files.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteWatch {
     pub root: String,
+    #[serde(default)]
     pub expanded: Vec<String>,
+    #[serde(default)]
     pub files: Vec<String>,
 }
 
@@ -137,6 +220,48 @@ mod tests {
             (Some("devbox.example".into()), chosen("/home/alex/b", ""))]);
         assert_eq!(remote["devbox.example"].root, "/var/log");
         assert_eq!(remote["devbox.example"].expanded, vec!["/home/alex/b".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn ac61_one_subscription_per_socket_with_no_workspace_or_cross_host_fallback() {
+        let (root, app) = crate::testutil::app("view-watch");
+        let file = root.join("open.txt").to_string_lossy().to_string();
+        let view = || View { host: String::new(), files: vec![file.clone()] };
+        let one = Subscription::new(&app);
+        let two = Subscription::new(&app);
+        one.replace(view()).unwrap();
+        two.replace(View { host: "devbox.example".into(), files: vec![file.clone()] }).unwrap();
+        assert_eq!(app.web_panes.views.lock().len(), 2);
+        assert!(serde_json::from_str::<View>(r#"{"files":["/a"]}"#).is_err());
+        assert!(one.replace(View { files: vec!["/a/../b".into()], ..view() }).is_err());
+        assert!(one.replace(View { files: vec![file.clone(); FILES + 1], ..view() }).is_err());
+        assert_eq!(app.web_panes.views.lock()[&one.id].files, std::slice::from_ref(&file));
+        one.replace(View { files: vec![], ..view() }).unwrap();
+        drop(one);
+        assert_eq!(app.web_panes.views.lock()[&two.id].host, "devbox.example");
+        drop(two);
+        assert!(app.web_panes.views.lock().is_empty());
+        assert_eq!(app.store.len(), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ac61_one_view_cannot_evict_another_and_a_close_frees_capacity() {
+        let (root, app) = crate::testutil::app("view-cap");
+        let mut sockets = Vec::new();
+        let view = || View { host: "devbox.example".into(), files: vec!["/a/b".into()] };
+        for _ in 0..VIEWS {
+            let socket = Subscription::new(&app);
+            socket.replace(view()).unwrap();
+            sockets.push(socket);
+        }
+        let extra = Subscription::new(&app);
+        assert!(extra.replace(view()).is_err());
+        sockets.pop();
+        extra.replace(view()).unwrap();
+        assert_eq!(app.web_panes.views.lock().len(), VIEWS);
+        drop((extra, sockets));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

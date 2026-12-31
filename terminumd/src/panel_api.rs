@@ -143,19 +143,11 @@ pub async fn terminal(State(app): State<Shared>, UrlPath(action): UrlPath<String
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-#[derive(Deserialize)]
-pub struct WatchBody {
-    root: String,
-    #[serde(default)]
-    expanded: Vec<String>,
-    #[serde(default)]
-    files: Vec<String>,
-}
-
 /// An agent watches what the Mac shows of its host (AC-61): root, expanded folders, open files.
-pub async fn watch(State(app): State<Files>, Json(b): Json<WatchBody>) -> ApiResult {
+pub async fn watch(State(app): State<Files>, Json(b): Json<crate::watch_web::RemoteWatch>) -> ApiResult {
     if let Some(w) = &app.watcher {
-        w.set(crate::watcher::wanted(&b.root, &b.expanded, b.files.into_iter()));
+        let w = w.clone();
+        crate::http::blocking(move || w.set(crate::watcher::wanted(&b.root, &b.expanded, b.files.into_iter()))).await?;
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

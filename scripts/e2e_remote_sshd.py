@@ -22,7 +22,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from e2e_remote import api, host_group  # noqa: E402
+from e2e_remote import api, host_group, view_watch  # noqa: E402
 from e2e_ws import Terminumd, check, results, summary, unix_request, wait_for, wait_layout  # noqa: E402
 from testrun import container_name, free_port, own, short_tmp  # noqa: E402
 
@@ -187,6 +187,8 @@ def main():
         check("AC-82 the host's home is listed through the Linux helper", isinstance(names, list) and "notes.md" in names, names)
         st, body = api(t, secret, f"/fb/api/file?path={HOME}/notes.md", host="devbox")
         check("AC-82 a host's file is read through the helper", st == 200 and body.get("text") == "# on the host\n", body)
+
+        view_watch(t, secret, f"{HOME}/notes.md", body["etag"], lambda: on_host('echo updated >> "$HOME/notes.md"'))
 
         # AC-196: the actual Linux writer follows a rotation without another startup.
         def helper_pids():

@@ -41,7 +41,8 @@ export class Views {
     this.fileHost = null;          // the host the File frame's files are on
     this.sid = null;               // the shown session, whose View is #file
     this.theme = null;             // the shown pane's, for both frames (fbd's is the focused pane's)
-    for (const f of ["files", "file"]) { const el = $(f); el.addEventListener("load", () => { if (el.id === f) this.tellTheme(el); if (el.id === "file") this.tellRoot(); }); }
+    $("files").addEventListener("load", () => this.tellTheme($("files")));
+    this.onViewLoad($("file"));
     // another session's Files show once its own folder is in (the last one asked for)
     $("files").addEventListener("load", () => {
       this.filesLoaded = $("files").getAttribute("src");
@@ -148,6 +149,14 @@ export class Views {
   /** The view of session `sid`: its View, its docked Files open or closed (AC-70). */
   follow(sid) { if (sid !== this.sid) this.switchView(sid); }
 
+  onViewLoad(frame) {
+    frame.addEventListener("load", () => {
+      // A switch during navigation can post the first park message to the old document.
+      if (frame.id !== "file") frame.contentWindow?.postMessage({ type: "fb-park", park: true }, location.origin);
+      else { this.tellTheme(frame); this.tellRoot(); }
+    });
+  }
+
   switchView(sid) {
     const old = $("file"), button = document.querySelector('button[data-view="file"]');
     const open = WIDE.matches ? this.floating : this.current === "file";
@@ -163,7 +172,7 @@ export class Views {
     else {
       next = Object.assign(document.createElement("iframe"), { title: "View" });
       $("backterm").before(next);
-      next.addEventListener("load", () => { if (next.id === "file") { this.tellTheme(next); this.tellRoot(); } });
+      this.onViewLoad(next);
     }
     next.id = "file";
     this.sid = sid;

@@ -21,6 +21,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::events::{Event, Moved, Stamp};
+use crate::watch_web::RemoteWatch;
+use tokio::sync::watch;
 use crate::http::err;
 use crate::app::Shared;
 use crate::transcript::ask as transcript;
@@ -42,13 +44,13 @@ struct Agent {
 
 #[derive(Default)]
 pub struct Remotes {
-    agents: Mutex<HashMap<String, Agent>>,
+    agents: Mutex<HashMap<String, (Agent, watch::Sender<RemoteWatch>)>>,
     generation: Mutex<u64>,
 }
 
 impl Remotes {
     fn get(&self, host: &str) -> Option<Agent> {
-        self.agents.lock().get(host).cloned()
+        self.agents.lock().get(host).map(|(agent, _)| agent.clone())
     }
 
 }
@@ -237,7 +239,10 @@ pub fn register(app: &Shared, host: &str, agent: Option<(PathBuf, String)>) -> O
                 *g += 1;
                 *g
             };
-            app.remotes.agents.lock().insert(host.to_string(), Agent { socket, token, generation });
+            let agent = Agent { socket, token, generation };
+            let (plans, next) = watch::channel(RemoteWatch::default());
+            app.remotes.agents.lock().insert(host.to_string(), (agent.clone(), plans));
+            tokio::spawn(send_watches(agent, next));
             tracing::info!(event = "remote.up", host);
             tokio::spawn(relay_events(app.clone(), host.to_string(), generation));
             app.refresh_watch();
@@ -256,7 +261,7 @@ pub fn register(app: &Shared, host: &str, agent: Option<(PathBuf, String)>) -> O
 pub fn unregister(app: &Shared, host: &str, generation: Option<u64>) {
     let Some(g) = generation else { return };
     let mut agents = app.remotes.agents.lock();
-    if agents.get(host).is_some_and(|a| a.generation == g) {
+    if agents.get(host).is_some_and(|(a, _)| a.generation == g) {
         agents.remove(host);
         tracing::info!(event = "remote.down", host);
     }
@@ -394,11 +399,22 @@ fn fs_change(host: &str, data: &str) -> Option<Event> {
     Some(Event::FsChange { dirs: strings("dirs"), files, moved, host: Some(host.to_string()) })
 }
 
-/// Tell `host`'s agent what the Mac shows of it, so it watches those folders.
-pub fn watch(remotes: &Remotes, host: &str, root: String, expanded: Vec<String>, files: Vec<String>) {
-    let Some(agent) = remotes.get(host) else { return };
-    tokio::spawn(async move {
-        let body = json!({"root": root, "expanded": expanded, "files": files}).to_string();
+/// Replace, including the empty plan when the last View on a host closes.
+pub fn watch(remotes: &Remotes, mut plans: HashMap<String, RemoteWatch>) {
+    for (host, (_, sender)) in remotes.agents.lock().iter() {
+        // Repeat a wanted folder on refresh so the Agent retries failed native watches.
+        if let Some(next) = plans.remove(host) {
+            sender.send_replace(next);
+        } else if *sender.borrow() != RemoteWatch::default() {
+            sender.send_replace(RemoteWatch::default());
+        }
+    }
+}
+
+/// One PUT at a time per connection. A slow answer cannot undo a more recent close.
+async fn send_watches(agent: Agent, mut plans: watch::Receiver<RemoteWatch>) {
+    while plans.changed().await.is_ok() {
+        let body = serde_json::to_string(&*plans.borrow_and_update()).expect("paths");
         let req = hyper::Request::builder()
             .method(Method::PUT)
             .uri("/api/watch")
@@ -407,8 +423,15 @@ pub fn watch(remotes: &Remotes, host: &str, root: String, expanded: Vec<String>,
             .header("x-tm-token", &agent.token)
             .body(Body::from(body))
             .expect("static request");
-        let _ = send(&agent, req).await;
-    });
+        if !matches!(send(&agent, req).await, Ok((r, _)) if r.status().is_success()) {
+            tracing::warn!(event = "remote.watch_failed");
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                result = plans.changed() => if result.is_err() { return; }
+            }
+            plans.mark_changed();
+        }
+    }
 }
 
 #[cfg(test)]

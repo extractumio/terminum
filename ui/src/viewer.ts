@@ -110,7 +110,8 @@ export class Viewer {
     this.remember();
     this.active = i;
     this.tabsChanged();
-    void this.revalidate(this.tabs[i].path);
+    const path = this.tabs[i].path;
+    if (this.docs.get(path)?.file) void this.revalidate(path);
   }
 
   async close(i: number): Promise<boolean> {
@@ -179,9 +180,14 @@ export class Viewer {
   diskChanged(files: Stamp[]) {
     for (const { path, etag } of files) {
       const d = this.docs.get(path);
-      if (!d?.file || etag === d.file.etag) continue;
+      if (!d?.file) { void this.revalidate(path, d); continue; }
+      if (etag === d.file.etag && !d.deleted) continue;
+      d.gen++; // an older conditional read must not undo this event
       if (etag === null) this.redraw(path, () => { d.deleted = true; });
-      else if (d.dirty) this.redraw(path, () => { d.diskChanged = true; });
+      else if (d.dirty) this.redraw(path, () => {
+        d.deleted = false;
+        d.diskChanged = etag !== d.file?.etag;
+      });
       else void this.revalidate(path);
     }
   }
@@ -246,14 +252,24 @@ export class Viewer {
     if (!d.loading) {
       d.loading = api<FileView>("GET", "/api/file", { query: { path }, host: d.host, is: isFileView }).then(
         (f) => { d.file = f; d.error = undefined; d.state = undefined; d.saved = undefined; },
-        (e) => { d.error = e.message; });
+        (e) => { d.error = e.message; }).then(() => {
+        d.loading = undefined;
+        if (!d.checkAfterLoad || this.docs.get(path) !== d) return;
+        d.checkAfterLoad = false;
+        void this.revalidate(path, d);
+      });
     }
     return d.loading;
   }
 
   /** Check disk state without replacing edits; 304 (same etag) costs no content. */
   private revalidate(path: string, d = this.docs.get(path)) {
-    return d ? revalidateDoc(path, d, (p, update, doc) => this.redraw(p, update, doc)) : Promise.resolve();
+    if (d?.loading) d.checkAfterLoad = true;
+    else if (d?.error && !d.file && this.activePath() === path) {
+      d.error = undefined;
+      this.reshow();
+    }
+    return d?.file ? revalidateDoc(path, d, (p, update, doc) => this.redraw(p, update, doc)) : Promise.resolve();
   }
 
   /** Save the scroll position (and editor state) of what is on screen. */

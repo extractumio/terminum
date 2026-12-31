@@ -23,8 +23,8 @@ use crate::events::Event;
 const PING: Duration = Duration::from_secs(15);
 /// A panel that stops reading without closing ends its socket.
 const SEND: Duration = Duration::from_secs(10);
-/// The panel sends nothing but control frames.
-const MAX_MESSAGE: usize = 4096;
+/// One View's complete list of open paths (AC-61).
+const MAX_MESSAGE: usize = 16 * 1024;
 
 pub async fn socket(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     let rx = app.files.bus.subscribe(); // before the first state, so nothing falls between them
@@ -47,6 +47,7 @@ async fn serve(app: Shared, credential: String, mut rx: Receiver<Event>, mut rev
     if !send(&mut tx, frame(&state)).await {
         return;
     }
+    let view = crate::watch_web::Subscription::new(&app);
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
     loop {
@@ -71,7 +72,19 @@ async fn serve(app: Shared, credential: String, mut rx: Receiver<Event>, mut rev
                 }
                 if !send(&mut tx, Message::Ping(Default::default())).await { return }
             }
-            m = incoming.next() => if !matches!(m, Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Text(_) | Message::Binary(_)))) { return },
+            m = incoming.next() => match m {
+                Some(Ok(Message::Text(text))) if !app.cfg.agent => {
+                    if !signed_in(&app) { return; }
+                    let result = serde_json::from_str(&text).map_err(|_| "Cannot read the View file list.")
+                        .and_then(|files| view.replace(files));
+                    if let Err(why) = result {
+                        let error = serde_json::json!({"event": "view-error", "data": why});
+                        if !send(&mut tx, Message::Text(error.to_string().into())).await { return; }
+                    }
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Text(_) | Message::Binary(_))) => {}
+                _ => return,
+            },
         }
     }
 }

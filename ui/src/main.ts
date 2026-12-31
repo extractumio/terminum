@@ -232,13 +232,13 @@ function onFsChange(c: FsChange) {
 
 let lastUnproven = false;
 // a View waiting hidden for its session (the page's fb-park) listens to nothing until shown again
-let parked = false, resumed = false;
+let parked = false;
 function connectStream() { if (!parked) void stream.connect(); }
 function park(on: boolean) {
   if (on === parked) return;
   parked = on;
   if (on) stream.close();
-  else { resumed = true; connectStream(); }
+  else connectStream();
 }
 /** The event stream's handlers; it opens after terminumd proved itself (stream.ts, AC 09). */
 const stream = new Stream({
@@ -247,16 +247,17 @@ const stream = new Stream({
     // our own writes, and a folder our own read named, echo back with by === CLIENT
     workspace: ({ key: k, rev, by }) => { if (k === key && by !== CLIENT && (!ws || rev > ws.rev)) void loadWorkspace(k); },
     "fs-change": onFsChange,
+    "view-error": toast,
     rescan: ({ host }) => refreshScope(host ?? null, scope, tree, viewer),
     host: ({ host }) => { if (host === PIN_HOST) void refreshHost(); },
     unsaved: ({ error }) => showUnsaved(error),
   },
   open() {
     notice("", "");
-    if (upgrade.back() || resumed) { // terminumd was away, or this View waited parked: what changed meanwhile was not announced
-      resumed = false;
-      refreshScope(scope, scope, tree, viewer);
-    }
+    const back = upgrade.back();
+    if (VIEW) stream.watch(scope, viewer.tabs, viewer.active);
+    // A View may already have read its file before the socket opened, including on resume.
+    if (back || VIEW) refreshScope(scope, scope, tree, viewer);
     if (VIEW) return;
     void refreshHost();
     if (!PIN) return void ($("empty").textContent = "No pane named: open Files from terminum's page");
@@ -365,7 +366,7 @@ const browse = new Browse({
 });
 
 const viewer = new Viewer($("tabs"), $("tools"), $("vbody"), {
-  changed: scheduleSave,
+  changed: () => VIEW ? stream.watch(scope, viewer.tabs, viewer.active) : scheduleSave(),
   layout: (has) => $("app").classList.toggle("has-tabs", has),
   reveal: (p) => { if (!revealOutside(p)) revealInTree(p); },
   canReveal: (p) => { const root = VIEW ? (pageRoot?.host === scope ? pageRoot.path : null) : tree.root?.path; return !!root && isUnder(p, root) && p !== root; },

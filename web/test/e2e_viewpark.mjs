@@ -34,6 +34,14 @@ export async function webViewPark({ page, tell, win }) {
   const sids = waiting.map((w) => w.sid).sort();
   check("AC-70 web app: every waiting View stays loaded, as it was", sids.length === 12 && sids.includes("P1"), JSON.stringify(sids));
   check("AC-70 web app: a waiting View is told to pause its event stream", waiting.every((w) => w.got?.at(-1) === true), JSON.stringify(waiting));
+  await $eval(() => {
+    const f = document.querySelector('#filewin iframe[data-sid="P6"]');
+    f.contentWindow.got.length = 0;
+    f.dispatchEvent(new Event("load"));
+  });
+  const paused = await page.waitForFunction(() => document.querySelector('#filewin iframe[data-sid="P6"]').contentWindow.got.at(-1) === true,
+    null, { timeout: 2000 }).catch(() => null);
+  check("AC-70 web app: a View that finishes loading while hidden is paused again", !!paused);
   await page.click("#sessions .item[data-id='P6']");
   // postMessage arrives on a later task
   await page.waitForFunction(() => document.getElementById("file").contentWindow?.got?.at(-1) === false, null, { timeout: 2000 }).catch(() => {});

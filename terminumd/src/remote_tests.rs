@@ -172,3 +172,23 @@ async fn an_ended_tunnel_unregisters_only_its_own_agent() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn ac61_a_host_gets_the_latest_set_including_the_last_close() {
+    let remotes = Remotes::default();
+    let (sender, mut plans) = watch::channel(RemoteWatch::default());
+    let agent = Agent { socket: PathBuf::new(), token: String::new(), generation: 1 };
+    remotes.agents.lock().insert("devbox.example".into(), (agent, sender));
+    for path in ["/a", "/b"] {
+        watch(&remotes, HashMap::from([("devbox.example".into(), RemoteWatch { files: vec![path.into()], ..Default::default() })]));
+    }
+    assert_eq!(plans.borrow_and_update().files, ["/b"]);
+    watch(&remotes, HashMap::from([("devbox.example".into(), RemoteWatch { files: vec!["/b".into()], ..Default::default() })]));
+    assert!(plans.has_changed().unwrap(), "an identical refresh retries a failed native watch");
+    assert_eq!(plans.borrow_and_update().files, ["/b"]);
+    watch(&remotes, HashMap::new());
+    assert!(plans.has_changed().unwrap());
+    assert!(plans.borrow_and_update().files.is_empty());
+    watch(&remotes, HashMap::new());
+    assert!(!plans.has_changed().unwrap());
+}
