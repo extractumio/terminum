@@ -472,7 +472,7 @@ Scenario: AC-07 edge — the list changes under a press
   When a layout comes before the press is lifted, or the row is gliding to a new place (AC-92)
   Then the list stays as drawn, its glides still, until the press is over; the header and the shown session follow the layout meanwhile
   And lifted there, a click or a tap opens the row's session, or does the button's act, as with no layout, and the keys typed next go to it; the list is drawn with the newest layout right after
-  And a row whose session closed during the press opens nothing: the shown session stays
+  And a row whose session closed during the press opens nothing when it is lifted
   And a drag's end or a touch the system took (the list scrolls) lets the list be drawn at once; a press whose lift never comes (a menu of the browser's took it) holds it until the mouse moves again with nothing pressed, and drags nothing
 Scenario: AC-07 edge — names and folders on tmux's command line
   Given a folder name holds a quote, "#(…)", "$" or a newline

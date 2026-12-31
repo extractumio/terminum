@@ -20,7 +20,6 @@ const lay = async (f, mark, ns) => {
   f.say({ t: "layout", groups: layout(mark, ns) });
   await f.page.waitForFunction((m) => document.getElementById("current").textContent.includes(m), mark, { timeout: 10000 });
 };
-const glides = (page) => page.evaluate(() => document.getElementById("sessions").getAnimations({ subtree: true }).filter((a) => a.id === "glide" && a.playState === "running").length);
 
 /** A mouse press on `sel`, `during()` between its down and its lift; `down`: px under its top, else its middle. */
 async function press(page, sel, during, down = null) {
@@ -45,22 +44,35 @@ async function mouse(browser) {
   check("AC-07 … and a key typed at once goes to it, not to the session shown before", typed >= 0 && to === ID(3), `to ${to}`);
   check("AC-07 … the row stays as it was until the lift, then the list is drawn with that layout", !held.includes("row 3 a") && await redrawn(page, 3, " a"), `${held} → ${await titled(page, 3)}`);
 
-  // a session put on top: the rows it passes glide a row down (AC-92), away from under a pointer at rest. They
-  // stand still until the press comes, however late, and go on from there
+  // a session put on top: the rows it passes glide a row down (AC-92), away from under a pointer at rest. Each glide
+  // stands still from its start until the next mousedown, however late that comes, and goes on from there
   await page.evaluate(() => {
     document.documentElement.style.setProperty("--dur-pop", "3000ms");
     document.documentElement.style.setProperty("--ease-out", "linear");
-    window.gliding = () => document.getElementById("sessions").getAnimations({ subtree: true }).filter((a) => a.id === "glide");
+    const animate = Element.prototype.animate, waiting = new Set();
+    Element.prototype.animate = function (...a) { const g = animate.apply(this, a); if (a[1]?.id === "glide") { g.playbackRate = 0; waiting.add(g); } return g; };
+    addEventListener("mousedown", () => { window.were = waiting.size; for (const g of waiting) g.playbackRate = 1; waiting.clear(); }, true);
+    window.settleGlides = () => { for (const g of waiting) { g.playbackRate = 1; g.finish(); } waiting.clear(); };
   });
   await lay(f, " b", [6, 1, 2, 3, 4, 5]);
-  await page.evaluate(() => {
-    for (const a of window.gliding()) a.playbackRate = 0;
-    addEventListener("mousedown", () => { window.were = window.gliding().length; for (const a of window.gliding()) a.playbackRate = 1; }, { capture: true, once: true });
-  });
-  await press(page, row(1), () => pause(page, 1000), 6);       // its 53 px in 3 s: 17 px by the lift
-  const were = await page.evaluate(() => window.were), on = await glides(page);
-  check("AC-07 a press on a row that glides to a new place opens that row's session", were > 0 && await until(async () => (await shown(page)) === "1", 2000), `${were} glides, shown %${await shown(page)}`);
-  check("AC-92 … and the glide goes on after the press, to its end", on > 0 && await until(async () => (await glides(page)) === 0, 8000), `${on} after the press`);
+  await press(page, row(2), () => pause(page, 1000), 6);       // its 53 px in 3 s: 17 px by the lift
+  const were = await page.evaluate(() => window.were), opened = await until(async () => (await shown(page)) === "2", 2000);
+  check("AC-07 a press on a row that glides to a new place opens that row's session", were > 0 && opened, `${were} glides, shown %${await shown(page)}`);
+  // drawn anew by the click, the rows carry on from where they were: glides of their own, for the time left
+  const on = await page.evaluate(() => { const g = document.getElementById("sessions").getAnimations({ subtree: true }).filter((a) => a.id === "glide").map((a) => a.effect.getTiming().duration); window.settleGlides(); return g; });
+  check("AC-92 … and the glide goes on after the press, for the time it had left", on.length > 0 && on.every((ms) => ms > 1000), on.join());
+
+  // a drag that starts while the rows glide lands where the list shows them then, at their new places
+  await lay(f, " b", [5, 6, 1, 2, 3, 4]);
+  const at = (n) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, row(n));
+  const from = await at(3), top = await page.evaluate(() => document.querySelector("#sessions li").parentElement.getBoundingClientRect().top + 4);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, top, { steps: 5 });
+  await page.mouse.up();
+  const order = () => sent.filter((m) => m.t === "reorder").at(-1)?.ids.map((id) => id.split("%")[1]).join("");
+  check("AC-07 a row dragged to the top while the rows glide goes there", await until(() => order() === "356124", 2000), order());
+  await page.evaluate(() => window.settleGlides());
 
   const clones = () => sent.filter((m) => m.t === "clone").map((m) => m.id).join();
   await press(page, `#sessions li:has(> [data-id$="%4"]) > .clone`, () => lay(f, " c", [6, 1, 2, 3, 4, 5]));
@@ -72,7 +84,7 @@ async function mouse(browser) {
   await press(page, `${row(5)} .plpct`, () => lay(f, " e", [6, 1, 2, 3]));
   const gone5 = await until(async () => !(await page.$(row(5))), 2000);
   check("AC-07 a row whose session closed during the press opens nothing, its plan's percent neither: the shown session stays, the row goes",
-    gone && gone5 && (await shown(page)) === "1" && subs() === before && !sent.some((m) => m.t === "plan"), `shown %${await shown(page)}, ${subs() - before} opened, ${JSON.stringify(sent.filter((m) => m.t === "plan"))}`);
+    gone && gone5 && (await shown(page)) === "2" && subs() === before && !sent.some((m) => m.t === "plan"), `shown %${await shown(page)}, ${subs() - before} opened, ${JSON.stringify(sent.filter((m) => m.t === "plan"))}`);
 
   // a press whose lift never comes (a menu of the browser's took it): the mouse, moving again with nothing pressed,
   // frees the list and drags nothing
@@ -125,7 +137,11 @@ async function board(browser) {
   await fakeBoard(page, { meta: () => ({ projects: [], users: [], sessions: [], hosts: [], theme: THEME, agents: [] }), tasks: () => [], counts: {} });
   await page.goto(`${ORIGIN}/kanban/`);
   await page.waitForSelector(row(3), { timeout: 10000 });
-  await press(page, row(3), async () => { f.say({ t: "layout", groups: layout(" a") }); await pause(page, 200); });   // its header names no session: nothing says the layout came
+  await press(page, row(3), async () => {
+    f.say({ t: "layout", groups: layout(" a") });
+    f.say({ t: "note", msg: "after the layout" });             // the board's header names no session: this says the layout came
+    await page.waitForFunction(() => document.getElementById("toast")?.textContent.includes("after the layout"), null, { timeout: 10000 });
+  });
   const led = await until(() => page.evaluate(() => location.pathname + decodeURIComponent(location.hash)).then((u) => u === `/sessions/#/${ID(3)}/`, () => false), 5000);
   check("AC-07 on the board a press on a row over a layout leads to its session", led, page.url());
   check("no page errors", !f.errors.length, f.errors.join(" | "));

@@ -105,7 +105,7 @@ export async function webQueueOrder(browser, name) {
 
       // A finger's drag makes no click: the refusal, however soon after the lift, puts the order back.
       await page.evaluate(async () => {
-        queueFixture.refuse(true);
+        queueFixture.refuse(true); queueFixture.error.textContent = "";
         const item = document.querySelector('#queue-test .item[data-id="API-2"]'), list = item.closest("ol"), from = item.closest("li").getBoundingClientRect(), x = from.left + from.width / 3;
         const fire = (type, target, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 76, pointerType: "touch", button: 0, clientX: x, clientY: y }));
         fire("pointerdown", item, from.top + from.height / 2);
@@ -116,7 +116,9 @@ export async function webQueueOrder(browser, name) {
         fire("pointerup", list, to.top + 2);
       });
       const moved = await page.evaluate(() => window.moved);
-      check("AC-169 a finger's drag refused at once leaves the order the server has", moved === "API-2,API-3,API-1" && await until(async () => await rows() === expected, 3000), `${moved} → ${await rows()}`);
+      check("AC-169 a finger's drag refused at once leaves the order the server has", moved === "API-2,API-3,API-1"
+        && await until(async () => /Queue change refused/.test(await page.textContent("#queue-test > p")) && await rows() === expected, 3000)
+        && (await state()).calls.at(-1).ids.join() === moved, `${moved} → ${await rows()}, asked ${(await state()).calls.at(-1).ids}`);
       await page.evaluate(() => queueFixture.refuse(false));
 
       // A task leaves while its row is dragged: stale DOM IDs still go to server validation,

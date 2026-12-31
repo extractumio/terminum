@@ -8,7 +8,8 @@
 const TAP = 400;                                   // ms a finger's click may come after its lift
 
 /** {held()}: whether a press keeps `list` as it is; asked by a redraw, `redraw()` then comes when the press is over.
- *  {free()}: the press became something else, which has ended (a drag): no click comes. */
+ *  {settle()}: the press became a drag, which measures the rows: those gliding stand at their places at once.
+ *  {free()}: that drag has ended: no click comes. */
 export function pressHold(list, redraw) {
   let down = null, owed = false, timer = 0;        // the pointer that presses, by its id
   const glides = () => list.getAnimations({ subtree: true }).filter((a) => a.id === "glide");
@@ -22,7 +23,7 @@ export function pressHold(list, redraw) {
   addEventListener("pointercancel", (e) => lifted(e, 0), true);
   addEventListener("pointermove", (e) => { if (unpressed(e)) lifted(e, 0); }, true);
   list.addEventListener("click", () => { if (down !== null) { free(); freeIn(0); } }, true);   // what the click itself draws is drawn at once
-  return { held: () => (owed = down !== null), free };
+  return { held: () => (owed = down !== null), settle: () => glides().forEach((a) => a.finish()), free };
 }
 
 /** A mouse or a pen that moves with nothing pressed: the lift of its last press never came (a menu of the browser's took it). */

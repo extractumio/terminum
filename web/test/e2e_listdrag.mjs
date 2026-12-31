@@ -16,10 +16,10 @@ const order = (page) => page.evaluate(() => [...document.querySelectorAll("#sess
 const mid = (page, n) => page.evaluate((n) => { const r = document.querySelector(`#sessions .item[data-id$="%${n}"]`).getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; }, n);
 const reorders = (sent) => sent.filter((m) => m.t === "reorder");
-const touch = (page, type, n, dy = 0) => page.evaluate(([type, n, dy]) => {
+const touch = (page, type, n, dy = 0, finger = 7) => page.evaluate(([type, n, dy, finger]) => {
   const el = document.querySelector(`#sessions .item[data-id$="%${n}"]`), r = el.getBoundingClientRect();
-  el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 7, clientX: r.left + 40, clientY: r.top + 10 + dy }));
-}, [type, n, dy]);
+  el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: finger, clientX: r.left + 40, clientY: r.top + 10 + dy }));
+}, [type, n, dy, finger]);
 const midDrag = (page) => page.evaluate(() => {
   const slot = document.querySelector("#sessions .dragging"), ghost = document.querySelector("#sessions .dragghost");
   return { slot: !!slot, dashed: slot && getComputedStyle(slot).outlineStyle, hidden: slot && getComputedStyle(slot.querySelector(".item")).visibility,
@@ -99,11 +99,15 @@ export async function webListDrag(browser, name) {
   const lifted = await pg.evaluate(() => !!document.querySelector("#sessions li.lifted"));
   await touch(pg, "pointermove", 3, h - 14);         // near the last row's bottom
   const fing = await midDrag(pg);
+  await touch(pg, "pointermove", 1, 4, 8);           // another finger, moving and lifting over the first row
+  await touch(pg, "pointerup", 1, 4, 8);
+  const second = await midDrag(pg);
   await touch(pg, "pointerup", 3, h - 14);
   await pause(pg);
   const fmoved = reorders(p.sent).pop();
   check("AC-07 a finger resting 350 ms lifts the row, then drags it: its slot dashed, a copy under the finger",
     lifted && fing.slot && fing.ghost && fing.dashed === "dashed", JSON.stringify({ lifted, fing }));
+  check("AC-07 another finger that moves and lifts in the list neither moves nor drops the row", second.slot && second.ghost, JSON.stringify(second));
   check("AC-07 the finger's drag reorders the windows", fmoved?.ids.map((i) => i.split("%")[1]).join("") === "231", JSON.stringify(fmoved));
   check("AC-07 the finger's drag opens no menu", await pg.isHidden("#rowmenu"));
 
