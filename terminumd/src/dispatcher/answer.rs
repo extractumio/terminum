@@ -351,7 +351,7 @@ fn accept(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attach
     }
     let open = runs::subtasks_open(tx, &t.key)?;
     if !open.is_empty() {
-        return Err(format!("Its subtasks are not DONE: {}. Answer it, or close it as not wanted.", open.join(", ")));
+        return Err(format!("Its subtasks are not DONE: {}. Finish them before accepting this result.", open.join(", ")));
     }
     close_out(tx, &t, a, "accept", text, attached)?;
     ops::move_marked(tx, HUMAN, &t.id, "DONE", Some(("accepted", "the human accepted the result")), ops::now())?;

@@ -451,9 +451,9 @@ A task moves only by running.
   Answer sends what you wrote. The answer resumes the same conversation. In a session you opened
   yourself that cannot take it now (its agent works, its box holds a draft), the answer is kept: the
   card says "answer kept for its session", terminum sends it once the session can take it, within 24
-  hours, and Cancel answer in the task window takes it back. For an ordinary question, a task with no word
-  from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
-  comment with RUN still goes on in that conversation. A comment you save starts the day again.
+  hours, and Cancel answer in the task window takes it back. An ordinary question with no word
+  from you for 24 hours moves the task to FAILED. A comment you save starts the day again.
+  After a timeout, the task window shows how to send a written reply and continue work.
 - **A manual check** stays in WAIT FOR HUMAN as a reminder without a deadline. Under Check when ready,
   follow the steps and press Accept and close when satisfied. Your optional comment stays on the task.
   It moves to DONE without running an agent. For an older question that timed out, choose Keep as

@@ -1990,7 +1990,7 @@ Scenario: AC-285 failure — Accept and close where it does not fit
   When a run of Dispatcher's still holds API-12
   Then it is refused with "Its run holds it: give up on the run first."
   When a subtask its last run took is not DONE (AC-185)
-  Then it is refused with "Its subtasks are not DONE: API-13. Answer it, or close it as not wanted."
+  Then it is refused with "Its subtasks are not DONE: API-13. Finish them before accepting this result."
   When API-12 is a batch's integration task (terminum-integration.md AC-194)
   Then it is refused as finish_task is: it ends with its batch
 
@@ -2002,7 +2002,7 @@ Scenario: AC-285 failure — a question no longer waiting
 
 Scenario: AC-285 happy path — what is kept
   When any of them goes
-  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex closed it: not wanted" / "alex accepted the result and closed it", its data the choice (answer, recommended, option, archive, accept) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive, accept)
+  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex closed it: not wanted" / "alex accepted the result and closed it" / "alex kept a reminder", its data the choice (answer, recommended, option, archive, accept, remind) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive, accept, remind)
   And the moves it makes are kept as every move is: from, to, who
   And a refused press keeps no line
   And an answer kept for its session writes its line, its comment and its choice only when it goes; Cancel answer, and an end without going, each keep one line saying so
@@ -2016,7 +2016,7 @@ The day applies to unanswered questions. A manual check is a reminder with no de
 Scenario: AC-294 happy path — unanswered for a day
   Given API-12 in WAIT FOR HUMAN since Monday 10:00, by its agent's questions (AC-157), by Dispatcher's (AC-210) or with its session's task that asked (AC-185)
   When a walk comes at or after Tuesday 10:00
-  Then API-12 is FAILED by Dispatcher with "No answer in 24 hours."; its window says what to do: answer in a comment and press Run, and it goes on in its conversation (terminum-kanban.md AC-296)
+  Then API-12 is FAILED by Dispatcher with "No answer in 24 hours."; its window gives the available actions (terminum-kanban.md AC-296)
   And terminum-kanban.md AC-117's line says "API-12 failed: No answer in 24 hours."
   And its questions, comments and conversation stay: RUN with the human's comment goes on as AC-122 says
   And a session of its run still open closes by AC-125's rules, as after any FAILED; a session the human opened is left as it is
