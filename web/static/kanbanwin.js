@@ -111,7 +111,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   }
 
   /** Where it stands, read only: its status in its color, the agent on it, what it waits for. */
-  function standing(t) {
+  function standing(t, asked) {
     const line = el("div", "fieldrow", "Status");
     const value = el("span", "fieldvalue");
     value.append(statusTag(t));
@@ -122,7 +122,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     // the conversation RUN resumes, by its ID (terminum-dispatcher.md AC-157)
     if (t.agent?.conversation) value.append(el("span", "cconv", `conversation ${t.agent.conversation}`));
     // a new conversation on an agent chosen in RUN's window, apart from Run: seldom wanted (terminum-dispatcher.md AC-138)
-    if ((t.session || t.agent?.conversation) && !t.waits && !t.run_holds) {
+    if ((t.session || t.agent?.conversation) && !t.waits && !t.run_holds && !asked?.check && !t.failure?.remind) {
       const anew = button("linklike scratch", "Run from scratch", () => runTask(t, true));
       anew.title = "Start it anew on an agent you choose: its conversation is left, your comment goes with it";
       value.append(anew);
@@ -339,7 +339,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     save.classList.toggle("primary", Boolean(busy));
     save.onclick = () => commentAction(n, () => keepComment(n, t));
     // its label written only when it changes: a redraw under a held key would lose WebKit's click (AC-122)
-    const label = asked ? "Answer" : "Run";
+    const label = asked?.label ?? (t.failure?.remind ? "Answer" : "Run");
     if (run.textContent !== label) run.textContent = label;
     run.onclick = () => runTask(t);
     asked?.bind(run);
@@ -351,7 +351,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
       const said = n.area.value.trim() ? "Send this comment and run it" : "Run it";
       run.title = `${on ? `On ${on}: ` : ""}${said}; the window closes`;
       guardQueuedRun(run, t.waits);
-      run.disabled ||= waiting;
+      run.disabled ||= waiting || Boolean(t.failure?.remind && !n.area.value.trim());
     };
     n.wait();
     save.title = "Keep the comment: nothing moves, the session hears nothing";
@@ -386,7 +386,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   };
 
   /** The task itself, set apart from what was said of it: its fields, who has it, when it was made and changed (AC-149). */
-  function own(t) {
+  function own(t, asked) {
     const wrap = el("section", "tasksec taskown");
     const stamps = el("p", "taskstamps", `${t.uid} · ${madeChanged(t)}`);
     stamps.title = `${t.id} is also found by ${t.uid}, whatever its ID becomes`;
@@ -403,7 +403,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
       link: (list, task, reason) => patch(t.id, { link: { list, task, reason } }),
       unlink: (list, task) => patch(t.id, { unlink: { list, task } }) });
     // Details folded last: the text stays right under the fields (AC-149)
-    wrap.append(...[when, standing(t), batchPart(t, refresh, getMeta()), fields(t), text(t), filesOf(t), details].filter(Boolean));   // a batch's keys (terminum-integration.md AC-194)
+    wrap.append(...[when, standing(t, asked), batchPart(t, refresh, getMeta()), fields(t), text(t), filesOf(t), details].filter(Boolean));   // a batch's keys (terminum-integration.md AC-194)
     return wrap;
   }
 
@@ -416,20 +416,19 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     $("tasktitle").textContent = `${t.id} ${t.title}`;
     const pressed = body.contains(document.activeElement) && document.activeElement.dataset.fold;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
-    // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
-    // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
-    const { lead, rest } = activity(t, { refresh, confirmed, asked, unfolded, openAgent, leads });
+    const { lead, rest } = activity(t, { refresh, confirmed, asked, unfolded, openAgent, leads: leads || Boolean(asked?.check || t.failure?.remind) });
     leads = Boolean(lead);
-    n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
+    const replying = lead && (t.status === "WAIT FOR HUMAN" || t.failure?.remind);
+    n.area.placeholder = `${asked?.check ? "Optional comment" : replying ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too
     if (n.wrap.parentNode !== body) body.replaceChildren(n.wrap);
     for (const c of [...body.children]) if (c !== n.wrap) c.remove();
     // what the human reacts to first and the field to answer in under it, then the task and the rest; else read in order
     if (lead) {
       n.wrap.before(lead);
-      n.wrap.after(own(t), rest, kin);
-    } else n.wrap.before(own(t), kin, rest);
+      n.wrap.after(own(t, asked), rest, kin);
+    } else n.wrap.before(own(t, asked), kin, rest);
     commentKeys(t, n, asked);
     body.scrollTop = scroll;
     if (pressed) body.querySelector(`[data-fold="${pressed}"]`)?.focus({ preventScroll: true });   // its history redraws at each turn's end

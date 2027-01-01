@@ -297,6 +297,7 @@ Scenario: AC-323 happy path — a turn ended and nobody answered
 Scenario: AC-323 happy path — a task waits for a human
   When a task of Billing enters WAIT FOR HUMAN
   Then the Boss is woken at once with the task's ID, its question as recorded (kind, options, recommended) and its text
+  And a manual check (terminum-dispatcher.md AC-285) is identified as the owner's reminder with no action for the Boss
 
 Scenario: AC-323 happy path — a silent subagent
   Given any session of Billing whose agent's hooks report, started from the board or opened by a human, a manager's included, with a task or none, whose subagent has been silent and idle for 20 minutes while its main agent waits (DEP-322)

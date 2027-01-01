@@ -474,3 +474,23 @@ fn store_status(stage: &Theirs, id: &str) -> String {
 
 #[path = "answer_several_tests.rs"]
 mod several;
+
+#[tokio::test]
+async fn ac294_keep_an_expired_question_once_then_check_and_close_without_contacting_its_session() {
+    let stage = Theirs::new("answer-remind", "claude", "").await;
+    let (t, q) = stage.asked_here("claude", json!({}));
+    let store = &stage.app.tasks;
+    store.with(|tx| super::super::unanswered::due(tx, ops::now() + 90000)).unwrap();
+    let press = json!({"question": q, "choice": "remind"});
+    assert_eq!(stage.press(&t.id, press.clone()).await.0, StatusCode::OK);
+    assert_eq!(stage.press(&t.id, press).await.0, StatusCode::BAD_REQUEST);
+    let next = store.with(|tx| choices::waiting(tx, &ops::get(tx, &t.id)?)).unwrap().unwrap();
+    assert_ne!(next, q);
+    assert!(history(store, &t.id).iter().any(|e| e["answer"]["choice"] == "remind" && e["answer"]["from"] == "FAILED"));
+    for choice in ["answer", "recommended"] {
+        assert_eq!(stage.press(&t.id, json!({"question": next, "choice": choice, "text": "OK"})).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(stage.press(&t.id, json!({"question": next, "choice": "accept"})).await.0, StatusCode::OK);
+    assert_eq!(store.with(|tx| ops::get(tx, &t.id)).unwrap().status, "DONE");
+    assert!(stage.typed_nothing());
+}

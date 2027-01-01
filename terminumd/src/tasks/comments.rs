@@ -29,11 +29,13 @@ pub fn comment_as(tx: &Transaction, author: &str, by: Option<Voice>, id: &str, t
     comment_with(tx, author, id, text, by.and_then(Voice::mark).map(|by| json!({"by": by})).as_ref(), at)
 }
 
-/// The row of task ?1's last questions (AC-157): the humans' comments after it are their answers.
-const ASKED: &str = "SELECT MAX(rowid) FROM events WHERE task = ?1 AND kind = 'comment' AND json_extract(data, '$.questions') IS NOT NULL";
+/// The latest question for a task key expression (AC-157). Only static SQL supplied by callers.
+pub(crate) fn latest_question(key: &str) -> String {
+    format!("SELECT max(rowid) FROM events WHERE task = {key} AND kind = 'comment' AND json_extract(data, '$.questions') IS NOT NULL")
+}
 
 pub(crate) fn last_question(tx: &Transaction, key: &str) -> Result<Option<i64>, String> {
-    tx.query_row(ASKED, [key], |r| r.get(0)).map_err(sql)
+    tx.query_row(&latest_question("?1"), [key], |r| r.get(0)).map_err(sql)
 }
 
 /// Whose comment event `e` is marked as by `comment_as` (`Voice::marked`), as SQL; NULL: its author's own.

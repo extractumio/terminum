@@ -28,6 +28,7 @@ pub(crate) mod recheck;
 pub mod limits;
 pub mod marks;
 mod moves;
+pub(crate) mod reminders;
 pub mod ops;
 pub mod projectapi;
 pub mod projects;

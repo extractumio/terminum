@@ -155,17 +155,19 @@ fn to_check(tx: &Transaction, title: &str, at: i64) -> Task {
 }
 
 #[test]
-fn ac294_a_result_left_unchecked_fails_saying_so_and_a_finished_task_never_fails() {
+fn ac294_a_result_left_unchecked_stays_until_the_human_closes_it() {
     store("unanswered-closes").with(|tx| {
         let checked = to_check(tx, "landed, asks for a look", ASKED);
         let done = ops::create(tx, HUMAN, NewTask { title: "finished".into(), ..Default::default() }, ASKED)?;
         ops::move_to(tx, HUMAN, &done.id, "DONE", ASKED)?;
         assert_eq!(due(tx, ASKED + AFTER - 1)?, Vec::<String>::new(), "not yet");
-        assert_eq!(due(tx, ASKED + AFTER)?, vec![checked.id.clone()], "no clock makes a task DONE (AC-123)");
-        assert_eq!((status(tx, &checked).as_str(), status(tx, &done).as_str()), ("FAILED", "DONE"));
-        let history = ops::history(tx, &checked.id)?.to_string();
-        assert!(history.contains(UNCHECKED), "{history}");
-        assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "a DONE task is never failed by this clock");
+        assert!(due(tx, ASKED + 3 * AFTER)?.is_empty());
+        assert_eq!((status(tx, &checked).as_str(), status(tx, &done).as_str()), ("WAIT FOR HUMAN", "DONE"));
+        let t = ops::get(tx, &checked.id)?;
+        assert!(!may_fail(tx, &t.key)?);
+        assert!(super::super::press::members(tx, &t.id, &[]).unwrap_err().contains("manual check"));
+        ops::questions(tx, DISPATCHER, &t.id, crate::tasks::closeout::ASKED, ASKED + 4 * AFTER)?;
+        assert_eq!(due(tx, ASKED + 5 * AFTER)?, vec![t.id]);
         Ok(())
     }).unwrap();
 }

@@ -451,11 +451,13 @@ A task moves only by running.
   Answer sends what you wrote. The answer resumes the same conversation. In a session you opened
   yourself that cannot take it now (its agent works, its box holds a draft), the answer is kept: the
   card says "answer kept for its session", terminum sends it once the session can take it, within 24
-  hours, and Cancel answer in the task window takes it back. When the agent asks only
-  that you check its finished result, Accept and close stands in Continue with Recommended's place:
-  it moves the task to DONE without running the agent again. A task with no word
+  hours, and Cancel answer in the task window takes it back. For an ordinary question, a task with no word
   from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
   comment with RUN still goes on in that conversation. A comment you save starts the day again.
+- **A manual check** stays in WAIT FOR HUMAN as a reminder without a deadline. Under Check when ready,
+  follow the steps and press Accept and close when satisfied. Your optional comment stays on the task.
+  It moves to DONE without running an agent. For an older question that timed out, choose Keep as
+  reminder if only your check remains. Agents mark these checks with `ask_human`, `closes: "yes"`.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.

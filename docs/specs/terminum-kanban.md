@@ -57,7 +57,7 @@ Open questions: none.
 | AC-105 | [MUST / P0] | `/kanban/` shows TODO as a column of its own and the other columns (IN PROGRESS, WAIT FOR HUMAN, INTEGRATION where a shown project's integration is on: `terminum-integration.md` AC-193, FAILED, DONE) one at a time in a panel beside it under their tabs, each tab with its count, WAIT FOR HUMAN's and FAILED's pulsing while they hold tasks; each column sorted by recent updates or by priority then recent updates, chosen by a segmented control of two icons before its count and remembered per project in this browser; a tablet's head is one row; `/sessions/` is the session list, `/` leads to it; a phone shows one column at a time. |
 | AC-159 | [MUST / P0] | TODO and DONE show each card as one line, its ID, severity, title and its state's dot; a press shows one whole, folding the one before; the other columns show cards whole. |
 | AC-106 | [MUST / P0] | A window makes a task (title, Markdown with preview, files dropped or pasted, project, severity, owner, parent), in TODO unless said; a draft survives closing; a selection in a terminal can start one. |
-| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138) or by a waiting question's keys (Close, Accept and close: terminum-dispatcher.md AC-285), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
+| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138) or by a question's keys (Close, Keep as reminder, Accept and close: terminum-dispatcher.md AC-285), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
 | AC-108 | [MUST / P0] | A task holds Markdown comments with files, by humans, agents and Dispatcher; a human's comment is kept by SAVE or goes with RUN. |
 | AC-109 | [MUST / P0] | Files up to 100 MB each stay with their task: images shown, other files downloaded, nothing run; a human can purge a file or a text. |
 | AC-110 | [MUST / P0] | The session list and the board share projects; a project needs no session, its last session closing leaves it; Default holds what has no project and is no real project; deleting a project moves its sessions and tasks to Default. |
@@ -1022,10 +1022,11 @@ Scenario: AC-296 happy path — a failed task says why, and what to do
   Given API-12, WAIT FOR HUMAN with its agent's question, which Dispatcher moved to FAILED for "No answer in 24 hours." (terminum-dispatcher.md AC-294)
   When the user opens its window
   Then "Why it failed" stands first: a card in the danger color, its bar and its tint, saying "Dispatcher", when, and "No answer in 24 hours."
-  And under the reason a box "Recoverable" in WAIT FOR HUMAN's color, and beside it "Write your answer as a comment, then press Run: it goes on in its agent's conversation."
-  And the comment field stands right under it, then the task, then all that was said, newest first: its agent's question among it, no comment taken for the reason
+  And under the reason a box "Recoverable" in WAIT FOR HUMAN's color with steps to keep a reminder or send a written answer
+  And the question and comment field stand under the reason, then the task and earlier history, newest first
   And terminumd says it all (§9, a task's `failure`); the page judges nothing; `get_task` gives an agent the same
   And its line (AC-117) says the reason's first line: "API-12 failed: No answer in 24 hours."
+  And if the question can become a manual check, its text and Keep as reminder stand with the reason (terminum-dispatcher.md AC-294)
 
 Scenario: AC-296 happy path — every way to FAILED keeps its cause
   When a task goes to FAILED: by Dispatcher (terminum-dispatcher.md AC-121 to AC-128, AC-162, AC-170, AC-205, AC-294), by a human's Give up (AC-138) or close as not wanted (AC-285), by its agent

@@ -8,7 +8,7 @@
 import { el, iconButton, plural } from "./listparts.js";
 import { api, button, renderInto, row, say, shortStamp, timeOf } from "./kanbanutil.js";
 import { expandable } from "./expand.js";
-import { decisionsOf } from "./kanbananswer.js";
+import { decisionsOf, keepReminder } from "./kanbananswer.js";
 
 const OPENS = "\n\n```\n", CLOSES = "\n```";   // round a screen quoted in a line of history
 // what became of a comment's notice to its task's session, as terminumd marks it (terminum-dispatcher.md AC-209)
@@ -36,11 +36,13 @@ export function editor(text, label) {
 
 /** The comment `t` waits for its human to react to, with its heading: the questions it waits with, a finished task's
  *  result (its agent's last comment); none: null. */
-function reactsTo(t) {
+function reactsTo(t, asked) {
   const last = (heading, fits) => {
     const e = t.history.findLast((h) => h.kind === "comment" && fits(h));
     return e ? { e, heading } : null;
   };
+  if (asked?.check) return last("Check when ready", (e) => e.id === t.asked);
+  if (t.failure?.remind) return last("Question", (e) => e.id === t.failure.remind);
   if (t.status === "WAIT FOR HUMAN") return last("Asks you", (e) => t.active_question ? e.id === t.active_question : e.questions);
   if (t.status === "DONE") return last("Result", (e) => e.author_kind === "agent");
   return null;
@@ -155,7 +157,7 @@ export function activity(t, { refresh, confirmed, asked, unfolded, openAgent, le
     if (e.kind === "comment") head.append(who, at);
     else head.append(at, ...((e.text ?? "").startsWith(e.author_name) ? [] : [who]));
     // an agent's questions for the human: answered in a comment, then Run (terminum-dispatcher.md AC-157)
-    if (e.questions) head.append(el("span", "evasks", "asks you"));
+    if (e.questions) head.append(el("span", "evasks", e.question?.closes ? "no deadline" : "asks you"));
     if (e.edited_at) head.append(el("span", "evedited", `edited ${shortStamp(e.edited_at)}`));
     if (e.kind === "comment" && TOLD[e.told]) head.append(el("span", `evtold ${e.told}`, TOLD[e.told]));
     li.append(head);
@@ -216,15 +218,21 @@ export function activity(t, { refresh, confirmed, asked, unfolded, openAgent, le
   }
 
   // a failed task leads with why it failed, whatever was said last; all of its history reads under it
-  const failed = leads ? t.failure : null, first = leads ? reactsTo(t) : null, lead = failed || first;
+  const failed = leads ? t.failure : null, first = leads ? reactsTo(t, asked) : null, lead = failed || first;
   const comments = t.history.filter((e) => e.kind === "comment" && e !== first?.e).length, inOrder = (rows) => lead ? rows.reverse() : rows;
   // the number says what it counts, and none stands for no comment: more than comments reads under it
   const heading = [lead ? "Earlier" : "Conversation", comments && plural(comments, "comment"), lead && "newest first"].filter(Boolean).join(" · ");
   // what leads parts the runs round it all the same: it stood between them
   const runs = runsOf(t.history).filter(([e]) => e !== first?.e);
   const rows = inOrder(runs.flatMap((run) => run.length >= FOLD_FROM ? [foldRow(run)] : run.map(eventRow)));
+  const top = failed ? [failureRow(failed, openAgent)] : [];
+  if (first) {
+    const question = eventRow(first.e);
+    if (failed?.remind) question.append(keepReminder(t, confirmed));
+    top.push(question);
+  }
   return {
-    lead: failed ? part("leads", "Why it failed", [failureRow(failed, openAgent)]) : first ? part("leads", first.heading, [eventRow(first.e)]) : null,
+    lead: lead ? part("leads", failed ? "Why it failed" : first.heading, top) : null,
     rest: part("activity", heading, rows),
   };
 }
