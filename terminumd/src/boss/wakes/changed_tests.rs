@@ -279,9 +279,10 @@ async fn ac323_a_long_line_is_whole_while_there_is_room_and_said_to_be_cut_when_
 async fn ac323_a_manual_check_is_the_owners_even_when_operational() {
     let app = billing("wakes-check");
     let wakes = app.tasks.with(|tx| {
-        let (_, question) = asks_human(tx, "Check the first tap")?;
-        tx.execute("UPDATE events SET data = json_set(data, '$.question.closes', 1) WHERE id = ?1", [question]).map_err(sql)?;
-        asks(tx, NOW - 8900, ops::now())?;
+        let id = task(tx, "b", "Check the first tap", false)?;
+        crate::tasks::comments::wait_for_owner(tx, crate::tasks::store::DISPATCHER, &ops::get(tx, &id)?,
+            "Check the first tap", &json!({"kind": "operational", "closes": "yes"}), NOW)?;
+        asks(tx, NOW - 8900, NOW + 2)?;
         waiting(tx, "b")
     }).unwrap();
     let facts = facts::compose(&app, "b", wakes, facts::OF_A_PROMPT).await.unwrap().unwrap();
