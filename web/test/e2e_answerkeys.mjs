@@ -29,6 +29,13 @@ export async function webAnswerKeys(browser, name) {
           return json(r, { text: "Use v2", files: [] });
         }
         posts.push(r.request().postDataJSON());
+        if (posts.at(-1).choice === "remind") {
+          delete task.failure;
+          task.status = "WAIT FOR HUMAN";
+          task.asked = "q2";
+          task.history.push({ ...task.history[0], id: "q2", question: { closes: true } });
+          return json(r, { reminded: true });
+        }
         return reply.error ? json(r, reply, 400) : json(r, reply);
       });
       await page.evaluate(async () => {
@@ -116,12 +123,29 @@ export async function webAnswerKeys(browser, name) {
         await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "archive", question: "q1", text: "Not needed after all", files: [] }),
         JSON.stringify(posts.at(-1)));
 
-      // a finished result to check (ask_human's closes): Accept and close in Continue with Recommended's place
-      task.history = [{ ...TASK.history[0], question: { closes: true } }];
+      // AC-294: a timed out manual check on an older board, linked to a session.
+      task.status = "FAILED";
+      delete task.asked;
+      task.history[0].text = "Open the player on a phone. Check that the first tap plays immediately.";
+      task.failure = { why: "No answer in 24 hours.", recoverable: true, recover: "Keep it as a reminder.", remind: "q1" };
       await open();
-      const checking = (await page.locator("#taskacts button, #taskbox .barkeys button").allTextContents()).filter((l) => shown.includes(l));
-      const then = device.hasTouch ? ["Save", "Answer", "Close", "Accept and close"] : ["Close", "Accept and close", "Save", "Answer"];
-      check("AC-285 a result to check: Accept and close stands where Continue with Recommended stood", JSON.stringify(checking) === JSON.stringify(then), JSON.stringify(checking));
+      check("AC-294 a timed out question offers a reminder with its steps and no blank Run",
+        await page.locator("#taskbody .leads").getByText(/Open the player/).isVisible() && await key("Answer").isDisabled()
+        && !await key("Run").count() && !await key("Run from scratch").count());
+      await input.fill("Draft note");
+      await press("Keep as reminder");
+      await page.locator("#confirmok").click();
+      check("AC-294 only the question goes, the draft stays and the reminder leads",
+        await until(() => key("Accept and close").isVisible()) && (await input.inputValue()) === "Draft note"
+        && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "remind", question: "q1" }) && await isOpen());
+      await input.fill("");
+      const lead = page.locator("#taskbody .leads");
+      check("AC-285 a manual check says what to do without a deadline, answer or Run, even from scratch",
+        await lead.getByText("Check when ready").isVisible() && await lead.getByText("no deadline").isVisible()
+        && await lead.getByText(/Open the player/).isVisible() && await key("Accept and close").isEnabled() && await fits()
+        && !await key("Answer").count() && !await key("Run").count() && !await key("Run from scratch").count()
+        && !await key("Continue with Recommended").count() && (await input.getAttribute("placeholder")).startsWith("Optional comment"));
+      if (process.env.TM_TEST_SHOTS) await page.screenshot({ path: `${process.env.TM_TEST_SHOTS}/check-${name}-${size}.png` });
       await input.fill("Looks right");
       reply = { done: true };
       await press("Accept and close");
@@ -129,7 +153,7 @@ export async function webAnswerKeys(browser, name) {
       check("AC-285 Accept and close says what follows", (await page.locator("#confirmtext").textContent()).includes("moves to DONE"));
       await page.locator("#confirmok").click();
       check("AC-285 Accept and close posts its choice with the written comment, runs nothing, and the window closes",
-        await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "accept", question: "q1", text: "Looks right", files: [] })
+        await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "accept", question: "q2", text: "Looks right", files: [] })
         && await page.evaluate(() => window.opened.length) === 1, JSON.stringify(posts.at(-1)));
       task.history = structuredClone(TASK.history);
 

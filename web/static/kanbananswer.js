@@ -28,15 +28,16 @@ export const decisionsOf = (question) => question?.decisions ?? (question?.optio
  *  another question of the task starts with none. */
 const picking = new Map();
 
-/** The keys of `t` waiting on the question `t.asked`, for its comment field `n`: Close (archive) and `lead` to stand
- *  at the left: Continue with Recommended, or, on a question asking to check a finished result, Accept and close, the
- *  recommended answer without running the agent;
- *  `choose(option)` goes on with one of its options, on a question of one; on one of several `pick(i, option)` picks
- *  (or, picked, drops) question i's option, `picks()` says them, and `send(picks)` goes on with a pick for each;
- *  `bind(run)` makes the window's Run key, labelled Answer, answer; `wait(run, waiting)` sets the keys off while the field is empty or the window busy. `act(n, work)` holds the window while work runs
- *  (kanbanwin.js commentAction); `runs`: RUN's window; the window closes once the answer went or waits. With its
- *  answer kept for its session (`t.answer_kept`) `cancel` is the Cancel answer key, and of the others only Close and
- *  Accept and close are on. */
+/** A timed-out question can be a reminder if the human says only a check remains. The draft stays in place. */
+export function keepReminder(t, confirmed) {
+  return button(null, "Keep as reminder", () => confirmed(
+    `Only a manual check left on ${t.id}? Keep it in WAIT FOR HUMAN without a deadline. No agent runs.`, "Keep as reminder", async () => {
+      await api(`/api/tasks/${t.id}/answer`, { method: "POST", body: { choice: "remind", question: t.failure.remind } });
+    }));
+}
+
+/** The keys of a question. A check has just one way to finish, even with no comment.
+ *  An ordinary question takes an answer, the recommended answers or recorded choices. */
 export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
   const question = t.asked;
   const recorded = t.history.find((e) => e.id === question)?.question;
@@ -65,9 +66,11 @@ export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
 
   const archive = closeKey(() => press("archive"));
   archive.title = "Not wanted: it fails and leaves the board, with what is written here as your comment";
-  // its agent asks only that the result be checked: accepted, it is DONE without running the agent again
-  const accept = recorded?.closes ? button(null, "Accept and close", () => press("accept")) : null;
-  accept?.setAttribute("title", "The result is right: the task moves to DONE, with what is written here as your comment; no agent runs");
+  const check = recorded?.closes;
+  if (check) {
+    archive.textContent = "Not needed";
+    archive.removeAttribute("aria-label");
+  }
   const send = (options) => press("option", { options });
   // with some questions picked, the others take their recommended options
   const recommended = button(null, "Continue with Recommended", () => decisions.length > 1 && picks().some(Boolean)
@@ -85,22 +88,27 @@ export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
   if (cancel) cancel.title = `Your answer waits for its session (${t.answer_kept}): take it back, nothing is sent`;
   const waitsFirst = "An answer is already kept for its session: cancel it first";
   return {
-    archive, lead: accept ?? recommended, cancel, picks, send,
+    archive, check, lead: check ? null : recommended, cancel, picks, send,
+    label: check ? "Accept and close" : "Answer",
     choose: (option) => press("option", { option }),
     pick(i, option) {
       const now = picks();
       now[i] = now[i] === option ? undefined : option;
     },
     bind(run) {
+      if (check) {
+        run.title = "Mark DONE with your optional comment. No agent runs.";
+        run.onclick = () => press("accept");
+        return;
+      }
       run.title = kept ? waitsFirst : "Send your answer to its agent; the window closes";
       if (kept) recommended.title = waitsFirst;
       run.onclick = () => press("answer");
     },
     wait(run, waiting) {
-      run.disabled = waiting || kept || !n.area.value.trim();
+      run.disabled = waiting || (!check && (kept || !n.area.value.trim()));
       recommended.disabled = waiting || kept;
       if (cancel) cancel.disabled = waiting;
-      if (accept) accept.disabled = waiting;
     },
   };
 }

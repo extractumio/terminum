@@ -214,6 +214,10 @@ pub fn of(tx: &Transaction, t: &Task) -> Result<Option<Value>, String> {
         (start, recover) = (Some(what), steps);
     }
     let mut said = json!({"why": why, "by": by, "at": at, "cause": cause.code(), "recoverable": recoverable, "recover": recover});
+    if cause == Cause::Unanswered && let Some(question) = super::reminders::expired(tx, t)? {
+        said["remind"] = json!(question);
+        said["recover"] = json!(format!("Only a manual check left? Keep it as a reminder without a deadline. To continue work, write your answer and press Answer. Then {run}."));
+    }
     if let Some(start) = start {
         said["start"] = start;
     }

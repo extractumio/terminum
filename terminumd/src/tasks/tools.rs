@@ -375,6 +375,9 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 if let Some(run) = crate::dispatcher::runs::in_pane(tx, &who.key)?.filter(|r| r.ids.len() > 1) {
                     cards.extend(crate::dispatcher::wait_with(tx, &run, id)?);
                 }
+                if args["closes"] == "yes" {
+                    return Ok((format!("{id} is a manual check with no deadline. End your turn now. The human checks and closes it without running you again."), cards));
+                }
                 Ok((format!("{id} waits for the human, with your questions.{then}"), cards))
             }
             // another task must be DONE first: Dispatcher goes on with it then, no human asked (terminum-dispatcher.md AC-210)

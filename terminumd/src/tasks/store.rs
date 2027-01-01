@@ -128,6 +128,9 @@ fn prepare(mut conn: Connection, path: &Path) -> rusqlite::Result<Result<Connect
     if let Err(why) = super::slugs::fill(&tx) {
         return Ok(Err(why));
     }
+    if let Err(why) = super::reminders::restore_checks(&tx) {
+        return Ok(Err(why));
+    }
     // a report waiting in WAIT FOR HUMAN goes to the Inbox, once (terminum-reports.md AC-274)
     if let Err(why) = crate::reports::migrate::waiting_reports(&tx) {
         return Ok(Err(why));

@@ -261,7 +261,9 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
         None => "Its question has no kind: it is the owner's.".to_string(),
     });
     // prepared once, whoever answers it (AC-326)
-    least.push(if recorded["kind"] == "operational" {
+    least.push(if recorded["closes"] == true {
+        "Only the owner can check and close this reminder. No action for you.".to_string()
+    } else if recorded["kind"] == "operational" {
         format!("Where a line of your Standing rules settles it, answer it with run_task {{id, question: \"{question}\", comment, rule: that line}}. Else prepare it for the owner with one add_comment: what it is about in two sentences, the options, the one you recommend and why.")
     } else {
         "It is the owner's to answer: prepare it with one add_comment: what it is about in two sentences, the options, the one you recommend and why.".to_string()

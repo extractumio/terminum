@@ -115,7 +115,7 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
     };
     // a finished result to check is one decision, taken by Accept and close or answered in words: no options
     if closes && ["options", "recommended", "decisions"].iter().any(|f| !args[*f].is_null()) {
-        return Err("closes goes without options, recommended or decisions: the human accepts the result and closes the task, or answers in words.".into());
+        return Err("closes goes without options, recommended or decisions: the human checks the result and closes the task.".into());
     }
     let mut decisions = match &args["decisions"] {
         Value::Null => decision(&args["options"], &args["recommended"])?.into_iter().collect(),
@@ -183,6 +183,9 @@ fn decisions(tx: &Transaction, question: &str) -> Result<Vec<(Vec<String>, Strin
     Ok(each(&q).into_iter().filter_map(one).collect())
 }
 
+/// A later event that ends a question (AC-285). The question's move into WAIT FOR HUMAN does not.
+pub(crate) const ENDS: &str = "(n.kind IN ('project', 'answer') OR (n.kind = 'move' AND json_extract(n.data, '$.to') <> 'WAIT FOR HUMAN'))";
+
 /// The question the task still waits on (terminum-dispatcher.md AC-157, AC-285): its agent's last questions, the
 /// task in WAIT FOR HUMAN since, neither moved nor answered by a key; its event, and whether it recorded options.
 pub(super) fn asked(tx: &Transaction, t: &Task) -> Result<Option<(String, bool)>, String> {
@@ -190,9 +193,8 @@ pub(super) fn asked(tx: &Transaction, t: &Task) -> Result<Option<(String, bool)>
         return Ok(None);
     }
     let Some(row) = comments::last_question(tx, &t.key)? else { return Ok(None) };
-    tx.query_row("SELECT id, coalesce(json_type(data, '$.question.options') = 'array' OR json_type(data, '$.question.decisions') = 'array', 0) FROM events
-        WHERE rowid = ?2 AND NOT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND rowid > ?2
-            AND (kind IN ('project', 'answer') OR (kind = 'move' AND json_extract(data, '$.to') <> 'WAIT FOR HUMAN')))",
+    tx.query_row(&format!("SELECT id, coalesce(json_type(data, '$.question.options') = 'array' OR json_type(data, '$.question.decisions') = 'array', 0) FROM events
+        WHERE rowid = ?2 AND NOT EXISTS (SELECT 1 FROM events n WHERE n.task = ?1 AND n.rowid > ?2 AND {ENDS})"),
         (&t.key, row), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)
 }
 

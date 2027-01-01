@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! A task unanswered in WAIT FOR HUMAN for a day is FAILED (AC-294): nothing waits there without end. Its questions
-//! stay on it, and RUN goes on in its conversation (AC-122). One that asked only to check a finished result fails
-//! too, saying so: no clock makes a task DONE (AC-123), a human does.
+//! Unanswered questions expire after a day. Manual checks have no deadline (AC-294).
 
 use rusqlite::Transaction;
 
 use crate::app::Shared;
+use crate::tasks::{choices, comments};
 use crate::tasks::ops::{self, rows};
 use crate::tasks::store::{DISPATCHER, HUMAN};
 
@@ -16,16 +15,16 @@ const MOST: i64 = 200;
 
 /// What its history says; its first line is its line's reason (terminum-kanban.md AC-117).
 pub(crate) const WORDS: &str = "No answer in 24 hours.";
-/// Its words for a question that asked only to check a finished result (ask_human's closes, AC-285).
-pub(crate) const UNCHECKED: &str = "No answer in 24 hours to a check of its result, which its agent says is landed: move it to DONE if it holds.";
 
 /// A task `t` that waits for its human with no end of its own: what the day may fail.
 fn waits_alone() -> String {
     let (unanswered, still) = (super::answer::kept::unanswered("t"), super::runs::STILL);
     format!("t.archived_at IS NULL AND t.status = 'WAIT FOR HUMAN' AND {unanswered}
         AND NOT EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND r.wait_moved AND {still})
-        AND COALESCE((SELECT q.author FROM events q WHERE q.task = t.id AND q.kind = 'comment' AND json_extract(q.data, '$.questions') IS NOT NULL
-            ORDER BY q.rowid DESC LIMIT 1), '') NOT LIKE 'supervisor:%'")
+        AND NOT EXISTS (SELECT 1 FROM events q WHERE q.rowid = ({latest}) AND (q.author LIKE 'supervisor:%'
+            OR (json_extract(q.data, '$.question.closes') = 1 AND NOT EXISTS
+                (SELECT 1 FROM events n WHERE n.task = t.id AND n.rowid > q.rowid AND {ends}))))",
+        latest = comments::latest_question("t.id"), ends = choices::ENDS)
 }
 
 /// Whether the task of store key `task` is one the day may fail (its kept answer's day, once that answer ended:
@@ -52,11 +51,7 @@ pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
         if crate::integrate::store::live_by_task(tx, &key)?.is_some() {
             continue;
         }
-        let checks = match crate::tasks::choices::waiting(tx, &ops::get(tx, &id)?)? {
-            Some(question) => crate::tasks::choices::closes(tx, &question)?,
-            None => false,
-        };
-        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, if checks { UNCHECKED } else { WORDS }, now)?;
+        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, WORDS, now)?;
         failed.push(id);
     }
     Ok(failed)

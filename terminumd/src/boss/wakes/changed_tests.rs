@@ -274,3 +274,17 @@ async fn ac323_a_long_line_is_whole_while_there_is_room_and_said_to_be_cut_when_
     assert!(cut.contains("The question, cut (get_task ") && cut.contains(" gives it whole):") && cut.contains("| b: No\n| 😀"), "{cut}");
     assert!((facts::OF_A_PROMPT - 1000..=facts::OF_A_PROMPT).contains(&cut.encode_utf16().count()), "{}", cut.encode_utf16().count());
 }
+
+#[tokio::test]
+async fn ac323_a_manual_check_is_the_owners_even_when_operational() {
+    let app = billing("wakes-check");
+    let wakes = app.tasks.with(|tx| {
+        let id = task(tx, "b", "Check the first tap", false)?;
+        crate::tasks::comments::wait_for_owner(tx, crate::tasks::store::DISPATCHER, &ops::get(tx, &id)?,
+            "Check the first tap", &json!({"kind": "operational", "closes": "yes"}), NOW)?;
+        asks(tx, NOW - 8900, NOW + 2)?;
+        waiting(tx, "b")
+    }).unwrap();
+    let facts = facts::compose(&app, "b", wakes, facts::OF_A_PROMPT).await.unwrap().unwrap();
+    assert!(facts.text.contains("Only the owner can check") && !facts.text.contains("answer it with run_task"), "{}", facts.text);
+}

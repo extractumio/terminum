@@ -50,6 +50,7 @@ pub(super) enum Choice {
     Option,
     Archive,
     Accept,
+    Remind,
 }
 
 impl Choice {
@@ -59,6 +60,7 @@ impl Choice {
             Choice::Recommended => format!("{who} chose Continue with Recommended"),
             Choice::Option => format!("{who} chose an option"),
             Choice::Archive => format!("{who} closed it: not wanted"),
+            Choice::Remind => format!("{who} kept a reminder"),
             Choice::Accept => format!("{who} accepted the result and closed it"),
         }
     }
@@ -171,7 +173,7 @@ async fn hold(app: &Shared, id: &str) -> Result<super::Held, String> {
 fn keep(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<(), String> {
     let key = ops::key_of(tx, id)?;
     let mut data = json!(a);
-    data["from"] = json!("WAIT FOR HUMAN");
+    data["from"] = json!(if a.choice == Choice::Remind { "FAILED" } else { "WAIT FOR HUMAN" });
     data["way"] = json!(way);
     let who = ops::user_name(tx, HUMAN)?;
     let said = if a.options.is_some() { format!("{who} chose options") } else { a.choice.said(&who) };
@@ -210,6 +212,13 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     }
     let (wanted, q) = (id.to_string(), a.question.clone());
     match a.choice {
+        Choice::Remind => return store(app, move |tx| {
+            let task = ops::get(tx, &wanted)?;
+            let original = crate::tasks::reminders::original(tx, &task, &q)?;
+            keep(tx, &wanted, &a, "remind")?;
+            crate::tasks::reminders::restore(tx, &task, &original)?;
+            Ok(json!({"reminded": true}))
+        }).await,
         Choice::Archive => return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await,
         Choice::Accept => return store(app, move |tx| accept(tx, &wanted, &a, &text, &files)).await,
         _ => {}
@@ -218,6 +227,9 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let found = store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &q)?;
+        if choices::closes(tx, &q)? {
+            return Err(crate::tasks::reminders::CHECK.into());
+        }
         if kept::has(tx, &t.key)? {
             return Err(kept::ALREADY.to_string());
         }
@@ -339,7 +351,7 @@ fn accept(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attach
     }
     let open = runs::subtasks_open(tx, &t.key)?;
     if !open.is_empty() {
-        return Err(format!("Its subtasks are not DONE: {}. Answer it, or close it as not wanted.", open.join(", ")));
+        return Err(format!("Its subtasks are not DONE: {}. Finish them before accepting this result.", open.join(", ")));
     }
     close_out(tx, &t, a, "accept", text, attached)?;
     ops::move_marked(tx, HUMAN, &t.id, "DONE", Some(("accepted", "the human accepted the result")), ops::now())?;

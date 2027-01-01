@@ -2,7 +2,7 @@
 // A task's family and its end on the board, against a real private terminumd (e2e_live.mjs;
 // terminum-kanban.md AC-112, AC-118): subtasks made in a window and shown on demand; DONE for 2 days leaves
 // by itself; a project's own Archived, with Find and Return.
-import { boardKit, cardInSight, intoStore, nap, pressCard } from "./boardkit.mjs";
+import { boardKit, cardInSight, intoStore, nap, pressCard, startOf } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
 import { liveTaskClose } from "./e2e_liveclose.mjs";
 
@@ -97,12 +97,45 @@ export async function liveBoardTasks(page, opts) {
   if (opts.shots) await page.locator(card(parent)).screenshot({ path: `${opts.shots}/ac112-grouped-parent.png` });
   check("AC-112 its waiting subtask stays a card of its own, unshifted", await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && !c[0]; }));
   check("AC-117 only the subtask counts as a waiting card", await until(async () => await waiting() === waited + 1) && (await j(`/api/tasks?project=${project}&counts=1&limit=1`)).counts["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1, await waiting());
+  // AC-285, AC-294: the same manual check, once marked and once left as a plain question on an older board.
+  const checks = [];
+  for (const marked of [true, false]) {
+    const id = (await j("/api/tasks", "POST", { title: "Check first Play on a phone", project })).id;
+    checks.push(id);
+    const data = JSON.stringify({ questions: true, question: { closes: marked } });
+    intoStore(app, `INSERT INTO users (id, kind, name, role) VALUES ('agent:${id}', 'agent', 'Player tester', 'agent');
+      INSERT INTO events (id, task, at, author, kind, text, data) VALUES ('q${id}', (SELECT id FROM tasks WHERE slug = '${id}'),
+        unixepoch(), 'agent:${id}', 'comment', 'Tap Play in a fresh browser. The first note should sound immediately.', '${data}')`);
+    await j(`/api/tasks/${id}`, "PATCH", { status: "WAIT FOR HUMAN" });
+    ageMoves(app, id, 7 * 86400);
+  }
   // AC-294: unanswered for a day, each fails by Dispatcher at a walk, with why
   ageMoves(app, kid, 25 * 3600);
   check("AC-294 a task a day in WAIT FOR HUMAN is FAILED", await until(async () => (await j(`/api/tasks/${kid}`)).status === "FAILED", 45000));
   check("AC-294 its history says who and why", (await j(`/api/tasks/${kid}`)).history.some((e) => /^No answer in 24 hours\./.test(e.text)));
   check("AC-294 one that waited less stays", (await j(`/api/tasks/${parent}`)).status === "WAIT FOR HUMAN");
   check("AC-294 its card stands in FAILED, a card of its own", await until(async () => { const c = await inColumn(kid, "FAILED"); return c && !c[0]; }));
+  const [marked, oldCheck] = checks;
+  check("AC-294 a week later the check stands, the unmarked question times out",
+    await until(async () => (await j(`/api/tasks/${oldCheck}`)).status === "FAILED", 45000)
+    && (await j(`/api/tasks/${marked}`)).status === "WAIT FOR HUMAN");
+  const box = page.locator("#taskbox"), action = (name) => box.getByRole("button", { name, exact: true });
+  for (const id of checks) {
+    await cardInSight(page, id, 8000);
+    await pressCard(page, id);
+    if (id === oldCheck) {
+      await action("Keep as reminder").click();
+      await page.click("#confirmok");
+    }
+    await action("Accept and close").waitFor();
+    check("AC-285 real check leads with the steps and no Run", await box.locator(".leads").getByText(/Tap Play/).isVisible()
+      && !await action("Run").count() && !await action("Run from scratch").count() && !await action("Answer").count());
+    if (opts.shots) await box.screenshot({ path: `${opts.shots}/check-${id}.png` });
+    await action("Accept and close").click();
+    await page.click("#confirmok");
+    check("AC-285 the check closes as DONE without an agent", await until(async () => (await j(`/api/tasks/${id}`)).status === "DONE") && !startOf(app, id));
+    await box.waitFor({ state: "hidden" });
+  }
   // in its parent's column, outside TODO, a subtask stands right under it, shifted
   for (const id of [kid, parent]) await j(`/api/tasks/${id}`, "PATCH", { status: "DONE" });
   const under = await until(async () => { const c = await inColumn(kid, "DONE"); return c && c[0] && (await page.$$eval('.col[data-status="DONE"] .card', (l) => l.map((x) => x.dataset.id))).join().includes(`${parent},${kid}`); });
